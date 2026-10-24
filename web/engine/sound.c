@@ -1081,9 +1081,12 @@ static FM1_DSP_CODE void render(int32_t *out, unsigned frames)
     /* Convert the completed mix to interleaved stereo. */
     fm1_bus_output128(out, mix, mix);
 }
+#include "bpsynth_bridge.h"
 int fm1_engine_render(int32_t *output, unsigned frames)
 {
     if (!output || frames != FM1_BLOCK_FRAMES) return -1;
+    bpsynth_fm1_render(output, frames);
+    return 0;
     render(output, frames);
     groove_sequence_click(output, frames);
     render_capacity = 0;

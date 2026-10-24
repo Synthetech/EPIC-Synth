@@ -1,6 +1,9 @@
-/* SPDX-License-Identifier: GPL-3.0-only WITH GPL-3.0-linking-exception */
+﻿/* SPDX-License-Identifier: GPL-3.0-only WITH GPL-3.0-linking-exception */
 /* Browser platform adapter: in-memory display, storage and MIDI input. */
 #include "internal.h"
+#include "bpsynth_bridge.h"
+#include "instrument.h"
+static int bpsynth_octave = 0;
 #include "sampledrum.h"
 #include "fm1_sea.h"
 #include "fm1_engine_control.h"
@@ -185,6 +188,7 @@ EXPORT("sim_boot") void sim_boot(unsigned clear)
     radio_features = FM1_BT_AUDIO | FM1_BT_MIDI;
     radio_role = FM1_BLE_PERIPHERAL;
     fm1_web_init();
+    bpsynth_fm1_init();
     if (!(clear & 2U)) groove_screen_open(0);
     fm1_web_control();
     while (groove_samples_status() == 1) groove_samples_poll();
@@ -193,11 +197,20 @@ EXPORT("sim_control") void sim_control(unsigned kind, unsigned index, int value)
 {
     if (kind == 0 && index < 14) {
         if (value) controls.buttons |= 1U << index; else controls.buttons &= ~(1U << index);
+        if (value) {
+            if (index == 0 && bpsynth_octave > -2) bpsynth_octave--;
+            if (index == 1 && bpsynth_octave < 2) bpsynth_octave++;
+        }
+        bpsynth_fm1_button(index, value);
     } else if (kind == 1 && index < 27) {
         if (value) controls.keys |= 1U << index; else controls.keys &= ~(1U << index);
-    } else if (kind == 2 && index < 7 && value >= -127 && value <= 127)
+        unsigned note = groove_key_note(0, index, bpsynth_octave);
+        if (value) bpsynth_fm1_note_on((uint8_t)note, 100);
+        else bpsynth_fm1_note_off((uint8_t)note);
+    } else if (kind == 2 && index < 7 && value >= -127 && value <= 127) {
         controls.encoders[index] = (int16_t)value;
-    else if (kind == 3 && index == 0 && value >= 0 && value <= 1023)
+        bpsynth_fm1_encoder(index, value);
+    } else if (kind == 3 && index == 0 && value >= 0 && value <= 1023)
         controls.knob = (uint16_t)value;
     else return;
     fm1_web_control();
@@ -218,7 +231,8 @@ EXPORT("sim_clear") void sim_clear(void)
 }
 EXPORT("sim_panic") void sim_panic(void)
 {
-    sim_release(); midi_read = midi_write = midi_reset = 0;
+    sim_release();
+    bpsynth_fm1_panic(); midi_read = midi_write = midi_reset = 0;
     const uint8_t reset = 255; send(&reset, 1); memset(previous, 0, sizeof previous);
 }
 static void tap(unsigned button) { sim_control(0, button, 1); sim_control(0, button, 0); }
@@ -396,7 +410,20 @@ EXPORT("sim_timbre_import") int sim_timbre_import(void)
 EXPORT("sim_midi") int sim_midi(unsigned bytes)
 {
     if (!bytes || bytes > 1024) return -1;
-    if (bytes <= 3) return fm1_midi_post(file_buffer, bytes);
+    if (bytes <= 3) {
+        uint8_t st = file_buffer[0];
+        uint8_t d1 = (bytes > 1) ? file_buffer[1] : 0;
+        uint8_t d2 = (bytes > 2) ? file_buffer[2] : 0;
+        if ((st & 0xF0) == 0x90) {
+            if (d2 > 0) bpsynth_fm1_note_on(d1, d2);
+            else bpsynth_fm1_note_off(d1);
+        } else if ((st & 0xF0) == 0x80) {
+            bpsynth_fm1_note_off(d1);
+        } else if ((st & 0xF0) == 0xB0) {
+            bpsynth_fm1_cc(d1, d2);
+        }
+        return fm1_midi_post(file_buffer, bytes);
+    }
     if (file_buffer[0] != 0xf0 || file_buffer[bytes - 1] != 0xf7) return -1;
     fm1_app_sysex(file_buffer, bytes); fm1_web_control(); return 0;
 }

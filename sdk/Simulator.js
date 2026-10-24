@@ -8,7 +8,7 @@
   function coreRuntime() {
     return class FM1Core {
       constructor(wasm, flash, snapshot) {
-        this.c = new WebAssembly.Instance(new WebAssembly.Module(wasm), {}).exports;
+        const wasiStub = { wasi_snapshot_preview1: { fd_close: () => 0, fd_seek: () => 0, fd_write: () => 0, proc_exit: () => {} }, env: {} }; this.c = new WebAssembly.Instance(new WebAssembly.Module(wasm), wasiStub).exports;
         const c = this.c; c._initialize();
         if (snapshot) {
           if (snapshot.byteLength % 65536 || snapshot.byteLength < c.memory.buffer.byteLength || snapshot.byteLength > 33554432) throw Error('仿真状态无效');

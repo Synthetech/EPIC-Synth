@@ -121,10 +121,10 @@
   const progress=value=>{$('sample-progress').value=Math.round(value*100);};
   function save(data,name){const u=URL.createObjectURL(new Blob([data])),a=document.createElement('a');a.href=u;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(u),1000);}
   function moduleBytes(){return FM1Web.assetBytes(FM1_SIMULATOR,2097152,'网页音源库校验失败');}
-  async function factory(){const c=new WebAssembly.Instance(await WebAssembly.compile(await moduleBytes()),{}).exports;c._initialize();const at=c.sim_factory(),bytes=c.sim_factory_size();if(!at||!bytes)throw Error('内置采样载入失败');return new Uint8Array(c.memory.buffer,at,bytes).slice();}
+  async function factory(){const c=new WebAssembly.Instance(await WebAssembly.compile(await moduleBytes()),{wasi_snapshot_preview1:{fd_close:()=>0,fd_seek:()=>0,fd_write:()=>0,proc_exit:()=>{}},env:{}}).exports;c._initialize();const at=c.sim_factory(),bytes=c.sim_factory_size();if(!at||!bytes)throw Error('内置采样载入失败');return new Uint8Array(c.memory.buffer,at,bytes).slice();}
   function encoderWorker(){
     onmessage=({data:m})=>{try{
-      const c=new WebAssembly.Instance(new WebAssembly.Module(m.wasm),{}).exports;c._initialize();
+      const c=new WebAssembly.Instance(new WebAssembly.Module(m.wasm),{wasi_snapshot_preview1:{fd_close:()=>0,fd_seek:()=>0,fd_write:()=>0,proc_exit:()=>{}},env:{}}).exports;c._initialize();
       const input=c.sim_sample_alloc(m.pcm.length);if(!input)throw Error('音频太长或内存不足');
       new Int16Array(c.memory.buffer,input,m.pcm.length).set(m.pcm);const p=c.sim_sample_encode(),n=c.sim_sample_bytes();
       if(!p||!n)throw Error('SEA5 编码失败');const data=new Uint8Array(c.memory.buffer,p,n).slice();postMessage({data},[data.buffer]);
