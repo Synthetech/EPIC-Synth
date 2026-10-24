@@ -24,6 +24,8 @@ extern int presetNum;
 /* State */
 static enum bpsynth_page current_page = BPSYNTH_PAGE_HOME;
 static int engine_tab = 0;
+static int filter_tab = 0;
+static int env_tab = 0;
 static enum bpsynth_popup active_popup = POPUP_NONE;
 static uint32_t popup_until = 0;
 static int popup_param_val = 0;
@@ -142,6 +144,7 @@ static const char *get_engine_name(int e) {
 void bpsynth_ui_init(void) {
     current_page = BPSYNTH_PAGE_HOME;
     engine_tab = 0;
+    filter_tab = 0;
     save_dialog_open = false;
     save_confirm_prompt = false;
     active_popup = POPUP_NONE;
@@ -187,6 +190,26 @@ void bpsynth_ui_button(unsigned button_idx, int is_down) {
             toast_until = HAL_GetTick() + 1500;
             save_dialog_open = false;
             save_confirm_prompt = false;
+        }
+        return;
+    }
+
+    if (button_idx == 3) { /* SCL / FILTER Button */
+        if (current_page == BPSYNTH_PAGE_FILTER) {
+            filter_tab = (filter_tab + 1) % 3;
+        } else {
+            current_page = BPSYNTH_PAGE_FILTER;
+            filter_tab = 0;
+        }
+        return;
+    }
+
+    if (button_idx == 4) { /* ENV Button */
+        if (current_page == BPSYNTH_PAGE_ENV) {
+            env_tab = (env_tab + 1) % 2;
+        } else {
+            current_page = BPSYNTH_PAGE_ENV;
+            env_tab = 0;
         }
         return;
     }
@@ -266,6 +289,35 @@ void bpsynth_ui_encoder(unsigned encoder_idx, int delta) {
             sanitize_synth_state();
             audio_all_notes_off();
             trigger_popup(POPUP_NONE, get_engine_name(engineMode), "ENGINE SWITCH", engineMode);
+        } else if (current_page == BPSYNTH_PAGE_FILTER) {
+            if (filter_tab == 0) {
+                /* Change Filter Type */
+                if (engineMode == 4) {
+                    if (delta > 0) {
+                        if (flt_type == 0) flt_type = 3;
+                        else if (flt_type == 3) flt_type = 4;
+                        else flt_type = 4;
+                    } else if (delta < 0) {
+                        if (flt_type == 4) flt_type = 3;
+                        else if (flt_type == 3) flt_type = 0;
+                        else flt_type = 0;
+                    }
+                } else {
+                    flt_type = clamp_val(flt_type + delta, 0, 4);
+                }
+                sanitize_synth_state();
+                trigger_popup(POPUP_NONE, flt_types[flt_type], "FILTER TYPE", flt_type);
+            } else if (filter_tab == 1) {
+                key_trk_sw = (key_trk_sw + delta) & 1;
+            } else if (filter_tab == 2) {
+                flt_eg_depth = clamp_val(flt_eg_depth + delta, -63, 63);
+            }
+        } else if (current_page == BPSYNTH_PAGE_ENV) {
+            if (env_tab == 0) {
+                amp_velocity = clamp_val(amp_velocity + delta * 2, 0, 127);
+            } else if (env_tab == 1) {
+                flt_eg_depth = clamp_val(flt_eg_depth + delta, -63, 63);
+            }
         }
         return;
     }
@@ -275,6 +327,10 @@ void bpsynth_ui_encoder(unsigned encoder_idx, int delta) {
         if (current_page == BPSYNTH_PAGE_ENGINE) {
             int max_tabs = (engineMode == 3 || engineMode == 2) ? 3 : 2;
             engine_tab = clamp_val(engine_tab + delta, 0, max_tabs - 1);
+        } else if (current_page == BPSYNTH_PAGE_FILTER) {
+            filter_tab = clamp_val(filter_tab + delta, 0, 2);
+        } else if (current_page == BPSYNTH_PAGE_ENV) {
+            env_tab = clamp_val(env_tab + delta, 0, 1);
         }
         return;
     }
@@ -497,6 +553,76 @@ void bpsynth_ui_encoder(unsigned encoder_idx, int delta) {
                 }
             }
         }
+        return;
+    }
+
+    if (current_page == BPSYNTH_PAGE_FILTER) {
+        if (filter_tab == 0) {
+            switch (encoder_idx) {
+                case 2: /* Knob 1: Cutoff */
+                    flt_cutoff = clamp_val((int)flt_cutoff + delta * 2, 0, 127);
+                    break;
+                case 3: /* Knob 2: Resonance */
+                    flt_reso = clamp_val((int)flt_reso + delta * 2, 0, 127);
+                    break;
+                case 4: /* Knob 3: EG Depth */
+                    flt_eg_depth = clamp_val((int)flt_eg_depth + delta * 2, -63, 63);
+                    break;
+                case 5: /* Knob 4: Velocity Sensitivity */
+                    flt_vel = clamp_val((int)flt_vel + delta * 2, 0, 127);
+                    break;
+            }
+        } else if (filter_tab == 1) {
+            switch (encoder_idx) {
+                case 2: /* Knob 1: Track Switch */
+                    key_trk_sw = (key_trk_sw + delta) & 1;
+                    break;
+                case 3: /* Knob 2: Track Depth */
+                    key_trk_dep = clamp_val((int)key_trk_dep + delta * 2, 0, 127);
+                    break;
+                case 4: /* Knob 3: Curve LIN/EXP */
+                    key_trk_exp = (key_trk_exp + delta) & 1;
+                    break;
+                case 5: /* Knob 4: Cutoff */
+                    flt_cutoff = clamp_val((int)flt_cutoff + delta * 2, 0, 127);
+                    break;
+            }
+        } else if (filter_tab == 2) {
+            switch (encoder_idx) {
+                case 2: /* Knob 1: Attack */
+                    flt_atk = clamp_val((int)flt_atk + delta * 2, 0, 127);
+                    break;
+                case 3: /* Knob 2: Decay */
+                    flt_dec = clamp_val((int)flt_dec + delta * 2, 0, 127);
+                    break;
+                case 4: /* Knob 3: Sustain */
+                    flt_sus = clamp_val((int)flt_sus + delta * 2, 0, 127);
+                    break;
+                case 5: /* Knob 4: Release */
+                    flt_rel = clamp_val((int)flt_rel + delta * 2, 0, 127);
+                    break;
+            }
+        }
+        return;
+    }
+
+    if (current_page == BPSYNTH_PAGE_ENV) {
+        if (env_tab == 0) { /* AMP EG */
+            switch (encoder_idx) {
+                case 2: amp_atk = clamp_val((int)amp_atk + delta * 2, 0, 127); break;
+                case 3: amp_dec = clamp_val((int)amp_dec + delta * 2, 0, 127); break;
+                case 4: amp_sus = clamp_val((int)amp_sus + delta * 2, 0, 127); break;
+                case 5: amp_rel = clamp_val((int)amp_rel + delta * 2, 0, 127); break;
+            }
+        } else if (env_tab == 1) { /* FILTER EG */
+            switch (encoder_idx) {
+                case 2: flt_atk = clamp_val((int)flt_atk + delta * 2, 0, 127); break;
+                case 3: flt_dec = clamp_val((int)flt_dec + delta * 2, 0, 127); break;
+                case 4: flt_sus = clamp_val((int)flt_sus + delta * 2, 0, 127); break;
+                case 5: flt_rel = clamp_val((int)flt_rel + delta * 2, 0, 127); break;
+            }
+        }
+        return;
     }
 }
 
@@ -618,6 +744,249 @@ static void render_spread_graphic(unsigned cx, unsigned cy, unsigned w, unsigned
     draw_fill(center + d1, cy + 8, 2, h - 16, COL_AMBER);
     draw_fill(center - d2, cy + 12, 2, h - 24, COL_PURPLE);
     draw_fill(center + d2, cy + 12, 2, h - 24, COL_PURPLE);
+}
+
+
+static void render_filter_curve(unsigned cx, unsigned cy, unsigned w, unsigned h, int type, int cutoff, int reso) {
+    draw_fill(cx, cy, w, h, COL_BG);
+    draw_fill(cx, cy, w, 1, COL_BORDER);
+    draw_fill(cx, cy + h - 1, w, 1, COL_BORDER);
+
+    /* Frequency Grid Lines (at approx 100Hz, 1kHz, 5kHz) */
+    unsigned grid1 = cx + (w * 25) / 100;
+    unsigned grid2 = cx + (w * 55) / 100;
+    unsigned grid3 = cx + (w * 80) / 100;
+    for (unsigned y = cy; y < cy + h; y += 4) {
+        draw_fill(grid1, y, 1, 2, COL_DIM);
+        draw_fill(grid2, y, 1, 2, COL_DIM);
+        draw_fill(grid3, y, 1, 2, COL_DIM);
+    }
+    draw_text(cx + 4, cy + h - 11, "20Hz", 1, COL_DIM, COL_BG);
+    draw_text(grid2 - 12, cy + h - 11, "1kHz", 1, COL_DIM, COL_BG);
+    draw_text(cx + w - 32, cy + h - 11, "16kHz", 1, COL_DIM, COL_BG);
+
+    if (type == 0) { /* OFF -> Flat Line Across Top */
+        draw_fill(cx + 4, cy + 12, w - 8, 2, COL_ACCENT);
+        draw_text(cx + w / 2 - 20, cy + 24, "BYPASS", 1, COL_DIM, COL_BG);
+        return;
+    }
+
+    int cut_x = cx + 8 + (cutoff * (int)(w - 24)) / 127;
+    int reso_h = (reso * (int)(h / 3)) / 127;
+
+    for (unsigned x = 0; x < w - 12; x++) {
+        int px = cx + 6 + x;
+        int py = cy + h - 14;
+
+        if (type == 1 || type == 3) { /* LowPass */
+            if (px < cut_x - 12) {
+                py = cy + 16;
+            } else if (px < cut_x) {
+                int ratio = (px - (cut_x - 12));
+                py = cy + 16 - (ratio * reso_h) / 12;
+            } else {
+                int drop = px - cut_x;
+                int drop_y = cy + 16 - reso_h + (drop * drop) / 14;
+                py = (drop_y > (int)(cy + h - 14)) ? (cy + h - 14) : drop_y;
+            }
+        } else { /* HighPass */
+            if (px > cut_x + 12) {
+                py = cy + 16;
+            } else if (px > cut_x) {
+                int ratio = ((cut_x + 12) - px);
+                py = cy + 16 - (ratio * reso_h) / 12;
+            } else {
+                int drop = cut_x - px;
+                int drop_y = cy + 16 - reso_h + (drop * drop) / 14;
+                py = (drop_y > (int)(cy + h - 14)) ? (cy + h - 14) : drop_y;
+            }
+        }
+        draw_fill(px, py, 1, 2, COL_ACCENT);
+        /* Subtle glow column under cutoff point */
+        if (px == cut_x) {
+            draw_fill(px, py, 2, (cy + h - 14) - py, COL_AMBER);
+        }
+    }
+}
+
+static void render_key_track_graphic(unsigned cx, unsigned cy, unsigned w, unsigned h, int sw, int dep, int exp_mode) {
+    draw_fill(cx, cy, w, h, COL_BG);
+    draw_fill(cx, cy, w, 1, COL_BORDER);
+    draw_fill(cx, cy + h - 1, w, 1, COL_BORDER);
+
+    /* Octave Key Markers along bottom */
+    const char* octs[] = {"C1", "C2", "C3", "C4", "C5", "C6", "C7"};
+    for (int i = 0; i < 7; i++) {
+        unsigned ox = cx + 8 + (i * (w - 24)) / 6;
+        for (unsigned y = cy + 6; y < cy + h - 14; y += 4) {
+            draw_fill(ox, y, 1, 2, COL_DIM);
+        }
+        draw_text(ox - 6, cy + h - 11, octs[i], 1, (i == 3) ? COL_AMBER : COL_DIM, COL_BG);
+    }
+
+    if (!sw) {
+        /* Flat horizontal response */
+        draw_fill(cx + 8, cy + h / 2, w - 16, 2, COL_DIM);
+        draw_text(cx + w / 2 - 30, cy + 15, "TRACKING OFF", 1, COL_DIM, COL_BG);
+        return;
+    }
+
+    /* Slope from C1 to C7 pivoting at C4 */
+    int pivot_x = cx + 8 + (3 * (w - 24)) / 6;
+    int pivot_y = cy + h / 2 - 4;
+    int slope_span = (dep * (int)(h / 2 - 10)) / 127;
+
+    for (unsigned x = 0; x < w - 16; x++) {
+        int px = cx + 8 + x;
+        int diff = px - pivot_x;
+        int py = pivot_y;
+        if (exp_mode) {
+            float norm = (float)diff / (float)(w / 2);
+            float curve = (norm >= 0) ? (norm * norm) : -(norm * norm);
+            py = pivot_y - (int)(curve * slope_span);
+        } else {
+            py = pivot_y - (diff * slope_span) / (int)(w / 2);
+        }
+        if (py < (int)cy + 6) py = cy + 6;
+        if (py > (int)(cy + h - 16)) py = cy + h - 16;
+        draw_fill(px, py, 1, 2, COL_GREEN);
+    }
+    draw_fill(pivot_x - 2, pivot_y - 2, 5, 5, COL_AMBER);
+}
+
+static void render_adsr_graphic(unsigned cx, unsigned cy, unsigned w, unsigned h, int atk, int dec, int sus, int rel, int eg_depth) {
+    draw_fill(cx, cy, w, h, COL_BG);
+    draw_fill(cx, cy, w, 1, COL_BORDER);
+    draw_fill(cx, cy + h - 1, w, 1, COL_BORDER);
+
+    int floor_y = cy + h - 14;
+    int top_y   = cy + 8;
+    int act_h   = floor_y - top_y;
+
+    /* Segment widths in pixels */
+    int a_w = 4 + (atk * 42) / 127;
+    int d_w = 4 + (dec * 42) / 127;
+    int s_w = 34;
+    int r_w = 4 + (rel * 44) / 127;
+
+    int x0 = cx + 10;
+    int x1 = x0 + a_w;
+    int x2 = x1 + d_w;
+    int x3 = x2 + s_w;
+    int x4 = x3 + r_w;
+
+    if (eg_depth == 0) {
+        /* Flat horizontal baseline when depth is 0 */
+        int mid_y = floor_y;
+        draw_fill(x0, mid_y, (x4 - x0), 2, COL_DIM);
+        draw_fill(x0 - 1, mid_y - 1, 3, 3, COL_TEXT);
+        draw_fill(x4 - 1, mid_y - 1, 3, 3, COL_TEXT);
+        draw_text(cx + w - 75, cy + 4, "DEPTH: 0", 1, COL_DIM, COL_BG);
+    } else if (eg_depth > 0) {
+        /* Normal: Baseline is at bottom (floor_y), peak scaled upwards by depth */
+        int abs_dep = eg_depth > 63 ? 63 : eg_depth;
+        int peak_span = (abs_dep * act_h) / 63;
+        int peak_y = floor_y - peak_span;
+        int s_y = floor_y - (sus * peak_span) / 127;
+
+        // Attack: floor_y -> peak_y (upward curve)
+        for (int x = 0; x < a_w; x++) {
+            int px = x0 + x;
+            float t = (float)x / (float)a_w;
+            float curve = (t * (2.0f - t));
+            int py = floor_y - (int)(curve * peak_span);
+            draw_fill(px, py, 1, 2, COL_ACCENT);
+        }
+        // Decay: peak_y -> s_y (downward curve)
+        for (int x = 0; x < d_w; x++) {
+            int px = x1 + x;
+            float t = (float)x / (float)d_w;
+            float curve = t * t;
+            int py = peak_y + (int)(curve * (s_y - peak_y));
+            draw_fill(px, py, 1, 2, COL_AMBER);
+        }
+        // Sustain
+        draw_fill(x2, s_y, s_w, 2, COL_GREEN);
+        // Release: s_y -> floor_y (downward curve)
+        int rel_drop = floor_y - s_y;
+        for (int x = 0; x < r_w; x++) {
+            int px = x3 + x;
+            float t = (float)x / (float)r_w;
+            float curve = t * t;
+            int py = s_y + (int)(curve * rel_drop);
+            draw_fill(px, py, 1, 2, COL_PURPLE);
+        }
+        // Division dots / grab markers matching GUI
+        draw_fill(x0 - 1, floor_y - 1, 3, 3, COL_TEXT);
+        draw_fill(x1 - 1, peak_y - 1, 4, 4, COL_TEXT);
+        draw_fill(x2 - 1, s_y - 1, 4, 4, COL_TEXT);
+        draw_fill(x3 - 1, s_y - 1, 4, 4, COL_TEXT);
+        draw_fill(x4 - 1, floor_y - 1, 3, 3, COL_TEXT);
+
+        char dep_str[24];
+        strcpy(dep_str, "DEPTH: +");
+        char dnum[8];
+        int_to_str(dnum, eg_depth);
+        strcat(dep_str, dnum);
+        draw_text(cx + w - 85, cy + 4, dep_str, 1, COL_ACCENT, COL_BG);
+    } else {
+        /* Inverted: Baseline is at top (top_y), peak plunges downwards */
+        int abs_dep = -eg_depth > 63 ? 63 : -eg_depth;
+        int peak_span = (abs_dep * act_h) / 63;
+        int peak_y = top_y + peak_span;
+        int s_y = top_y + (sus * peak_span) / 127;
+
+        // Inverted top baseline guide
+        draw_fill(x0, top_y, (x4 - x0), 1, COL_DIM);
+
+        // Attack: top_y -> peak_y (downward plunge)
+        for (int x = 0; x < a_w; x++) {
+            int px = x0 + x;
+            float t = (float)x / (float)a_w;
+            float curve = (t * (2.0f - t));
+            int py = top_y + (int)(curve * peak_span);
+            draw_fill(px, py, 1, 2, COL_RED);
+        }
+        // Decay: peak_y -> s_y (upward recovery to sustain)
+        for (int x = 0; x < d_w; x++) {
+            int px = x1 + x;
+            float t = (float)x / (float)d_w;
+            float curve = t * t;
+            int py = peak_y - (int)(curve * (peak_y - s_y));
+            draw_fill(px, py, 1, 2, COL_AMBER);
+        }
+        // Sustain
+        draw_fill(x2, s_y, s_w, 2, COL_GREEN);
+        // Release: s_y -> top_y (upward return to top baseline)
+        int rel_rise = s_y - top_y;
+        for (int x = 0; x < r_w; x++) {
+            int px = x3 + x;
+            float t = (float)x / (float)r_w;
+            float curve = t * t;
+            int py = s_y - (int)(curve * rel_rise);
+            draw_fill(px, py, 1, 2, COL_PURPLE);
+        }
+        // Division dots / grab markers matching GUI
+        draw_fill(x0 - 1, top_y - 1, 3, 3, COL_TEXT);
+        draw_fill(x1 - 1, peak_y - 1, 4, 4, COL_RED);
+        draw_fill(x2 - 1, s_y - 1, 4, 4, COL_AMBER);
+        draw_fill(x3 - 1, s_y - 1, 4, 4, COL_GREEN);
+        draw_fill(x4 - 1, top_y - 1, 3, 3, COL_TEXT);
+
+        char dep_str[24];
+        strcpy(dep_str, "[INV DEP: ");
+        char dnum[8];
+        int_to_str(dnum, eg_depth);
+        strcat(dep_str, dnum);
+        strcat(dep_str, "]");
+        draw_text(cx + w - 98, cy + 4, dep_str, 1, COL_RED, COL_BG);
+    }
+
+    /* Labels below envelope */
+    draw_text(x0 + a_w / 2 - 3, cy + h - 11, "A", 1, (eg_depth < 0) ? COL_RED : COL_ACCENT, COL_BG);
+    draw_text(x1 + d_w / 2 - 3, cy + h - 11, "D", 1, COL_AMBER, COL_BG);
+    draw_text(x2 + s_w / 2 - 3, cy + h - 11, "S", 1, COL_GREEN, COL_BG);
+    draw_text(x3 + r_w / 2 - 3, cy + h - 11, "R", 1, COL_PURPLE, COL_BG);
 }
 
 void bpsynth_ui_render(void (*fill_fn)(unsigned x, unsigned y, unsigned w, unsigned h, uint16_t col),
@@ -856,4 +1225,119 @@ void bpsynth_ui_render(void (*fill_fn)(unsigned x, unsigned y, unsigned w, unsig
         draw_text(8, 200, "SELECT: ENGINE TYPE   ALGORITHM: TABS", 1, COL_DIM, COL_BG);
         draw_text(8, 215, "TAP [EDIT] TO FLIP TABS   [HOME]: EXIT", 1, COL_DIM, COL_BG);
     }
+
+    if (current_page == BPSYNTH_PAGE_FILTER) {
+        /* Tab Bar: 3 Tabs (VCF CORE, KEY TRACK, FILTER EG) */
+        draw_fill(10, 28, 220, 16, COL_PANEL);
+        draw_fill(10, 44, 220, 1, COL_BORDER);
+
+        const char* ftabs[] = {"1.VCF CORE", "2.KEY TRACK", "3.FILTER EG"};
+        for (int t = 0; t < 3; t++) {
+            unsigned tx = 14 + t * 74;
+            bool active = (filter_tab == t);
+            if (active) {
+                draw_fill(tx, 30, 68, 14, COL_ACCENT);
+                draw_text(tx + 4, 33, ftabs[t], 1, COL_BG, COL_ACCENT);
+            } else {
+                draw_text(tx + 4, 33, ftabs[t], 1, COL_DIM, COL_PANEL);
+            }
+        }
+
+        /* Hero Graphic */
+        if (filter_tab == 0) {
+            render_filter_curve(12, 50, 216, 75, flt_type, flt_cutoff, flt_reso);
+            /* Type Tag Badge */
+            char type_badge[24];
+            strcpy(type_badge, "TYPE: ");
+            strcat(type_badge, flt_types[flt_type]);
+            draw_text(18, 54, type_badge, 1, COL_AMBER, COL_BG);
+
+            /* Sliders */
+            draw_slider(6,   135, 54, 40, "CUTOFF", flt_cutoff, 0, 127, false, 0);
+            draw_slider(65,  135, 54, 40, "RESO",   flt_reso,   0, 127, false, 0);
+            char eg_tag[12];
+            if (flt_eg_depth > 0) {
+                strcpy(eg_tag, "+");
+                char dnum[8];
+                int_to_str(dnum, flt_eg_depth);
+                strcat(eg_tag, dnum);
+            } else {
+                int_to_str(eg_tag, flt_eg_depth);
+            }
+            draw_slider(124, 135, 54, 40, "EG DEP", flt_eg_depth + 63, 0, 126, false, eg_tag);
+            draw_slider(183, 135, 54, 40, "VEL SENS", flt_vel,  0, 127, false, 0);
+
+            draw_text(8, 200, "SELECT: FLT TYPE   ALGO: TABS (1-3)", 1, COL_DIM, COL_BG);
+            draw_text(8, 215, "K1:CUTOFF  K2:RESO  K3:EG DEP  K4:VEL", 1, COL_DIM, COL_BG);
+        } else if (filter_tab == 1) {
+            render_key_track_graphic(12, 50, 216, 75, key_trk_sw, key_trk_dep, key_trk_exp);
+
+            /* Sliders */
+            draw_slider(6,   135, 54, 40, "TRACK", key_trk_sw, 0, 1, false, key_trk_sw ? "ON" : "OFF");
+            draw_slider(65,  135, 54, 40, "DEPTH", key_trk_dep, 0, 127, !key_trk_sw, 0);
+            draw_slider(124, 135, 54, 40, "CURVE", key_trk_exp, 0, 1, !key_trk_sw, key_trk_exp ? "EXP" : "LIN");
+            draw_slider(183, 135, 54, 40, "CUTOFF", flt_cutoff, 0, 127, false, 0);
+
+            draw_text(8, 200, "ALGO: TABS (1-3)   SELECT: TOGGLE ON/OFF", 1, COL_DIM, COL_BG);
+            draw_text(8, 215, "K1:ON/OFF  K2:DEPTH  K3:CURVE  K4:CUTOFF", 1, COL_DIM, COL_BG);
+        } else if (filter_tab == 2) {
+            render_adsr_graphic(12, 50, 216, 75, flt_atk, flt_dec, flt_sus, flt_rel, flt_eg_depth);
+
+            /* Sliders */
+            draw_slider(6,   135, 54, 40, "ATTACK",  flt_atk, 0, 127, false, 0);
+            draw_slider(65,  135, 54, 40, "DECAY",   flt_dec, 0, 127, false, 0);
+            draw_slider(124, 135, 54, 40, "SUSTAIN", flt_sus, 0, 127, false, 0);
+            draw_slider(183, 135, 54, 40, "RELEASE", flt_rel, 0, 127, false, 0);
+
+            draw_text(8, 200, "SELECT: EG DEPTH (-63..+63)   ALGO: TABS", 1, COL_DIM, COL_BG);
+            draw_text(8, 215, "K1:ATTACK  K2:DECAY  K3:SUSTAIN  K4:RELEASE", 1, COL_DIM, COL_BG);
+        }
+        return;
+    }
+
+    if (current_page == BPSYNTH_PAGE_ENV) {
+        /* Tab Bar: 2 Tabs (1.AMP EG, 2.FILTER EG) */
+        draw_fill(10, 28, 220, 16, COL_PANEL);
+        draw_fill(10, 44, 220, 1, COL_BORDER);
+
+        const char* etabs[] = {"1.AMP EG", "2.FILTER EG"};
+        for (int t = 0; t < 2; t++) {
+            unsigned tx = 14 + t * 110;
+            bool active = (env_tab == t);
+            if (active) {
+                draw_fill(tx, 30, 104, 14, COL_ACCENT);
+                draw_text(tx + 16, 33, etabs[t], 1, COL_BG, COL_ACCENT);
+            } else {
+                draw_text(tx + 16, 33, etabs[t], 1, COL_DIM, COL_PANEL);
+            }
+        }
+
+        if (env_tab == 0) {
+            /* AMP EG Hero (Standard Positive Envelope) */
+            render_adsr_graphic(12, 50, 216, 75, amp_atk, amp_dec, amp_sus, amp_rel, 63);
+
+            /* Sliders */
+            draw_slider(6,   135, 54, 40, "ATTACK",  amp_atk, 0, 127, false, 0);
+            draw_slider(65,  135, 54, 40, "DECAY",   amp_dec, 0, 127, false, 0);
+            draw_slider(124, 135, 54, 40, "SUSTAIN", amp_sus, 0, 127, false, 0);
+            draw_slider(183, 135, 54, 40, "RELEASE", amp_rel, 0, 127, false, 0);
+
+            draw_text(8, 200, "SELECT: VELOCITY   ALGO: TABS (1-2)", 1, COL_DIM, COL_BG);
+            draw_text(8, 215, "K1:ATTACK  K2:DECAY  K3:SUSTAIN  K4:RELEASE", 1, COL_DIM, COL_BG);
+        } else if (env_tab == 1) {
+            /* FILTER EG Hero (with Inverted curve when flt_eg_depth < 0) */
+            render_adsr_graphic(12, 50, 216, 75, flt_atk, flt_dec, flt_sus, flt_rel, flt_eg_depth);
+
+            /* Sliders */
+            draw_slider(6,   135, 54, 40, "ATTACK",  flt_atk, 0, 127, false, 0);
+            draw_slider(65,  135, 54, 40, "DECAY",   flt_dec, 0, 127, false, 0);
+            draw_slider(124, 135, 54, 40, "SUSTAIN", flt_sus, 0, 127, false, 0);
+            draw_slider(183, 135, 54, 40, "RELEASE", flt_rel, 0, 127, false, 0);
+
+            draw_text(8, 200, "SELECT: EG DEPTH (-63..+63)   ALGO: TABS", 1, COL_DIM, COL_BG);
+            draw_text(8, 215, "K1:ATTACK  K2:DECAY  K3:SUSTAIN  K4:RELEASE", 1, COL_DIM, COL_BG);
+        }
+        return;
+    }
+
 }
