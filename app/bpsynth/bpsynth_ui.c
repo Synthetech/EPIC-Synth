@@ -5,6 +5,7 @@
 #include "bpsynth_bridge.h"
 #include "gater.h"
 #include <string.h>
+#include <math.h>
 
 extern int presetNum;
 
@@ -26,6 +27,8 @@ static enum bpsynth_page current_page = BPSYNTH_PAGE_HOME;
 static int engine_tab = 0;
 static int filter_tab = 0;
 static int env_tab = 0;
+static int lfo_tab = 0;
+static int lfo_subtab = 0;
 static enum bpsynth_popup active_popup = POPUP_NONE;
 static uint32_t popup_until = 0;
 static int popup_param_val = 0;
@@ -204,12 +207,23 @@ void bpsynth_ui_button(unsigned button_idx, int is_down) {
         return;
     }
 
-    if (button_idx == 4) { /* ENV Button */
+    if (button_idx == 4) { /* ENV Button (3 Voice EGs) */
         if (current_page == BPSYNTH_PAGE_ENV) {
-            env_tab = (env_tab + 1) % 5;
+            env_tab = (env_tab + 1) % 3;
         } else {
             current_page = BPSYNTH_PAGE_ENV;
             env_tab = 0;
+        }
+        return;
+    }
+
+    if (button_idx == 5) { /* LFO Button (Method 1: Subtab Toggle) */
+        if (current_page == BPSYNTH_PAGE_LFO) {
+            lfo_subtab = !lfo_subtab; /* Flip Subtab A (CORE) <-> Subtab B (ASR ENV) */
+        } else {
+            current_page = BPSYNTH_PAGE_LFO;
+            lfo_tab = 0;
+            lfo_subtab = 0;
         }
         return;
     }
@@ -310,19 +324,25 @@ void bpsynth_ui_encoder(unsigned encoder_idx, int delta) {
             } else if (filter_tab == 1) {
                 key_trk_sw = (key_trk_sw + delta) & 1;
             } else if (filter_tab == 2) {
-                flt_eg_depth = clamp_val(flt_eg_depth + delta, -63, 63);
+                flt_vel = clamp_val(flt_vel + delta * 2, 0, 127);
             }
         } else if (current_page == BPSYNTH_PAGE_ENV) {
             if (env_tab == 0) {
                 amp_velocity = clamp_val(amp_velocity + delta * 2, 0, 127);
             } else if (env_tab == 1) {
-                flt_eg_depth = clamp_val(flt_eg_depth + delta, -63, 63);
+                flt_vel = clamp_val(flt_vel + delta * 2, 0, 127);
             } else if (env_tab == 2) {
-                trem_inv = (trem_inv + delta) & 1;
-            } else if (env_tab == 3) {
-                vibr_inv = (vibr_inv + delta) & 1;
-            } else if (env_tab == 4) {
-                flt_lfo_inv = (flt_lfo_inv + delta) & 1;
+                pitch_bend_range = clamp_val(pitch_bend_range + delta, 1, 24);
+            }
+        } else if (current_page == BPSYNTH_PAGE_LFO) {
+            if (lfo_subtab == 0) { /* Subtab A: Waveform */
+                if (lfo_tab == 0) flt_lfo_wave = clamp_val(flt_lfo_wave + delta, 0, 5);
+                else if (lfo_tab == 1) amp_lfo_wave = clamp_val(amp_lfo_wave + delta, 0, 5);
+                else if (lfo_tab == 2) vibr_wave = clamp_val(vibr_wave + delta, 0, 5);
+            } else { /* Subtab B: Invert Toggle */
+                if (lfo_tab == 0) flt_lfo_inv = (flt_lfo_inv + delta) & 1;
+                else if (lfo_tab == 1) trem_inv = (trem_inv + delta) & 1;
+                else if (lfo_tab == 2) vibr_inv = (vibr_inv + delta) & 1;
             }
         }
         return;
@@ -336,7 +356,9 @@ void bpsynth_ui_encoder(unsigned encoder_idx, int delta) {
         } else if (current_page == BPSYNTH_PAGE_FILTER) {
             filter_tab = clamp_val(filter_tab + delta, 0, 2);
         } else if (current_page == BPSYNTH_PAGE_ENV) {
-            env_tab = clamp_val(env_tab + delta, 0, 4);
+            env_tab = clamp_val(env_tab + delta, 0, 2);
+        } else if (current_page == BPSYNTH_PAGE_LFO) {
+            lfo_tab = clamp_val(lfo_tab + delta, 0, 2);
         }
         return;
     }
@@ -627,26 +649,63 @@ void bpsynth_ui_encoder(unsigned encoder_idx, int delta) {
                 case 4: flt_sus = clamp_val((int)flt_sus + delta * 2, 0, 127); break;
                 case 5: flt_rel = clamp_val((int)flt_rel + delta * 2, 0, 127); break;
             }
-        } else if (env_tab == 2) { /* TREMOLO EG (ASR) */
+        } else if (env_tab == 2) { /* PITCH EG */
             switch (encoder_idx) {
-                case 2: trem_atk = clamp_val((int)trem_atk + delta * 2, 0, 127); break;
-                case 3: trem_sus = clamp_val((int)trem_sus + delta * 2, 0, 127); break;
-                case 4: trem_rel = clamp_val((int)trem_rel + delta * 2, 0, 127); break;
-                case 5: trem_des = clamp_val((int)trem_des + delta, 0, 2); break;
+                case 2: pitch_atk = clamp_val((int)pitch_atk + delta * 2, 0, 127); break;
+                case 3: pitch_dec = clamp_val((int)pitch_dec + delta * 2, 0, 127); break;
+                case 4: pitch_sus = clamp_val((int)pitch_sus + delta * 2, 0, 127); break;
+                case 5: pitch_pdp = clamp_val((int)pitch_pdp + delta * 2, -63, 63); break;
             }
-        } else if (env_tab == 3) { /* VIBRATO EG (ASR) */
-            switch (encoder_idx) {
-                case 2: vibr_atk = clamp_val((int)vibr_atk + delta * 2, 0, 127); break;
-                case 3: vibr_sus = clamp_val((int)vibr_sus + delta * 2, 0, 127); break;
-                case 4: vibr_rel = clamp_val((int)vibr_rel + delta * 2, 0, 127); break;
-                case 5: vibr_des = clamp_val((int)vibr_des + delta, 0, 2); break;
+        }
+        return;
+    }
+
+    if (current_page == BPSYNTH_PAGE_LFO) {
+        if (lfo_subtab == 0) { /* Subtab A: CORE */
+            if (lfo_tab == 0) {
+                switch (encoder_idx) {
+                    case 2: flt_lfo_wave  = clamp_val(flt_lfo_wave + delta, 0, 5); break;
+                    case 3: flt_lfo_speed = clamp_val((int)flt_lfo_speed + delta * 2, 0, 127); break;
+                    case 4: flt_lfo_depth = clamp_val((int)flt_lfo_depth + delta * 2, 0, 127); break;
+                    case 5: flt_cutoff    = clamp_val((int)flt_cutoff + delta * 2, 0, 127); break;
+                }
+            } else if (lfo_tab == 1) {
+                switch (encoder_idx) {
+                    case 2: amp_lfo_wave  = clamp_val(amp_lfo_wave + delta, 0, 5); break;
+                    case 3: amp_lfo_rate  = clamp_val((int)amp_lfo_rate + delta * 2, 0, 127); break;
+                    case 4: amp_lfo_depth = clamp_val((int)amp_lfo_depth + delta * 2, 0, 127); break;
+                    case 5: amp_volume    = clamp_val((int)amp_volume + delta * 2, 0, 127); break;
+                }
+            } else if (lfo_tab == 2) {
+                switch (encoder_idx) {
+                    case 2: vibr_wave        = clamp_val(vibr_wave + delta, 0, 5); break;
+                    case 3: vibr_speed       = clamp_val((int)vibr_speed + delta * 2, 0, 127); break;
+                    case 4: vibr_depth       = clamp_val((int)vibr_depth + delta * 2, 0, 127); break;
+                    case 5: pitch_bend_range = clamp_val(pitch_bend_range + delta, 1, 24); break;
+                }
             }
-        } else if (env_tab == 4) { /* FILTER LFO EG (ASR) */
-            switch (encoder_idx) {
-                case 2: flt_lfo_atk = clamp_val((int)flt_lfo_atk + delta * 2, 0, 127); break;
-                case 3: flt_lfo_sus = clamp_val((int)flt_lfo_sus + delta * 2, 0, 127); break;
-                case 4: flt_lfo_rel = clamp_val((int)flt_lfo_rel + delta * 2, 0, 127); break;
-                case 5: flt_lfo_des = clamp_val((int)flt_lfo_des + delta, 0, 2); break;
+        } else { /* Subtab B: ASR ENV */
+            if (lfo_tab == 0) {
+                switch (encoder_idx) {
+                    case 2: flt_lfo_atk = clamp_val((int)flt_lfo_atk + delta * 2, 0, 127); break;
+                    case 3: flt_lfo_sus = clamp_val((int)flt_lfo_sus + delta * 2, 0, 127); break;
+                    case 4: flt_lfo_rel = clamp_val((int)flt_lfo_rel + delta * 2, 0, 127); break;
+                    case 5: flt_lfo_des = clamp_val((int)flt_lfo_des + delta, 0, 2); break;
+                }
+            } else if (lfo_tab == 1) {
+                switch (encoder_idx) {
+                    case 2: trem_atk = clamp_val((int)trem_atk + delta * 2, 0, 127); break;
+                    case 3: trem_sus = clamp_val((int)trem_sus + delta * 2, 0, 127); break;
+                    case 4: trem_rel = clamp_val((int)trem_rel + delta * 2, 0, 127); break;
+                    case 5: trem_des = clamp_val((int)trem_des + delta, 0, 2); break;
+                }
+            } else if (lfo_tab == 2) {
+                switch (encoder_idx) {
+                    case 2: vibr_atk = clamp_val((int)vibr_atk + delta * 2, 0, 127); break;
+                    case 3: vibr_sus = clamp_val((int)vibr_sus + delta * 2, 0, 127); break;
+                    case 4: vibr_rel = clamp_val((int)vibr_rel + delta * 2, 0, 127); break;
+                    case 5: vibr_des = clamp_val((int)vibr_des + delta, 0, 2); break;
+                }
             }
         }
         return;
@@ -1071,7 +1130,7 @@ static void render_asr_graphic(unsigned cx, unsigned cy, unsigned w, unsigned h,
         draw_fill(x2 - 1, s_y - 1, 4, 4, COL_GREEN);
         draw_fill(x3 - 1, floor_y - 1, 3, 3, COL_PURPLE);
 
-        draw_text(cx + w - 85, cy + 4, "[INV: OFF]", 1, COL_ACCENT, COL_BG);
+        draw_text(cx + w - 68, cy + 4, "[INV: OFF]", 1, COL_ACCENT, COL_BG);
     } else {
         /* Inverted: starts at top baseline, plunges down to sustain, holds at sustain, climbs back to top */
         draw_fill(x0, top_y, (x3 - x0), 1, COL_DIM);
@@ -1105,7 +1164,7 @@ static void render_asr_graphic(unsigned cx, unsigned cy, unsigned w, unsigned h,
         draw_fill(x2 - 1, inv_s_y - 1, 4, 4, COL_GREEN);
         draw_fill(x3 - 1, top_y - 1, 3, 3, COL_TEXT);
 
-        draw_text(cx + w - 85, cy + 4, "[INV: ON]", 1, COL_RED, COL_BG);
+        draw_text(cx + w - 68, cy + 4, "[INV: ON]", 1, COL_RED, COL_BG);
     }
 
     /* Labels below envelope */
@@ -1118,6 +1177,170 @@ static void render_asr_graphic(unsigned cx, unsigned cy, unsigned w, unsigned h,
     strcpy(des_str, "MOD: ");
     strcat(des_str, des_name);
     draw_text(cx + w - 100, cy + h - 11, des_str, 1, COL_AMBER, COL_BG);
+}
+
+static void render_pitch_eg_graphic(unsigned cx, unsigned cy, unsigned w, unsigned h, int atk, int dec, int sus, int depth) {
+    draw_fill(cx, cy, w, h, COL_BG);
+    draw_fill(cx, cy, w, 1, COL_BORDER);
+    draw_fill(cx, cy + h - 1, w, 1, COL_BORDER);
+
+    int floor_y = cy + h - 14;
+    int top_y   = cy + 10;
+    int act_h   = floor_y - top_y;
+
+    draw_text(cx + 6, cy + 4, "PITCH EG", 1, COL_AMBER, COL_BG);
+
+    int a_w = 4 + (atk * 55) / 127;
+    int d_w = 4 + (dec * 55) / 127;
+    int s_w = 46;
+
+    int x0 = cx + 12;
+    int x1 = x0 + a_w;
+    int x2 = x1 + d_w;
+    int x3 = x2 + s_w;
+
+    if (depth == 0) {
+        int mid_y = floor_y;
+        draw_fill(x0, mid_y, (x3 - x0), 2, COL_DIM);
+        draw_fill(x0 - 1, mid_y - 1, 3, 3, COL_TEXT);
+        draw_fill(x3 - 1, mid_y - 1, 3, 3, COL_TEXT);
+        draw_text(cx + w - 75, cy + 4, "DEPTH: 0", 1, COL_DIM, COL_BG);
+    } else if (depth > 0) {
+        int abs_dep = depth > 63 ? 63 : depth;
+        int peak_span = (abs_dep * act_h) / 63;
+        int peak_y = floor_y - peak_span;
+        int s_y = floor_y - (sus * peak_span) / 127;
+
+        for (int x = 0; x < a_w; x++) {
+            int px = x0 + x;
+            float t = (float)x / (float)a_w;
+            float curve = t * (2.0f - t);
+            int py = floor_y - (int)(curve * peak_span);
+            draw_fill(px, py, 1, 2, COL_ACCENT);
+        }
+        for (int x = 0; x < d_w; x++) {
+            int px = x1 + x;
+            float t = (float)x / (float)d_w;
+            float curve = t * t;
+            int py = peak_y + (int)(curve * (s_y - peak_y));
+            draw_fill(px, py, 1, 2, COL_AMBER);
+        }
+        draw_fill(x2, s_y, s_w, 2, COL_GREEN);
+
+        draw_fill(x0 - 1, floor_y - 1, 3, 3, COL_TEXT);
+        draw_fill(x1 - 1, peak_y - 1, 4, 4, COL_ACCENT);
+        draw_fill(x2 - 1, s_y - 1, 4, 4, COL_AMBER);
+        draw_fill(x3 - 1, s_y - 1, 4, 4, COL_GREEN);
+
+        char dep_str[24];
+        strcpy(dep_str, "DEPTH: +");
+        char dnum[8];
+        int_to_str(dnum, depth);
+        strcat(dep_str, dnum);
+        draw_text(cx + w - 85, cy + 4, dep_str, 1, COL_ACCENT, COL_BG);
+    } else {
+        int abs_dep = -depth > 63 ? 63 : -depth;
+        int peak_span = (abs_dep * act_h) / 63;
+        int peak_y = top_y + peak_span;
+        int s_y = top_y + (sus * peak_span) / 127;
+
+        draw_fill(x0, top_y, (x3 - x0), 1, COL_DIM);
+
+        for (int x = 0; x < a_w; x++) {
+            int px = x0 + x;
+            float t = (float)x / (float)a_w;
+            float curve = t * (2.0f - t);
+            int py = top_y + (int)(curve * peak_span);
+            draw_fill(px, py, 1, 2, COL_RED);
+        }
+        for (int x = 0; x < d_w; x++) {
+            int px = x1 + x;
+            float t = (float)x / (float)d_w;
+            float curve = t * t;
+            int py = peak_y - (int)(curve * (peak_y - s_y));
+            draw_fill(px, py, 1, 2, COL_AMBER);
+        }
+        draw_fill(x2, s_y, s_w, 2, COL_GREEN);
+
+        draw_fill(x0 - 1, top_y - 1, 3, 3, COL_TEXT);
+        draw_fill(x1 - 1, peak_y - 1, 4, 4, COL_RED);
+        draw_fill(x2 - 1, s_y - 1, 4, 4, COL_AMBER);
+        draw_fill(x3 - 1, s_y - 1, 4, 4, COL_GREEN);
+
+        char dep_str[24];
+        strcpy(dep_str, "[INV DEP: ");
+        char dnum[8];
+        int_to_str(dnum, depth);
+        strcat(dep_str, dnum);
+        strcat(dep_str, "]");
+        draw_text(cx + w - 98, cy + 4, dep_str, 1, COL_RED, COL_BG);
+    }
+
+    draw_text(x0 + a_w / 2 - 3, cy + h - 11, "A", 1, (depth < 0) ? COL_RED : COL_ACCENT, COL_BG);
+    draw_text(x1 + d_w / 2 - 3, cy + h - 11, "D", 1, COL_AMBER, COL_BG);
+    draw_text(x2 + s_w / 2 - 3, cy + h - 11, "S", 1, COL_GREEN, COL_BG);
+}
+
+static void render_lfo_wave_graphic(unsigned cx, unsigned cy, unsigned w, unsigned h,
+                                    const char *title, int wave, int speed, int depth) {
+    draw_fill(cx, cy, w, h, COL_BG);
+    draw_fill(cx, cy, w, 1, COL_BORDER);
+    draw_fill(cx, cy + h - 1, w, 1, COL_BORDER);
+
+    int mid_y    = cy + h / 2;
+    int amp_span = ((depth > 0 ? depth : 10) * (int)(h / 2 - 12)) / 127;
+    if (amp_span < 2) amp_span = 2;
+
+    draw_fill(cx + 6, mid_y, w - 12, 1, COL_DIM);
+    draw_text(cx + 6, cy + 4, title, 1, COL_AMBER, COL_BG);
+    draw_text(cx + w - 68, cy + 4, lfo_wave_names[wave % 6], 1, COL_ACCENT, COL_BG);
+
+    unsigned plot_w = w - 24;
+    unsigned x_start = cx + 12;
+    unsigned cycles = 2 + (speed * 4) / 127;
+    unsigned cycle_len = plot_w / cycles;
+    if (cycle_len < 4) cycle_len = 4;
+
+    for (unsigned x = 0; x < plot_w; x++) {
+        int px = x_start + x;
+        unsigned pos = x % cycle_len;
+        int py = mid_y;
+
+        switch (wave % 6) {
+            case 0: { /* TRIANGLE */
+                unsigned half = cycle_len / 2;
+                if (pos < half) py = (mid_y - amp_span) + (pos * (2 * amp_span)) / half;
+                else py = (mid_y + amp_span) - ((pos - half) * (2 * amp_span)) / half;
+                break;
+            }
+            case 1: { /* SINE */
+                float angle = ((float)pos / (float)cycle_len) * 6.2831853f;
+                py = mid_y - (int)(sinf(angle) * amp_span);
+                break;
+            }
+            case 2: { /* SAW UP */
+                py = (mid_y + amp_span) - (pos * (2 * amp_span)) / cycle_len;
+                break;
+            }
+            case 3: { /* SAW DOWN */
+                py = (mid_y - amp_span) + (pos * (2 * amp_span)) / cycle_len;
+                break;
+            }
+            case 4: { /* SQUARE */
+                py = (pos < cycle_len / 2) ? (mid_y - amp_span) : (mid_y + amp_span);
+                break;
+            }
+            case 5: { /* RANDOM / S&H */
+                unsigned step_idx = (x / cycle_len);
+                unsigned pseudo = ((step_idx * 1103515245U + 12345U) >> 16) % (2 * amp_span + 1);
+                py = (mid_y - amp_span) + pseudo;
+                break;
+            }
+        }
+        if (py < (int)cy + 4) py = cy + 4;
+        if (py > (int)(cy + h - 5)) py = cy + h - 5;
+        draw_fill(px, py, 1, 2, COL_ACCENT);
+    }
 }
 
 void bpsynth_ui_render(void (*fill_fn)(unsigned x, unsigned y, unsigned w, unsigned h, uint16_t col),
@@ -1420,26 +1643,26 @@ void bpsynth_ui_render(void (*fill_fn)(unsigned x, unsigned y, unsigned w, unsig
             draw_slider(124, 135, 54, 40, "SUSTAIN", flt_sus, 0, 127, false, 0);
             draw_slider(183, 135, 54, 40, "RELEASE", flt_rel, 0, 127, false, 0);
 
-            draw_text(8, 200, "SELECT: EG DEPTH (-63..+63)   ALGO: TABS", 1, COL_DIM, COL_BG);
+            draw_text(8, 200, "SELECT: VELOCITY   ALGO: TABS (1-3)", 1, COL_DIM, COL_BG);
             draw_text(8, 215, "K1:ATTACK  K2:DECAY  K3:SUSTAIN  K4:RELEASE", 1, COL_DIM, COL_BG);
         }
         return;
     }
 
     if (current_page == BPSYNTH_PAGE_ENV) {
-        /* Tab Bar: 5 Tabs (1.AMP, 2.FLT, 3.TREM, 4.VIBR, 5.LFO) */
+        /* Tab Bar: 3 Tabs (1.AMP EG, 2.FILTER EG, 3.PITCH EG) */
         draw_fill(10, 28, 220, 16, COL_PANEL);
         draw_fill(10, 44, 220, 1, COL_BORDER);
 
-        const char* etabs[] = {"1.AMP", "2.FLT", "3.TREM", "4.VIBR", "5.LFO"};
-        for (int t = 0; t < 5; t++) {
-            unsigned tx = 12 + t * 44;
+        const char* etabs[] = {"1.AMP EG", "2.FILTER EG", "3.PITCH EG"};
+        for (int t = 0; t < 3; t++) {
+            unsigned tx = 14 + t * 74;
             bool active = (env_tab == t);
             if (active) {
-                draw_fill(tx, 30, 42, 14, COL_ACCENT);
-                draw_text(tx + 4, 33, etabs[t], 1, COL_BG, COL_ACCENT);
+                draw_fill(tx, 30, 68, 14, COL_ACCENT);
+                draw_text(tx + 6, 33, etabs[t], 1, COL_BG, COL_ACCENT);
             } else {
-                draw_text(tx + 4, 33, etabs[t], 1, COL_DIM, COL_PANEL);
+                draw_text(tx + 6, 33, etabs[t], 1, COL_DIM, COL_PANEL);
             }
         }
 
@@ -1453,7 +1676,7 @@ void bpsynth_ui_render(void (*fill_fn)(unsigned x, unsigned y, unsigned w, unsig
             draw_slider(124, 135, 54, 40, "SUSTAIN", amp_sus, 0, 127, false, 0);
             draw_slider(183, 135, 54, 40, "RELEASE", amp_rel, 0, 127, false, 0);
 
-            draw_text(8, 200, "SELECT: VELOCITY   ALGO: TABS (1-5)", 1, COL_DIM, COL_BG);
+            draw_text(8, 200, "SELECT: VELOCITY   ALGO: TABS (1-3)", 1, COL_DIM, COL_BG);
             draw_text(8, 215, "K1:ATTACK  K2:DECAY  K3:SUSTAIN  K4:RELEASE", 1, COL_DIM, COL_BG);
         } else if (env_tab == 1) {
             /* FILTER EG Hero (with Inversion) */
@@ -1465,46 +1688,120 @@ void bpsynth_ui_render(void (*fill_fn)(unsigned x, unsigned y, unsigned w, unsig
             draw_slider(124, 135, 54, 40, "SUSTAIN", flt_sus, 0, 127, false, 0);
             draw_slider(183, 135, 54, 40, "RELEASE", flt_rel, 0, 127, false, 0);
 
-            draw_text(8, 200, "SELECT: EG DEPTH (-63..+63)   ALGO: TABS", 1, COL_DIM, COL_BG);
+            draw_text(8, 200, "SELECT: VELOCITY   ALGO: TABS (1-3)", 1, COL_DIM, COL_BG);
             draw_text(8, 215, "K1:ATTACK  K2:DECAY  K3:SUSTAIN  K4:RELEASE", 1, COL_DIM, COL_BG);
         } else if (env_tab == 2) {
-            /* TREMOLO EG (ASR) */
-            render_asr_graphic(12, 50, 216, 75, "TREMOLO ASR", trem_atk, trem_sus, trem_rel, trem_inv, trem_des, trem_des_names[trem_des]);
+            /* PITCH EG Hero (with Inversion) */
+            render_pitch_eg_graphic(12, 50, 216, 75, pitch_atk, pitch_dec, pitch_sus, pitch_pdp);
 
             /* Sliders */
-            draw_slider(6,   135, 54, 40, "ATTACK",  trem_atk, 0, 127, false, 0);
-            draw_slider(65,  135, 54, 40, "SUSTAIN", trem_sus, 0, 127, false, 0);
-            draw_slider(124, 135, 54, 40, "RELEASE", trem_rel, 0, 127, false, 0);
-            draw_slider(183, 135, 54, 40, "DEST",    trem_des, 0, 2, false, trem_des_names[trem_des]);
+            char pdp_tag[12];
+            if (pitch_pdp > 0) {
+                strcpy(pdp_tag, "+");
+                char num[8];
+                int_to_str(num, pitch_pdp);
+                strcat(pdp_tag, num);
+            } else {
+                int_to_str(pdp_tag, pitch_pdp);
+            }
+            draw_slider(6,   135, 54, 40, "ATTACK",  pitch_atk, 0, 127, false, 0);
+            draw_slider(65,  135, 54, 40, "DECAY",   pitch_dec, 0, 127, false, 0);
+            draw_slider(124, 135, 54, 40, "SUSTAIN", pitch_sus, 0, 127, false, 0);
+            draw_slider(183, 135, 54, 40, "DEPTH",   pitch_pdp + 63, 0, 126, false, pdp_tag);
 
-            draw_text(8, 200, "SELECT: INVERT ON/OFF   ALGO: TABS (1-5)", 1, COL_DIM, COL_BG);
-            draw_text(8, 215, "K1:ATTACK  K2:SUSTAIN  K3:RELEASE  K4:DEST", 1, COL_DIM, COL_BG);
-        } else if (env_tab == 3) {
-            /* VIBRATO EG (ASR) */
-            render_asr_graphic(12, 50, 216, 75, "VIBRATO ASR", vibr_atk, vibr_sus, vibr_rel, vibr_inv, vibr_des, vibr_des_names[vibr_des]);
-
-            /* Sliders */
-            draw_slider(6,   135, 54, 40, "ATTACK",  vibr_atk, 0, 127, false, 0);
-            draw_slider(65,  135, 54, 40, "SUSTAIN", vibr_sus, 0, 127, false, 0);
-            draw_slider(124, 135, 54, 40, "RELEASE", vibr_rel, 0, 127, false, 0);
-            draw_slider(183, 135, 54, 40, "DEST",    vibr_des, 0, 2, false, vibr_des_names[vibr_des]);
-
-            draw_text(8, 200, "SELECT: INVERT ON/OFF   ALGO: TABS (1-5)", 1, COL_DIM, COL_BG);
-            draw_text(8, 215, "K1:ATTACK  K2:SUSTAIN  K3:RELEASE  K4:DEST", 1, COL_DIM, COL_BG);
-        } else if (env_tab == 4) {
-            /* FILTER LFO EG (ASR) */
-            render_asr_graphic(12, 50, 216, 75, "FILTER LFO ASR", flt_lfo_atk, flt_lfo_sus, flt_lfo_rel, flt_lfo_inv, flt_lfo_des, flt_lfo_des_names[flt_lfo_des]);
-
-            /* Sliders */
-            draw_slider(6,   135, 54, 40, "ATTACK",  flt_lfo_atk, 0, 127, false, 0);
-            draw_slider(65,  135, 54, 40, "SUSTAIN", flt_lfo_sus, 0, 127, false, 0);
-            draw_slider(124, 135, 54, 40, "RELEASE", flt_lfo_rel, 0, 127, false, 0);
-            draw_slider(183, 135, 54, 40, "DEST",    flt_lfo_des, 0, 2, false, flt_lfo_des_names[flt_lfo_des]);
-
-            draw_text(8, 200, "SELECT: INVERT ON/OFF   ALGO: TABS (1-5)", 1, COL_DIM, COL_BG);
-            draw_text(8, 215, "K1:ATTACK  K2:SUSTAIN  K3:RELEASE  K4:DEST", 1, COL_DIM, COL_BG);
+            draw_text(8, 200, "SELECT: BEND RANGE   ALGO: TABS (1-3)", 1, COL_DIM, COL_BG);
+            draw_text(8, 215, "K1:ATTACK  K2:DECAY  K3:SUSTAIN  K4:DEPTH", 1, COL_DIM, COL_BG);
         }
         return;
     }
 
+    if (current_page == BPSYNTH_PAGE_LFO) {
+        /* Tab Bar: 3 Tabs (1.FILTER LFO, 2.TREMOLO, 3.VIBRATO) */
+        draw_fill(10, 28, 220, 16, COL_PANEL);
+        draw_fill(10, 44, 220, 1, COL_BORDER);
+
+        const char* ltabs[] = {"1.FLT LFO", "2.TREMOLO", "3.VIBRATO"};
+        for (int t = 0; t < 3; t++) {
+            unsigned tx = 14 + t * 74;
+            bool active = (lfo_tab == t);
+            if (active) {
+                draw_fill(tx, 30, 68, 14, COL_ACCENT);
+                draw_text(tx + 4, 33, ltabs[t], 1, COL_BG, COL_ACCENT);
+            } else {
+                draw_text(tx + 4, 33, ltabs[t], 1, COL_DIM, COL_PANEL);
+            }
+        }
+
+        if (lfo_tab == 0) { /* FILTER LFO */
+            if (lfo_subtab == 0) {
+                render_lfo_wave_graphic(12, 50, 216, 75, "VCF LFO", flt_lfo_wave, flt_lfo_speed, flt_lfo_depth);
+                draw_slider(6,   135, 54, 40, "WAVE",  flt_lfo_wave, 0, 5, false, lfo_wave_names[flt_lfo_wave % 6]);
+                draw_slider(65,  135, 54, 40, "SPEED", flt_lfo_speed, 0, 127, false, 0);
+                draw_slider(124, 135, 54, 40, "DEPTH", flt_lfo_depth, 0, 127, false, 0);
+                draw_slider(183, 135, 54, 40, "CUTOFF", flt_cutoff, 0, 127, false, 0);
+
+                draw_text(8, 200, "SELECT: WAVE   ALGO: TABS   TAP [LFO]: ASR ENV", 1, COL_DIM, COL_BG);
+                draw_text(8, 215, "K1:WAVE  K2:SPEED  K3:DEPTH  K4:CUTOFF", 1, COL_DIM, COL_BG);
+            } else {
+                render_asr_graphic(12, 50, 216, 75, "VCF LFO", flt_lfo_atk, flt_lfo_sus, flt_lfo_rel, flt_lfo_inv, flt_lfo_des, flt_lfo_des_names[flt_lfo_des]);
+                draw_slider(6,   135, 54, 40, "ATTACK",  flt_lfo_atk, 0, 127, false, 0);
+                draw_slider(65,  135, 54, 40, "SUSTAIN", flt_lfo_sus, 0, 127, false, 0);
+                draw_slider(124, 135, 54, 40, "RELEASE", flt_lfo_rel, 0, 127, false, 0);
+                draw_slider(183, 135, 54, 40, "DEST",    flt_lfo_des, 0, 2, false, flt_lfo_des_names[flt_lfo_des]);
+
+                draw_text(8, 200, "SELECT: INVERT ON/OFF   TAP [LFO]: CORE", 1, COL_DIM, COL_BG);
+                draw_text(8, 215, "K1:ATTACK  K2:SUSTAIN  K3:RELEASE  K4:DEST", 1, COL_DIM, COL_BG);
+            }
+        } else if (lfo_tab == 1) { /* TREMOLO */
+            if (lfo_subtab == 0) {
+                render_lfo_wave_graphic(12, 50, 216, 75, "TREMOLO", amp_lfo_wave, amp_lfo_rate, amp_lfo_depth);
+                draw_slider(6,   135, 54, 40, "WAVE",  amp_lfo_wave, 0, 5, false, lfo_wave_names[amp_lfo_wave % 6]);
+                draw_slider(65,  135, 54, 40, "SPEED", amp_lfo_rate, 0, 127, false, 0);
+                draw_slider(124, 135, 54, 40, "DEPTH", amp_lfo_depth, 0, 127, false, 0);
+                draw_slider(183, 135, 54, 40, "VOLUME", amp_volume, 0, 127, false, 0);
+
+                draw_text(8, 200, "SELECT: WAVE   ALGO: TABS   TAP [LFO]: ASR ENV", 1, COL_DIM, COL_BG);
+                draw_text(8, 215, "K1:WAVE  K2:SPEED  K3:DEPTH  K4:VOLUME", 1, COL_DIM, COL_BG);
+            } else {
+                render_asr_graphic(12, 50, 216, 75, "TREMOLO", trem_atk, trem_sus, trem_rel, trem_inv, trem_des, trem_des_names[trem_des]);
+                draw_slider(6,   135, 54, 40, "ATTACK",  trem_atk, 0, 127, false, 0);
+                draw_slider(65,  135, 54, 40, "SUSTAIN", trem_sus, 0, 127, false, 0);
+                draw_slider(124, 135, 54, 40, "RELEASE", trem_rel, 0, 127, false, 0);
+                draw_slider(183, 135, 54, 40, "DEST",    trem_des, 0, 2, false, trem_des_names[trem_des]);
+
+                draw_text(8, 200, "SELECT: INVERT ON/OFF   TAP [LFO]: CORE", 1, COL_DIM, COL_BG);
+                draw_text(8, 215, "K1:ATTACK  K2:SUSTAIN  K3:RELEASE  K4:DEST", 1, COL_DIM, COL_BG);
+            }
+        } else if (lfo_tab == 2) { /* VIBRATO */
+            if (lfo_subtab == 0) {
+                render_lfo_wave_graphic(12, 50, 216, 75, "VIBRATO", vibr_wave, vibr_speed, vibr_depth);
+                draw_slider(6,   135, 54, 40, "WAVE",  vibr_wave, 0, 5, false, lfo_wave_names[vibr_wave % 6]);
+                draw_slider(65,  135, 54, 40, "SPEED", vibr_speed, 0, 127, false, 0);
+                draw_slider(124, 135, 54, 40, "DEPTH", vibr_depth, 0, 127, false, 0);
+                draw_slider(183, 135, 54, 40, "BEND RG", pitch_bend_range, 1, 24, false, 0);
+
+                draw_text(8, 200, "SELECT: WAVE   ALGO: TABS   TAP [LFO]: ASR ENV", 1, COL_DIM, COL_BG);
+                draw_text(8, 215, "K1:WAVE  K2:SPEED  K3:DEPTH  K4:BEND RG", 1, COL_DIM, COL_BG);
+            } else {
+                render_asr_graphic(12, 50, 216, 75, "VIBRATO", vibr_atk, vibr_sus, vibr_rel, vibr_inv, vibr_des, vibr_des_names[vibr_des]);
+                draw_slider(6,   135, 54, 40, "ATTACK",  vibr_atk, 0, 127, false, 0);
+                draw_slider(65,  135, 54, 40, "SUSTAIN", vibr_sus, 0, 127, false, 0);
+                draw_slider(124, 135, 54, 40, "RELEASE", vibr_rel, 0, 127, false, 0);
+                draw_slider(183, 135, 54, 40, "DEST",    vibr_des, 0, 2, false, vibr_des_names[vibr_des]);
+
+                draw_text(8, 200, "SELECT: INVERT ON/OFF   TAP [LFO]: CORE", 1, COL_DIM, COL_BG);
+                draw_text(8, 215, "K1:ATTACK  K2:SUSTAIN  K3:RELEASE  K4:DEST", 1, COL_DIM, COL_BG);
+            }
+        }
+
+        /* Subtab Indicator Badge on Hero Header */
+        if (lfo_subtab == 0) {
+            draw_fill(72, 52, 58, 11, COL_ACCENT);
+            draw_text(76, 54, "[A: CORE]", 1, COL_BG, COL_ACCENT);
+        } else {
+            draw_fill(70, 52, 74, 11, COL_AMBER);
+            draw_text(74, 54, "[B: ASR ENV]", 1, COL_BG, COL_AMBER);
+        }
+        return;
+    }
 }
