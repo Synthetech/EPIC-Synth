@@ -1,4 +1,5 @@
 ﻿#include "bpsynth_ui.h"
+#include "bpsynth_fonts.h"
 #include "synth_params.h"
 #include "ModWheel.h"
 #include "audio_engine.h"
@@ -125,6 +126,41 @@ static uint16_t get_category_color(uint8_t cat) {
         case CAT_KEYS:    return 0xfde4;     /* Warm Yellow */
         case CAT_FX:      return 0xa724;     /* Lime Green */
         default:          return COL_DIM;    /* Slate Grey */
+    }
+}
+
+static void draw_char_11x18(unsigned x, unsigned y, char ch, uint16_t col, uint16_t bg) {
+    if (ch < 32 || ch > 126) ch = ' ';
+    const uint16_t *glyph = &Font11x18[(ch - 32) * 18];
+    if (bg != col && bg != 0) {
+        draw_fill(x, y, 12, 18, bg);
+    }
+    for (int r = 0; r < 18; r++) {
+        uint16_t row_bits = glyph[r];
+        if (!row_bits) continue;
+        int run_start = -1;
+        for (int col_idx = 0; col_idx < 11; col_idx++) {
+            if (row_bits & (0x8000 >> col_idx)) {
+                if (run_start < 0) run_start = col_idx;
+            } else {
+                if (run_start >= 0) {
+                    draw_fill(x + run_start, y + r, col_idx - run_start, 1, col);
+                    run_start = -1;
+                }
+            }
+        }
+        if (run_start >= 0) {
+            draw_fill(x + run_start, y + r, 11 - run_start, 1, col);
+        }
+    }
+}
+
+static void draw_text_11x18(unsigned x, unsigned y, const char *s, uint16_t col, uint16_t bg) {
+    if (!s) return;
+    while (*s) {
+        draw_char_11x18(x, y, *s, col, bg);
+        x += 12;
+        s++;
     }
 }
 
@@ -316,6 +352,12 @@ void bpsynth_ui_encoder(unsigned encoder_idx, int delta) {
             return;
         }
         switch (encoder_idx) {
+            case 1: /* ALGORITHM Knob -> Target Slot Jump +/-10 */
+                save_target_slot = clamp_val(save_target_slot + delta * 10, 1, 128);
+                break;
+            case 6: /* PRESETS Encoder -> Target Slot +/-1 */
+                save_target_slot = clamp_val(save_target_slot + delta, 1, 128);
+                break;
             case 2: { /* Knob 1 -> Change Character */
                 char c = save_name[save_cursor];
                 if (c == 0) c = ' ';
@@ -1612,55 +1654,115 @@ void bpsynth_ui_render(void (*fill_fn)(unsigned x, unsigned y, unsigned w, unsig
 
     /* SAVE / RENAME OVERLAY */
     if (save_dialog_open) {
-        draw_fill(10, 20, 220, 200, COL_PANEL);
-        draw_fill(10, 20, 220, 2, COL_ACCENT);
-        draw_fill(10, 218, 220, 2, COL_ACCENT);
+        draw_fill(8, 16, 224, 208, COL_PANEL);
+        draw_fill(8, 16, 224, 2, COL_ACCENT);
+        draw_fill(8, 222, 224, 2, COL_ACCENT);
+        draw_fill(8, 16, 2, 208, COL_ACCENT);
+        draw_fill(230, 16, 2, 208, COL_ACCENT);
 
-        draw_text(20, 30, ">>> PRESET MANAGER <<<", 1, COL_ACCENT, COL_PANEL);
+        /* 1. Header Title */
+        draw_text(52, 22, ">>> PRESET MANAGER <<<", 1, COL_ACCENT, COL_PANEL);
 
-        char name_row[32];
-        strcpy(name_row, "NAME: [ ");
-        strcat(name_row, save_name);
-        strcat(name_row, " ]");
-        draw_text(20, 60, name_row, 1, COL_TEXT, COL_PANEL);
+        /* 2. SOURCE & DYNAMIC ACTION BADGE */
+        char src_str[24];
+        strcpy(src_str, "SOURCE: ");
+        strcat(src_str, (activePresetBank == 1) ? "U:" : "P:");
+        char snum[8];
+        int_to_str(snum, activePresetSlot + 1);
+        if (activePresetSlot + 1 < 10) strcat(src_str, "00");
+        else if (activePresetSlot + 1 < 100) strcat(src_str, "0");
+        strcat(src_str, snum);
+        draw_text(16, 38, src_str, 1, COL_TEXT, COL_PANEL);
+
+        bool is_overwrite = (activePresetBank == 1 && save_target_slot == activePresetSlot + 1);
+        const char *action_badge = is_overwrite ? "[OVERWRITE]" : "[SAVE AS COPY]";
+        uint16_t action_col = is_overwrite ? COL_RED : COL_ACCENT;
+        unsigned ab_len = (unsigned)strlen(action_badge);
+        draw_text(224 - ab_len * 6, 38, action_badge, 1, action_col, COL_PANEL);
+
+        draw_fill(14, 52, 212, 1, COL_BORDER);
+
+        /* 3. NAME INPUT BOX & CATEGORY PILL ON THE RIGHT */
+        /* Name Input Box */
+        draw_fill(16, 60, 134, 28, COL_PANEL_HI);
+        draw_fill(16, 60, 134, 1, COL_BORDER);
+        draw_fill(16, 87, 134, 1, COL_BORDER);
+        draw_fill(16, 60, 1, 28, COL_BORDER);
+        draw_fill(149, 60, 1, 28, COL_BORDER);
+
+        /* Render save_name in Font11x18 */
+        draw_text_11x18(22, 65, save_name, COL_TEXT, COL_PANEL_HI);
 
         /* Blinking Cursor under active character */
         if ((now / 350) % 2 == 0) {
-            unsigned cursor_x = 20 + (8 + save_cursor) * 6;
-            draw_fill(cursor_x, 70, 6, 2, COL_AMBER);
+            unsigned cursor_x = 22 + save_cursor * 12;
+            draw_fill(cursor_x, 84, 11, 2, COL_AMBER);
         }
 
-        char cat_row[32];
-        strcpy(cat_row, "CATEGORY: [");
-        strcat(cat_row, category_names[save_category]);
-        strcat(cat_row, "]");
-        draw_text(20, 90, cat_row, 1, COL_AMBER, COL_PANEL);
+        /* Category Pill on Right */
+        uint16_t cat_col = get_category_color(save_category);
+        draw_fill(158, 62, 66, 24, cat_col);
+        const char *cat_txt = category_names[save_category];
+        unsigned ct_len = (unsigned)strlen(cat_txt);
+        draw_text(158 + (66 - ct_len * 6) / 2, 70, cat_txt, 1, COL_BG, cat_col);
 
-        char slot_row[32];
-        char slot_num[8];
-        int_to_str(slot_num, save_target_slot);
-        strcpy(slot_row, "TARGET: USER ");
-        strcat(slot_row, slot_num);
-        draw_text(20, 120, slot_row, 1, COL_GREEN, COL_PANEL);
+        /* 4. TARGET SLOT & OVERWRITE INSPECTION */
+        char target_str[24];
+        strcpy(target_str, "TARGET: USER ");
+        char tnum[8];
+        int_to_str(tnum, save_target_slot);
+        if (save_target_slot < 10) strcat(target_str, "00");
+        else if (save_target_slot < 100) strcat(target_str, "0");
+        strcat(target_str, tnum);
+        draw_text_11x18(16, 98, target_str, COL_GREEN, COL_PANEL);
 
-        if (save_confirm_prompt) {
-            draw_fill(15, 145, 210, 45, COL_BG);
-            draw_fill(15, 145, 210, 1, COL_RED);
-            char prompt[32];
-            if (save_target_slot == activePresetSlot + 1 && activePresetBank == 1) {
-                strcpy(prompt, "OVERWRITE U:");
-                strcat(prompt, slot_num);
-                strcat(prompt, " ?");
-            } else {
-                strcpy(prompt, "COPY TO U:");
-                strcat(prompt, slot_num);
-                strcat(prompt, " ?");
-            }
-            draw_text(25, 153, prompt, 1, COL_RED, COL_BG);
-            draw_text(25, 168, "[SAVE]: CONFIRM   [HOME]: CANCEL", 1, COL_TEXT, COL_BG);
+        const char *existing_name = user_preset_names[save_target_slot - 1];
+        char clean_exist[12];
+        strncpy(clean_exist, existing_name, 9);
+        clean_exist[9] = '\0';
+        int elen = (int)strlen(clean_exist);
+        while (elen > 0 && clean_exist[elen - 1] == ' ') clean_exist[--elen] = '\0';
+
+        char warn_str[48];
+        if (elen > 0) {
+            strcpy(warn_str, "(\"");
+            strcat(warn_str, clean_exist);
+            strcat(warn_str, "\" WILL BE OVERWRITTEN!)");
+            draw_text(16, 122, warn_str, 1, COL_RED, COL_PANEL);
         } else {
-            draw_text(20, 160, "[K1]:CHAR [K2]:POS [K3]:CAT [K4]:SLOT", 1, COL_DIM, COL_PANEL);
-            draw_text(20, 185, "PRESS [SAVE] TO WRITE TO FLASH", 1, COL_TEXT, COL_PANEL);
+            strcpy(warn_str, "(EMPTY SLOT - SAFE TO WRITE)");
+            draw_text(16, 122, warn_str, 1, COL_DIM, COL_PANEL);
+        }
+
+        draw_fill(14, 138, 212, 1, COL_BORDER);
+
+        /* 5. NAVIGATION / KNOB LEGENDS */
+        draw_text(22, 146, "K1:CHAR   K2:POS   K3:CAT   K4:SLOT", 1, COL_DIM, COL_PANEL);
+        draw_text(22, 162, "ALGO: JUMP +/-10        PRESETS: +/-1", 1, COL_AMBER, COL_PANEL);
+        draw_text(30, 184, "[SAVE]: WRITE        [HOME]: CANCEL", 1, COL_TEXT, COL_PANEL);
+
+        /* 6. CONFIRM MODAL OVERLAY */
+        if (save_confirm_prompt) {
+            draw_fill(16, 68, 208, 98, COL_BG);
+            draw_fill(16, 68, 208, 2, COL_RED);
+            draw_fill(16, 164, 208, 2, COL_RED);
+            draw_fill(16, 68, 2, 98, COL_RED);
+            draw_fill(222, 68, 2, 98, COL_RED);
+
+            char prompt[32];
+            strcpy(prompt, "OVERWRITE USER ");
+            char snum_s[8];
+            int_to_str(snum_s, save_target_slot);
+            if (save_target_slot < 10) strcat(prompt, "00");
+            else if (save_target_slot < 100) strcat(prompt, "0");
+            strcat(prompt, snum_s);
+            strcat(prompt, " ?");
+
+            unsigned p_len = (unsigned)strlen(prompt);
+            draw_text(16 + (208 - p_len * 6) / 2, 80, prompt, 1, COL_RED, COL_BG);
+
+            draw_text(16 + (208 - 23 * 6) / 2, 108, "[SAVE] : CONFIRM WRITE", 1, COL_GREEN, COL_BG);
+            draw_text(16 + (208 - 15 * 6) / 2, 128, "[HOME] : CANCEL", 1, COL_DIM, COL_BG);
         }
         return;
     }
@@ -1678,8 +1780,8 @@ void bpsynth_ui_render(void (*fill_fn)(unsigned x, unsigned y, unsigned w, unsig
 
     /* Preset Name next to Preset# */
     unsigned pnum_len = strlen(top_left);
-    unsigned name_x = 8 + (pnum_len * 6) + 6;
-    draw_text(name_x, 7, psMemCopy, 1, COL_TEXT, COL_PANEL);
+    unsigned name_x = 8 + (pnum_len * 6) + 8;
+    draw_text_11x18(name_x, 3, psMemCopy, COL_TEXT, COL_PANEL);
 
     /* Engine Type right-aligned */
     const char *eng = get_engine_name(engineMode);
