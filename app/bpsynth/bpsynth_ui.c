@@ -24,6 +24,21 @@ extern int presetNum;
 
 /* State */
 static enum bpsynth_page current_page = BPSYNTH_PAGE_HOME;
+static int home_tab = 0;
+static int home_group = 0;
+static int browser_cat_filter = 0;
+
+#define BROWSER_CAT_COUNT 11
+static const char *browser_cat_names[BROWSER_CAT_COUNT] = {
+    "ALL", "KEYS", "LEAD", "GATER", "BASS", "PAD", "STRINGS", "PLUCK", "ARP", "FX", "INIT"
+};
+static const uint8_t browser_cat_map[BROWSER_CAT_COUNT] = {
+    255, 8, 1, 7, 2, 3, 4, 5, 6, 9, 0
+};
+static const char *home_group_names[4] = {
+    "1.CORE & MOD", "2.AMP ENVELOPE", "3.FX & SPACE", "4.FILTER & TONE"
+};
+
 static int engine_tab = 0;
 static int filter_tab = 0;
 static int env_tab = 0;
@@ -164,6 +179,9 @@ static const char *get_engine_name(int e) {
 
 void bpsynth_ui_init(void) {
     current_page = BPSYNTH_PAGE_HOME;
+    home_tab = 0;
+    home_group = 0;
+    browser_cat_filter = 0;
     engine_tab = 0;
     filter_tab = 0;
     save_dialog_open = false;
@@ -178,8 +196,11 @@ void bpsynth_ui_button(unsigned button_idx, int is_down) {
         if (save_dialog_open) {
             save_dialog_open = false;
             save_confirm_prompt = false;
+        } else if (current_page == BPSYNTH_PAGE_HOME) {
+            home_tab = (home_tab + 1) % 2;
         } else {
             current_page = BPSYNTH_PAGE_HOME;
+            home_tab = 0;
         }
         return;
     }
@@ -300,10 +321,29 @@ void bpsynth_ui_encoder(unsigned encoder_idx, int delta) {
 
     /* PRESETS Encoder (6) -> Next / Prev Preset */
     if (encoder_idx == 6) {
-        presetNum = clamp_val(presetNum + delta, 1, 128);
-        activePresetSlot = presetNum - 1;
-        SynthPreset p;
-        preset_load(activePresetBank, activePresetSlot, &p);
+        if (current_page == BPSYNTH_PAGE_HOME && home_tab == 1 && browser_cat_filter > 0) {
+            /* Category-filtered stepping */
+            uint8_t target_cat = browser_cat_map[browser_cat_filter];
+            int next_slot = activePresetSlot;
+            int dir = (delta > 0) ? 1 : -1;
+            for (int i = 1; i <= 128; i++) {
+                int s = (activePresetSlot + i * dir + 128) % 128;
+                uint8_t c = (activePresetBank == 1) ? user_preset_categories[s] : factory_presets[s].category;
+                if (c == target_cat) {
+                    next_slot = s;
+                    break;
+                }
+            }
+            activePresetSlot = next_slot;
+            presetNum = activePresetSlot + 1;
+            SynthPreset p;
+            preset_load(activePresetBank, activePresetSlot, &p);
+        } else {
+            presetNum = clamp_val(presetNum + delta, 1, 128);
+            activePresetSlot = presetNum - 1;
+            SynthPreset p;
+            preset_load(activePresetBank, activePresetSlot, &p);
+        }
         return;
     }
 
@@ -372,7 +412,22 @@ void bpsynth_ui_encoder(unsigned encoder_idx, int delta) {
 
     /* ALGORITHM Encoder (1) */
     if (encoder_idx == 1) {
-        if (current_page == BPSYNTH_PAGE_ENGINE) {
+        if (current_page == BPSYNTH_PAGE_HOME) {
+            if (home_tab == 0) {
+                home_group = clamp_val(home_group + delta, 0, 3);
+            } else {
+                /* Decade Page Jump (+/- 10), preserving units digit */
+                int cur_unit = activePresetSlot % 10;
+                int cur_dec = activePresetSlot / 10;
+                int new_dec = clamp_val(cur_dec + delta, 0, 12);
+                int new_slot = new_dec * 10 + cur_unit;
+                if (new_slot > 127) new_slot = 127;
+                activePresetSlot = new_slot;
+                presetNum = activePresetSlot + 1;
+                SynthPreset p;
+                preset_load(activePresetBank, activePresetSlot, &p);
+            }
+        } else if (current_page == BPSYNTH_PAGE_ENGINE) {
             int max_tabs = (engineMode == 3 || engineMode == 2) ? 3 : 2;
             engine_tab = clamp_val(engine_tab + delta, 0, max_tabs - 1);
         } else if (current_page == BPSYNTH_PAGE_FILTER) {
@@ -387,21 +442,62 @@ void bpsynth_ui_encoder(unsigned encoder_idx, int delta) {
 
     /* Top Right Parameter Knobs (KNOB 1..4: index 2..5) */
     if (current_page == BPSYNTH_PAGE_HOME) {
-        switch (encoder_idx) {
-            case 2: /* Knob 1: Cutoff */
-                flt_cutoff = clamp_val((int)flt_cutoff + delta * 2, 0, 127);
-                break;
-            case 3: /* Knob 2: Resonance */
-                flt_reso = clamp_val((int)flt_reso + delta * 2, 0, 127);
-                break;
-            case 4: /* Knob 3: MW 1 */
-                mw1_val = (uint8_t)clamp_val((int)mw1_val + delta * 2, 0, 127);
-                WheelMod_setup(ModWhlSel1_LCD, mw1_val);
-                break;
-            case 5: /* Knob 4: MW 2 */
-                mw2_val = (uint8_t)clamp_val((int)mw2_val + delta * 2, 0, 127);
-                WheelMod_setup(ModWhlSel2_LCD, mw2_val);
-                break;
+        if (home_tab == 0) {
+            if (home_group == 0) { /* 1.CORE & MOD */
+                switch (encoder_idx) {
+                    case 2: flt_cutoff = clamp_val((int)flt_cutoff + delta * 2, 0, 127); break;
+                    case 3: flt_reso   = clamp_val((int)flt_reso + delta * 2, 0, 127); break;
+                    case 4: mw1_val = (uint8_t)clamp_val((int)mw1_val + delta * 2, 0, 127); WheelMod_setup(ModWhlSel1_LCD, mw1_val); break;
+                    case 5: mw2_val = (uint8_t)clamp_val((int)mw2_val + delta * 2, 0, 127); WheelMod_setup(ModWhlSel2_LCD, mw2_val); break;
+                }
+            } else if (home_group == 1) { /* 2.AMP ENVELOPE */
+                switch (encoder_idx) {
+                    case 2: amp_atk = clamp_val((int)amp_atk + delta * 2, 0, 127); break;
+                    case 3: amp_dec = clamp_val((int)amp_dec + delta * 2, 0, 127); break;
+                    case 4: amp_sus = clamp_val((int)amp_sus + delta * 2, 0, 127); break;
+                    case 5: amp_rel = clamp_val((int)amp_rel + delta * 2, 0, 127); break;
+                }
+            } else if (home_group == 2) { /* 3.FX & SPACE */
+                switch (encoder_idx) {
+                    case 2: ReverbMix_LCD   = clamp_val((int)ReverbMix_LCD + delta * 2, 0, 127); break;
+                    case 3: ReverbDecay_LCD = clamp_val((int)ReverbDecay_LCD + delta * 2, 0, 127); break;
+                    case 4: DelayMix_LCD    = clamp_val((int)DelayMix_LCD + delta * 2, 0, 127); break;
+                    case 5: DelayTime_LCD   = clamp_val((int)DelayTime_LCD + delta * 2, 0, 127); break;
+                }
+            } else if (home_group == 3) { /* 4.FILTER & TONE */
+                switch (encoder_idx) {
+                    case 2: flt_cutoff   = clamp_val((int)flt_cutoff + delta * 2, 0, 127); break;
+                    case 3: flt_reso     = clamp_val((int)flt_reso + delta * 2, 0, 127); break;
+                    case 4: flt_eg_depth = step_signed_bipolar(flt_eg_depth, delta, -63, 63); break;
+                    case 5: key_trk_dep  = clamp_val((int)key_trk_dep + delta * 2, 0, 127); break;
+                }
+            }
+        } else { /* 2.BROWSER */
+            switch (encoder_idx) {
+                case 2: flt_cutoff = clamp_val((int)flt_cutoff + delta * 2, 0, 127); break;
+                case 3: flt_reso   = clamp_val((int)flt_reso + delta * 2, 0, 127); break;
+                case 4: mw1_val    = (uint8_t)clamp_val((int)mw1_val + delta * 2, 0, 127); WheelMod_setup(ModWhlSel1_LCD, mw1_val); break;
+                case 5: {
+                    browser_cat_filter = clamp_val(browser_cat_filter + delta, 0, BROWSER_CAT_COUNT - 1);
+                    if (browser_cat_filter > 0) {
+                        uint8_t target_cat = browser_cat_map[browser_cat_filter];
+                        uint8_t cur_cat = (activePresetBank == 1) ? user_preset_categories[activePresetSlot] : factory_presets[activePresetSlot].category;
+                        if (cur_cat != target_cat) {
+                            for (int s = 0; s < 128; s++) {
+                                uint8_t c = (activePresetBank == 1) ? user_preset_categories[s] : factory_presets[s].category;
+                                if (c == target_cat) {
+                                    activePresetSlot = s;
+                                    presetNum = s + 1;
+                                    SynthPreset p;
+                                    preset_load(activePresetBank, activePresetSlot, &p);
+                                    break;
+                                }
+                            }
+                        }
+                    }
+                    break;
+                }
+            }
         }
         return;
     }
@@ -1566,36 +1662,152 @@ void bpsynth_ui_render(void (*fill_fn)(unsigned x, unsigned y, unsigned w, unsig
 
     /* 3. Page Content */
     if (current_page == BPSYNTH_PAGE_HOME) {
-        /* Preset Name Hero - read from active cached synth state */
-        draw_text(12, 40, psMemCopy, 2, COL_TEXT, COL_BG);
+        /* Tab Bar: 2 Tabs (1.PERFORM, 2.BROWSER) */
+        draw_fill(10, 28, 220, 16, COL_PANEL);
+        draw_fill(10, 44, 220, 1, COL_BORDER);
 
-        char cat_badge[24];
-        strcpy(cat_badge, "[");
-        strcat(cat_badge, category_names[activePresetCategory < CAT_COUNT ? activePresetCategory : CAT_INIT]);
-        strcat(cat_badge, "]");
-        draw_text(150, 44, cat_badge, 1, COL_AMBER, COL_BG);
+        const char* htabs[] = {"1.PERFORM", "2.BROWSER"};
+        for (int t = 0; t < 2; t++) {
+            unsigned tx = 14 + t * 80;
+            bool active = (home_tab == t);
+            if (active) {
+                draw_fill(tx, 30, 74, 14, COL_ACCENT);
+                draw_text(tx + 6, 33, htabs[t], 1, COL_BG, COL_ACCENT);
+            } else {
+                draw_text(tx + 6, 33, htabs[t], 1, COL_DIM, COL_PANEL);
+            }
+        }
 
-        /* Information & Hints */
-        draw_fill(10, 75, 220, 50, COL_PANEL);
-        draw_fill(10, 75, 220, 1, COL_BORDER);
-        draw_text(18, 85, "PRESS [EDIT] -> SOUND ENGINES", 1, COL_ACCENT, COL_PANEL);
-        draw_text(18, 103, "PRESS [SAVE] -> RENAME & COPY", 1, COL_TEXT, COL_PANEL);
+        if (home_tab == 0) {
+            /* 1. PERFORM TAB */
+            /* Preset Name Hero */
+            draw_text(12, 48, psMemCopy, 2, COL_TEXT, COL_BG);
 
-        /* Bottom 4 Sliders */
-        draw_slider(6,   135, 54, 40, "CUTOFF", flt_cutoff, 0, 127, false, 0);
-        draw_slider(65,  135, 54, 40, "RESO",   flt_reso,   0, 127, false, 0);
+            char cat_badge[24];
+            strcpy(cat_badge, "[");
+            strcat(cat_badge, category_names[activePresetCategory < CAT_COUNT ? activePresetCategory : CAT_INIT]);
+            strcat(cat_badge, "]");
+            draw_text(150, 52, cat_badge, 1, COL_AMBER, COL_BG);
 
-        char mw1_label[16], mw2_label[16];
-        strcpy(mw1_label, "MW1:");
-        strcat(mw1_label, get_mw_name(ModWhlSel1_LCD));
-        strcpy(mw2_label, "MW2:");
-        strcat(mw2_label, get_mw_name(ModWhlSel2_LCD));
-        draw_slider(124, 135, 54, 40, "MW 1", mw1_val, 0, 127, false, mw1_label);
-        draw_slider(183, 135, 54, 40, "MW 2", mw2_val, 0, 127, false, mw2_label);
+            /* Macro Group Ribbon Card */
+            draw_fill(10, 72, 220, 52, COL_PANEL);
+            draw_fill(10, 72, 220, 1, COL_BORDER);
+            draw_fill(10, 123, 220, 1, COL_BORDER);
 
-        /* Control Strip Footnotes */
-        draw_text(8, 200, "PRESETS: SELECT PATCH   SELECT: BANK", 1, COL_DIM, COL_BG);
-        draw_text(8, 215, "K1:CUTOFF  K2:RESO  K3:MW1  K4:MW2", 1, COL_DIM, COL_BG);
+            draw_text(18, 77, "PERFORMANCE MACRO GROUP:", 1, COL_DIM, COL_PANEL);
+            draw_text(18, 90, home_group_names[home_group], 2, COL_AMBER, COL_PANEL);
+            draw_text(18, 110, "TURN [ALGO] TO CHANGE MACRO GROUP", 1, COL_ACCENT, COL_PANEL);
+
+            /* Dynamic 4 Sliders based on home_group */
+            if (home_group == 0) { /* 1.CORE & MOD */
+                draw_slider(6,   135, 54, 40, "CUTOFF", flt_cutoff, 0, 127, false, 0);
+                draw_slider(65,  135, 54, 40, "RESO",   flt_reso,   0, 127, false, 0);
+                draw_slider(124, 135, 54, 40, "MW 1",   mw1_val,    0, 127, false, get_mw_name(ModWhlSel1_LCD));
+                draw_slider(183, 135, 54, 40, "MW 2",   mw2_val,    0, 127, false, get_mw_name(ModWhlSel2_LCD));
+            } else if (home_group == 1) { /* 2.AMP ENVELOPE */
+                draw_slider(6,   135, 54, 40, "ATTACK",  amp_atk, 0, 127, false, 0);
+                draw_slider(65,  135, 54, 40, "DECAY",   amp_dec, 0, 127, false, 0);
+                draw_slider(124, 135, 54, 40, "SUSTAIN", amp_sus, 0, 127, false, 0);
+                draw_slider(183, 135, 54, 40, "RELEASE", amp_rel, 0, 127, false, 0);
+            } else if (home_group == 2) { /* 3.FX & SPACE */
+                draw_slider(6,   135, 54, 40, "REV MIX",  ReverbMix_LCD,   0, 127, false, 0);
+                draw_slider(65,  135, 54, 40, "REV TIME", ReverbDecay_LCD, 0, 127, false, 0);
+                draw_slider(124, 135, 54, 40, "DLY MIX",  DelayMix_LCD,    0, 127, false, 0);
+                draw_slider(183, 135, 54, 40, "DLY TIME", DelayTime_LCD,   0, 127, false, 0);
+            } else if (home_group == 3) { /* 4.FILTER & TONE */
+                draw_slider(6,   135, 54, 40, "CUTOFF",   flt_cutoff, 0, 127, false, 0);
+                draw_slider(65,  135, 54, 40, "RESO",     flt_reso,   0, 127, false, 0);
+                char feg_tag[12];
+                if (flt_eg_depth > 0) {
+                    strcpy(feg_tag, "+");
+                    char dnum[8];
+                    int_to_str(dnum, flt_eg_depth);
+                    strcat(feg_tag, dnum);
+                } else {
+                    int_to_str(feg_tag, flt_eg_depth);
+                }
+                draw_slider(124, 135, 54, 40, "EG DEP", flt_eg_depth + 63, 0, 126, false, feg_tag);
+                draw_slider(183, 135, 54, 40, "KEY TRK", key_trk_dep, 0, 127, false, 0);
+            }
+
+            draw_text(8, 200, "PRESETS: SELECT PATCH   SELECT: BANK (P/U)", 1, COL_DIM, COL_BG);
+            draw_text(8, 215, "ALGO: MACRO GROUP (1-4)   HOME: PRESET BROWSER", 1, COL_DIM, COL_BG);
+        } else {
+            /* 2. BROWSER TAB (10 Presets in 2 Columns of 5) */
+            int decade = activePresetSlot / 10;
+            char page_str[32];
+            strcpy(page_str, "DECADE: ");
+            char dstr[8];
+            int_to_str(dstr, decade + 1);
+            strcat(page_str, dstr);
+            strcat(page_str, "/13");
+            draw_text(12, 48, page_str, 1, COL_DIM, COL_BG);
+
+            char cat_badge[32];
+            strcpy(cat_badge, "[CAT: ");
+            strcat(cat_badge, browser_cat_names[browser_cat_filter]);
+            strcat(cat_badge, "]");
+            draw_text(150, 48, cat_badge, 1, (browser_cat_filter > 0) ? COL_AMBER : COL_DIM, COL_BG);
+
+            /* Render 10 slots: 5 on left column, 5 on right column */
+            for (int i = 0; i < 10; i++) {
+                int col = (i < 5) ? 0 : 1;
+                int row = (i < 5) ? i : (i - 5);
+                unsigned bx = (col == 0) ? 8 : 122;
+                unsigned by = 58 + row * 14;
+
+                int slot = decade * 10 + i;
+                if (slot > 127) {
+                    draw_fill(bx, by, 110, 13, COL_PANEL);
+                    continue;
+                }
+
+                bool is_active = (slot == activePresetSlot);
+                const char *s_name = (activePresetBank == 1) ? user_preset_names[slot] : factory_presets[slot].name;
+                uint8_t s_cat = (activePresetBank == 1) ? user_preset_categories[slot] : factory_presets[slot].category;
+
+                if (is_active) {
+                    draw_fill(bx, by, 110, 13, COL_ACCENT);
+                } else {
+                    draw_fill(bx, by, 110, 13, COL_PANEL);
+                    draw_fill(bx, by, 110, 1, COL_BORDER);
+                }
+
+                /* Preset Number */
+                char snum[8];
+                int_to_str(snum, slot + 1);
+                char num_prefix[12];
+                if (slot + 1 < 10) {
+                    strcpy(num_prefix, "0");
+                    strcat(num_prefix, snum);
+                } else {
+                    strcpy(num_prefix, snum);
+                }
+                draw_text(bx + 3, by + 3, num_prefix, 1, is_active ? COL_BG : COL_DIM, is_active ? COL_ACCENT : COL_PANEL);
+
+                /* Preset Name (truncated to 8 chars to fit with category) */
+                char trunc_name[10];
+                strncpy(trunc_name, s_name, 8);
+                trunc_name[8] = '\0';
+                draw_text(bx + 18, by + 3, trunc_name, 1, is_active ? COL_BG : COL_TEXT, is_active ? COL_ACCENT : COL_PANEL);
+
+                /* Category Code (3 chars e.g. LED, BAS, PAD) */
+                const char *c_full = category_names[(s_cat < CAT_COUNT) ? s_cat : CAT_INIT];
+                char c_abbr[4];
+                strncpy(c_abbr, c_full, 3);
+                c_abbr[3] = '\0';
+                draw_text(bx + 86, by + 3, c_abbr, 1, is_active ? COL_BG : COL_AMBER, is_active ? COL_ACCENT : COL_PANEL);
+            }
+
+            /* Sliders on Tab 2: K1 Cutoff, K2 Reso, K3 MW1, K4 Category Filter */
+            draw_slider(6,   135, 54, 40, "CUTOFF", flt_cutoff, 0, 127, false, 0);
+            draw_slider(65,  135, 54, 40, "RESO",   flt_reso,   0, 127, false, 0);
+            draw_slider(124, 135, 54, 40, "MW 1",   mw1_val,    0, 127, false, get_mw_name(ModWhlSel1_LCD));
+            draw_slider(183, 135, 54, 40, "CAT",    browser_cat_filter, 0, BROWSER_CAT_COUNT - 1, false, browser_cat_names[browser_cat_filter]);
+
+            draw_text(8, 200, "PRESETS: +/-1   ALGO: DECADE (+/-10)   SEL: BANK", 1, COL_DIM, COL_BG);
+            draw_text(8, 215, "K1:CUTOFF  K2:RESO  K3:MW1  K4:CATEGORY FILTER", 1, COL_DIM, COL_BG);
+        }
         return;
     }
 
