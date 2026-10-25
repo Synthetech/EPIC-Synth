@@ -1802,8 +1802,8 @@ void bpsynth_ui_render(void (*fill_fn)(unsigned x, unsigned y, unsigned w, unsig
         draw_text(18, 160, "ALGO: JUMP +/-10", 1, COL_AMBER, COL_PANEL);
         draw_text(126, 160, "PRESET: +/-1", 1, COL_AMBER, COL_PANEL);
 
-        draw_text(18, 176, "OCT+: UP/LOW CASE", 1, COL_ACCENT, COL_PANEL);
-        draw_text(126, 176, "OCT-: NUM / SYM", 1, COL_ACCENT, COL_PANEL);
+        draw_text(16, 176, "OCT+: UP/LOW CASE", 1, COL_ACCENT, COL_PANEL);
+        draw_text(142, 176, "OCT-: #/SYM", 1, COL_ACCENT, COL_PANEL);
 
         draw_text(18, 194, "[SAVE]: WRITE", 1, COL_GREEN, COL_PANEL);
         draw_text(126, 194, "[HOME]: CANCEL", 1, COL_TEXT, COL_PANEL);
