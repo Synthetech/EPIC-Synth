@@ -966,16 +966,25 @@ static void render_key_track_graphic(unsigned cx, unsigned cy, unsigned w, unsig
         float exp_weight = powf(2.0f, (note_offset * (1.0f / 36.0f)) * exp_offset);
         float octaves = (note_offset * (1.0f / 12.0f)) * ((float)dep / 64.0f) * exp_weight;
 
-        int py = mid_y - (int)(octaves * 7.0f);
-        if (py < (int)cy + 15) py = cy + 15;
-        if (py > (int)(cy + h - 14)) py = cy + h - 14;
+        int py = mid_y - (int)(octaves * 2.6f);
 
         if (x == 0) prev_py = py;
 
-        int y_min = (py < prev_py) ? py : prev_py;
-        int y_max = (py > prev_py) ? py : prev_py;
-        draw_fill(px, y_min, 1, y_max - y_min + 2, COL_ACCENT);
+        int y_start = prev_py;
+        int y_end   = py;
         prev_py = py;
+
+        int y_min = (y_start < y_end) ? y_start : y_end;
+        int y_max = (y_start > y_end) ? y_start : y_end;
+
+        /* Clip segment to plot viewport without clamping py into a flat shelf */
+        if (y_max < (int)cy + 15 || y_min > (int)(cy + h - 14)) {
+            continue;
+        }
+        if (y_min < (int)cy + 15) y_min = cy + 15;
+        if (y_max > (int)(cy + h - 14)) y_max = cy + h - 14;
+
+        draw_fill(px, y_min, 1, y_max - y_min + 2, COL_ACCENT);
     }
 
     // Pivot marker at note 69 (A4)
@@ -989,11 +998,12 @@ static void render_adsr_graphic(unsigned cx, unsigned cy, unsigned w, unsigned h
     draw_fill(cx, cy + h - 1, w, 1, COL_BORDER);
 
     int floor_y = cy + h - 14;
-    int top_y   = cy + 8;
+    int top_y   = cy + 17;
     int act_h   = floor_y - top_y;
 
-    /* Title on top left */
-    draw_text(cx + 6, cy + 4, title, 1, COL_AMBER, COL_BG);
+    if (title && title[0] != '\0') {
+        draw_text(cx + 6, cy + 4, title, 1, COL_AMBER, COL_BG);
+    }
 
     /* Segment widths in pixels */
     int a_w = 4 + (atk * 42) / 127;
@@ -1008,7 +1018,30 @@ static void render_adsr_graphic(unsigned cx, unsigned cy, unsigned w, unsigned h
     int x4 = x3 + r_w;
 
     if (extra_badge) {
-        draw_text(cx + w - 75, cy + 4, extra_badge, 1, COL_ACCENT, COL_BG);
+        draw_text(cx + 64, cy + 4, extra_badge, 1, COL_ACCENT, COL_BG);
+    }
+
+    if (!extra_badge) {
+        /* Filter EG Depth Badge next to "EG Depth:" at cx + 64 */
+        char dep_str[24];
+        if (eg_depth > 0) {
+            strcpy(dep_str, "[+");
+            char dnum[8];
+            int_to_str(dnum, eg_depth);
+            strcat(dep_str, dnum);
+            strcat(dep_str, "]");
+            draw_text(cx + 64, cy + 4, dep_str, 1, COL_ACCENT, COL_BG);
+        } else if (eg_depth < 0) {
+            strcpy(dep_str, "[");
+            char dnum[8];
+            int_to_str(dnum, eg_depth);
+            strcat(dep_str, dnum);
+            strcat(dep_str, "]");
+            draw_text(cx + 64, cy + 4, dep_str, 1, COL_RED, COL_BG);
+            draw_text(cx + w - 75, cy + 4, "[INVERTED]", 1, COL_RED, COL_BG);
+        } else {
+            draw_text(cx + 64, cy + 4, "[0]", 1, COL_DIM, COL_BG);
+        }
     }
 
     if (eg_depth == 0) {
@@ -1017,7 +1050,6 @@ static void render_adsr_graphic(unsigned cx, unsigned cy, unsigned w, unsigned h
         draw_fill(x0, mid_y, (x4 - x0), 2, COL_DIM);
         draw_fill(x0 - 1, mid_y - 1, 3, 3, COL_TEXT);
         draw_fill(x4 - 1, mid_y - 1, 3, 3, COL_TEXT);
-        if (!extra_badge) draw_text(cx + w - 75, cy + 4, "DEPTH: 0", 1, COL_DIM, COL_BG);
     } else if (eg_depth > 0) {
         /* Normal: Baseline is at bottom (floor_y), peak scaled upwards by depth */
         int abs_dep = eg_depth > 63 ? 63 : eg_depth;
@@ -1058,15 +1090,6 @@ static void render_adsr_graphic(unsigned cx, unsigned cy, unsigned w, unsigned h
         draw_fill(x2 - 1, s_y - 1, 4, 4, COL_TEXT);
         draw_fill(x3 - 1, s_y - 1, 4, 4, COL_TEXT);
         draw_fill(x4 - 1, floor_y - 1, 3, 3, COL_TEXT);
-
-        if (!extra_badge) {
-            char dep_str[24];
-            strcpy(dep_str, "DEPTH: +");
-            char dnum[8];
-            int_to_str(dnum, eg_depth);
-            strcat(dep_str, dnum);
-            draw_text(cx + w - 85, cy + 4, dep_str, 1, COL_ACCENT, COL_BG);
-        }
     } else {
         /* Inverted: Baseline is at top (top_y), peak plunges downwards */
         int abs_dep = -eg_depth > 63 ? 63 : -eg_depth;
@@ -1110,16 +1133,6 @@ static void render_adsr_graphic(unsigned cx, unsigned cy, unsigned w, unsigned h
         draw_fill(x2 - 1, s_y - 1, 4, 4, COL_AMBER);
         draw_fill(x3 - 1, s_y - 1, 4, 4, COL_GREEN);
         draw_fill(x4 - 1, top_y - 1, 3, 3, COL_TEXT);
-
-        if (!extra_badge) {
-            char dep_str[24];
-            strcpy(dep_str, "[INV DEP: ");
-            char dnum[8];
-            int_to_str(dnum, eg_depth);
-            strcat(dep_str, dnum);
-            strcat(dep_str, "]");
-            draw_text(cx + w - 98, cy + 4, dep_str, 1, COL_RED, COL_BG);
-        }
     }
 
     /* Labels below envelope */
@@ -1136,11 +1149,12 @@ static void render_asr_graphic(unsigned cx, unsigned cy, unsigned w, unsigned h,
     draw_fill(cx, cy + h - 1, w, 1, COL_BORDER);
 
     int floor_y = cy + h - 14;
-    int top_y   = cy + 10;
+    int top_y   = cy + 17;
     int act_h   = floor_y - top_y;
 
-    /* Title badge on left */
-    draw_text(cx + 6, cy + 4, title, 1, COL_AMBER, COL_BG);
+    if (title && title[0] != '\0') {
+        draw_text(cx + 6, cy + 4, title, 1, COL_AMBER, COL_BG);
+    }
 
     /* Segment widths in pixels */
     int a_w = 4 + (atk * 55) / 127;
@@ -1184,7 +1198,7 @@ static void render_asr_graphic(unsigned cx, unsigned cy, unsigned w, unsigned h,
         draw_fill(x2 - 1, s_y - 1, 4, 4, COL_GREEN);
         draw_fill(x3 - 1, floor_y - 1, 3, 3, COL_PURPLE);
 
-        draw_text(cx + w - 68, cy + 4, "[INV: OFF]", 1, COL_ACCENT, COL_BG);
+        draw_text(cx + 52, cy + 4, "[OFF]", 1, COL_DIM, COL_BG);
     } else {
         /* Inverted: starts at top baseline, plunges down to sustain, holds at sustain, climbs back to top */
         draw_fill(x0, top_y, (x3 - x0), 1, COL_DIM);
@@ -1218,7 +1232,7 @@ static void render_asr_graphic(unsigned cx, unsigned cy, unsigned w, unsigned h,
         draw_fill(x2 - 1, inv_s_y - 1, 4, 4, COL_GREEN);
         draw_fill(x3 - 1, top_y - 1, 3, 3, COL_TEXT);
 
-        draw_text(cx + w - 68, cy + 4, "[INV: ON]", 1, COL_RED, COL_BG);
+        draw_text(cx + 52, cy + 4, "[ON]", 1, COL_RED, COL_BG);
     }
 
     /* Labels below envelope */
@@ -1230,7 +1244,7 @@ static void render_asr_graphic(unsigned cx, unsigned cy, unsigned w, unsigned h,
     char des_str[24];
     strcpy(des_str, "MOD: ");
     strcat(des_str, des_name);
-    draw_text(cx + w - 100, cy + h - 11, des_str, 1, COL_AMBER, COL_BG);
+    draw_text(cx + w - 75, cy + 4, des_str, 1, COL_AMBER, COL_BG);
 }
 
 static void render_pitch_eg_graphic(unsigned cx, unsigned cy, unsigned w, unsigned h, int atk, int dec, int sus, int depth, int bend_range) {
@@ -1239,10 +1253,10 @@ static void render_pitch_eg_graphic(unsigned cx, unsigned cy, unsigned w, unsign
     draw_fill(cx, cy + h - 1, w, 1, COL_BORDER);
 
     int floor_y = cy + h - 14;
-    int top_y   = cy + 10;
+    int top_y   = cy + 17;
     int act_h   = floor_y - top_y;
 
-    draw_text(cx + 6, cy + 4, "PITCH EG", 1, COL_AMBER, COL_BG);
+    draw_text(cx + 6, cy + 4, "BendRange:", 1, COL_AMBER, COL_BG);
 
     /* Bend Range Badge */
     char bend_badge[24];
@@ -1251,8 +1265,7 @@ static void render_pitch_eg_graphic(unsigned cx, unsigned cy, unsigned w, unsign
     int_to_str(bnum, bend_range);
     strcat(bend_badge, bnum);
     strcat(bend_badge, "st]");
-    draw_fill(cx + 66, cy + 3, 56, 11, COL_PANEL);
-    draw_text(cx + 68, cy + 4, bend_badge, 1, COL_AMBER, COL_PANEL);
+    draw_text(cx + 68, cy + 4, bend_badge, 1, COL_ACCENT, COL_BG);
 
     int a_w = 4 + (atk * 55) / 127;
     int d_w = 4 + (dec * 55) / 127;
@@ -1301,7 +1314,7 @@ static void render_pitch_eg_graphic(unsigned cx, unsigned cy, unsigned w, unsign
         char dnum[8];
         int_to_str(dnum, depth);
         strcat(dep_str, dnum);
-        draw_text(cx + w - 85, cy + 4, dep_str, 1, COL_ACCENT, COL_BG);
+        draw_text(cx + w - 75, cy + 4, dep_str, 1, COL_ACCENT, COL_BG);
     } else {
         int abs_dep = -depth > 63 ? 63 : -depth;
         int peak_span = (abs_dep * act_h) / 63;
@@ -1332,12 +1345,11 @@ static void render_pitch_eg_graphic(unsigned cx, unsigned cy, unsigned w, unsign
         draw_fill(x3 - 1, s_y - 1, 4, 4, COL_GREEN);
 
         char dep_str[24];
-        strcpy(dep_str, "[INV DEP: ");
+        strcpy(dep_str, "INV: ");
         char dnum[8];
         int_to_str(dnum, depth);
         strcat(dep_str, dnum);
-        strcat(dep_str, "]");
-        draw_text(cx + w - 98, cy + 4, dep_str, 1, COL_RED, COL_BG);
+        draw_text(cx + w - 75, cy + 4, dep_str, 1, COL_RED, COL_BG);
     }
 
     draw_text(x0 + a_w / 2 - 3, cy + h - 11, "A", 1, (depth < 0) ? COL_RED : COL_ACCENT, COL_BG);
@@ -1722,7 +1734,7 @@ void bpsynth_ui_render(void (*fill_fn)(unsigned x, unsigned y, unsigned w, unsig
             draw_text(8, 200, "SELECT: TRACK ON/OFF   ALGO: TABS (1-3)", 1, COL_DIM, COL_BG);
             draw_text(8, 215, "K1:TRACK  K2:DEPTH  K3:CURVE (-64..+64)  K4:CUTOFF", 1, COL_DIM, COL_BG);
         } else if (filter_tab == 2) {
-            render_adsr_graphic(12, 50, 216, 75, "FILTER EG", flt_atk, flt_dec, flt_sus, flt_rel, flt_eg_depth, 0);
+            render_adsr_graphic(12, 50, 216, 75, "EG Depth:", flt_atk, flt_dec, flt_sus, flt_rel, flt_eg_depth, 0);
 
             /* Sliders */
             draw_slider(6,   135, 54, 40, "ATTACK",  flt_atk, 0, 127, false, 0);
@@ -1756,12 +1768,12 @@ void bpsynth_ui_render(void (*fill_fn)(unsigned x, unsigned y, unsigned w, unsig
         if (env_tab == 0) {
             /* AMP EG Hero */
             char vel_badge[24];
-            strcpy(vel_badge, "[VEL: ");
+            strcpy(vel_badge, "[");
             char vnum[8];
             int_to_str(vnum, amp_velocity);
             strcat(vel_badge, vnum);
             strcat(vel_badge, "]");
-            render_adsr_graphic(12, 50, 216, 75, "AMP EG", amp_atk, amp_dec, amp_sus, amp_rel, 63, vel_badge);
+            render_adsr_graphic(12, 50, 216, 75, "Velocity:", amp_atk, amp_dec, amp_sus, amp_rel, 63, vel_badge);
 
             /* Sliders */
             draw_slider(6,   135, 54, 40, "ATTACK",  amp_atk, 0, 127, false, 0);
@@ -1773,7 +1785,7 @@ void bpsynth_ui_render(void (*fill_fn)(unsigned x, unsigned y, unsigned w, unsig
             draw_text(8, 215, "K1:ATTACK  K2:DECAY  K3:SUSTAIN  K4:RELEASE", 1, COL_DIM, COL_BG);
         } else if (env_tab == 1) {
             /* FILTER EG Hero (with Inversion) */
-            render_adsr_graphic(12, 50, 216, 75, "FILTER EG", flt_atk, flt_dec, flt_sus, flt_rel, flt_eg_depth, 0);
+            render_adsr_graphic(12, 50, 216, 75, "EG Depth:", flt_atk, flt_dec, flt_sus, flt_rel, flt_eg_depth, 0);
 
             /* Sliders */
             draw_slider(6,   135, 54, 40, "ATTACK",  flt_atk, 0, 127, false, 0);
