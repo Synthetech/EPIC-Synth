@@ -247,6 +247,38 @@ void bpsynth_ui_init(void) {
 void bpsynth_ui_button(unsigned button_idx, int is_down) {
     if (!is_down) return;
 
+    /* When Save Dialog is open: OCT+ / OCT- character helpers */
+    if (save_dialog_open && !save_confirm_prompt) {
+        if (button_idx == 1) { /* OCT + Button -> Toggle Case */
+            char ch = save_name[save_cursor];
+            if (ch >= 'A' && ch <= 'Z') {
+                ch = ch - 'A' + 'a';
+            } else if (ch >= 'a' && ch <= 'z') {
+                ch = ch - 'a' + 'A';
+            } else if (ch >= '0' && ch <= '9') {
+                ch = 'A';
+            } else {
+                ch = 'A';
+            }
+            save_name[save_cursor] = ch;
+            return;
+        }
+        if (button_idx == 0) { /* OCT - Button -> Jump to Numbers & Symbols */
+            char ch = save_name[save_cursor];
+            if (ch < '0' || ch > '9') {
+                ch = '0';
+            } else {
+                if (ch == '0') ch = '1';
+                else if (ch == '1') ch = '-';
+                else if (ch == '-') ch = '_';
+                else if (ch == '_') ch = '.';
+                else ch = '0';
+            }
+            save_name[save_cursor] = ch;
+            return;
+        }
+    }
+
     if (button_idx == 8) { /* HOME Button */
         if (save_dialog_open) {
             save_dialog_open = false;
@@ -1661,7 +1693,7 @@ void bpsynth_ui_render(void (*fill_fn)(unsigned x, unsigned y, unsigned w, unsig
         draw_fill(230, 16, 2, 208, COL_ACCENT);
 
         /* 1. Header Title */
-        draw_text(52, 22, ">>> PRESET MANAGER <<<", 1, COL_ACCENT, COL_PANEL);
+        draw_text(52, 20, ">>> PRESET MANAGER <<<", 1, COL_ACCENT, COL_PANEL);
 
         /* 2. SOURCE & DYNAMIC ACTION BADGE */
         char src_str[24];
@@ -1675,20 +1707,23 @@ void bpsynth_ui_render(void (*fill_fn)(unsigned x, unsigned y, unsigned w, unsig
         draw_text(16, 38, src_str, 1, COL_TEXT, COL_PANEL);
 
         bool is_overwrite = (activePresetBank == 1 && save_target_slot == activePresetSlot + 1);
-        const char *action_badge = is_overwrite ? "[OVERWRITE]" : "[SAVE AS COPY]";
-        uint16_t action_col = is_overwrite ? COL_RED : COL_ACCENT;
-        unsigned ab_len = (unsigned)strlen(action_badge);
-        draw_text(224 - ab_len * 6, 38, action_badge, 1, action_col, COL_PANEL);
+        if (is_overwrite) {
+            draw_fill(144, 34, 80, 14, COL_RED);
+            draw_text(152, 38, "OVERWRITE", 1, COL_TEXT, COL_RED);
+        } else {
+            draw_fill(134, 34, 90, 14, COL_ACCENT);
+            draw_text(138, 38, "SAVE AS COPY", 1, COL_BG, COL_ACCENT);
+        }
 
         draw_fill(14, 52, 212, 1, COL_BORDER);
 
         /* 3. NAME INPUT BOX & CATEGORY PILL ON THE RIGHT */
         /* Name Input Box */
-        draw_fill(16, 60, 134, 28, COL_PANEL_HI);
-        draw_fill(16, 60, 134, 1, COL_BORDER);
-        draw_fill(16, 87, 134, 1, COL_BORDER);
+        draw_fill(16, 60, 136, 28, COL_PANEL_HI);
+        draw_fill(16, 60, 136, 1, COL_BORDER);
+        draw_fill(16, 87, 136, 1, COL_BORDER);
         draw_fill(16, 60, 1, 28, COL_BORDER);
-        draw_fill(149, 60, 1, 28, COL_BORDER);
+        draw_fill(151, 60, 1, 28, COL_BORDER);
 
         /* Render save_name in Font11x18 */
         draw_text_11x18(22, 65, save_name, COL_TEXT, COL_PANEL_HI);
@@ -1699,12 +1734,10 @@ void bpsynth_ui_render(void (*fill_fn)(unsigned x, unsigned y, unsigned w, unsig
             draw_fill(cursor_x, 84, 11, 2, COL_AMBER);
         }
 
-        /* Category Pill on Right */
+        /* Category Pill on Right - Matches Preset Browser format */
         uint16_t cat_col = get_category_color(save_category);
-        draw_fill(158, 62, 66, 24, cat_col);
-        const char *cat_txt = category_names[save_category];
-        unsigned ct_len = (unsigned)strlen(cat_txt);
-        draw_text(158 + (66 - ct_len * 6) / 2, 70, cat_txt, 1, COL_BG, cat_col);
+        draw_fill(166, 66, 52, 16, cat_col);
+        draw_text(174, 71, cat_abbreviations[save_category], 1, COL_BG, cat_col);
 
         /* 4. TARGET SLOT & OVERWRITE INSPECTION */
         char target_str[24];
@@ -1714,7 +1747,7 @@ void bpsynth_ui_render(void (*fill_fn)(unsigned x, unsigned y, unsigned w, unsig
         if (save_target_slot < 10) strcat(target_str, "00");
         else if (save_target_slot < 100) strcat(target_str, "0");
         strcat(target_str, tnum);
-        draw_text_11x18(16, 98, target_str, COL_GREEN, COL_PANEL);
+        draw_text_11x18(16, 96, target_str, COL_GREEN, COL_PANEL);
 
         const char *existing_name = user_preset_names[save_target_slot - 1];
         char clean_exist[12];
@@ -1724,22 +1757,31 @@ void bpsynth_ui_render(void (*fill_fn)(unsigned x, unsigned y, unsigned w, unsig
         while (elen > 0 && clean_exist[elen - 1] == ' ') clean_exist[--elen] = '\0';
 
         char warn_str[48];
-        if (elen > 0) {
+        bool has_exist = (elen > 0);
+        if (has_exist) {
             strcpy(warn_str, "(\"");
             strcat(warn_str, clean_exist);
             strcat(warn_str, "\" WILL BE OVERWRITTEN!)");
-            draw_text(16, 122, warn_str, 1, COL_RED, COL_PANEL);
         } else {
             strcpy(warn_str, "(EMPTY SLOT - SAFE TO WRITE)");
-            draw_text(16, 122, warn_str, 1, COL_DIM, COL_PANEL);
         }
+        unsigned w_len = (unsigned)strlen(warn_str);
+        draw_text((240 - w_len * 6) / 2, 120, warn_str, 1, has_exist ? COL_RED : COL_DIM, COL_PANEL);
 
-        draw_fill(14, 138, 212, 1, COL_BORDER);
+        draw_fill(14, 136, 212, 1, COL_BORDER);
 
-        /* 5. NAVIGATION / KNOB LEGENDS */
-        draw_text(22, 146, "K1:CHAR   K2:POS   K3:CAT   K4:SLOT", 1, COL_DIM, COL_PANEL);
-        draw_text(22, 162, "ALGO: JUMP +/-10        PRESETS: +/-1", 1, COL_AMBER, COL_PANEL);
-        draw_text(30, 184, "[SAVE]: WRITE        [HOME]: CANCEL", 1, COL_TEXT, COL_PANEL);
+        /* 5. NAVIGATION / KNOB LEGENDS (Clean 2-Column Grid) */
+        draw_text(18, 144, "K1:CHAR   K2:POS", 1, COL_DIM, COL_PANEL);
+        draw_text(126, 144, "K3:CAT   K4:SLOT", 1, COL_DIM, COL_PANEL);
+
+        draw_text(18, 160, "ALGO: JUMP +/-10", 1, COL_AMBER, COL_PANEL);
+        draw_text(126, 160, "PRESET: +/-1", 1, COL_AMBER, COL_PANEL);
+
+        draw_text(18, 176, "OCT+: CASE (A/a)", 1, COL_ACCENT, COL_PANEL);
+        draw_text(126, 176, "OCT-: 0-9 / SYM", 1, COL_ACCENT, COL_PANEL);
+
+        draw_text(18, 194, "[SAVE]: WRITE", 1, COL_GREEN, COL_PANEL);
+        draw_text(126, 194, "[HOME]: CANCEL", 1, COL_TEXT, COL_PANEL);
 
         /* 6. CONFIRM MODAL OVERLAY */
         if (save_confirm_prompt) {
