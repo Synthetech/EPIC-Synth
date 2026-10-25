@@ -62,6 +62,35 @@ static char save_name[12];
 static int  save_cursor = 0;
 static int  save_category = 1;
 static int  save_target_slot = 1;
+
+static const char preset_charset[] = 
+    "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+    "abcdefghijklmnopqrstuvwxyz"
+    "0123456789"
+    " -_./+#:!?()&*";
+#define CHARSET_UPPER_START 0
+#define CHARSET_LOWER_START 26
+#define CHARSET_NUM_START   52
+#define CHARSET_SYM_START   62
+#define CHARSET_LEN         76
+
+static int char_to_charset_idx(char c) {
+    for (int i = 0; i < CHARSET_LEN; i++) {
+        if (preset_charset[i] == c) return i;
+    }
+    return 0;
+}
+
+static inline bool is_charset_num(char c) {
+    return (c >= '0' && c <= '9');
+}
+
+static inline bool is_charset_sym(char c) {
+    for (int i = CHARSET_SYM_START; i < CHARSET_LEN; i++) {
+        if (preset_charset[i] == c) return true;
+    }
+    return false;
+}
 static uint32_t toast_until = 0;
 static const char *toast_msg = "";
 
@@ -249,30 +278,26 @@ void bpsynth_ui_button(unsigned button_idx, int is_down) {
 
     /* When Save Dialog is open: OCT+ / OCT- character helpers */
     if (save_dialog_open && !save_confirm_prompt) {
-        if (button_idx == 1) { /* OCT + Button -> Toggle Case */
+        if (button_idx == 1) { /* OCT + Button -> UP/LOW CASE */
             char ch = save_name[save_cursor];
             if (ch >= 'A' && ch <= 'Z') {
                 ch = ch - 'A' + 'a';
             } else if (ch >= 'a' && ch <= 'z') {
                 ch = ch - 'a' + 'A';
-            } else if (ch >= '0' && ch <= '9') {
-                ch = 'A';
             } else {
                 ch = 'A';
             }
             save_name[save_cursor] = ch;
             return;
         }
-        if (button_idx == 0) { /* OCT - Button -> Jump to Numbers & Symbols */
+        if (button_idx == 0) { /* OCT - Button -> Toggle between NUM and SYM */
             char ch = save_name[save_cursor];
-            if (ch < '0' || ch > '9') {
-                ch = '0';
+            if (is_charset_num(ch)) {
+                ch = preset_charset[CHARSET_SYM_START]; /* Jump to Symbols starting at Space ' ' */
+            } else if (is_charset_sym(ch)) {
+                ch = preset_charset[CHARSET_NUM_START]; /* Jump to Numbers starting at '0' */
             } else {
-                if (ch == '0') ch = '1';
-                else if (ch == '1') ch = '-';
-                else if (ch == '-') ch = '_';
-                else if (ch == '_') ch = '.';
-                else ch = '0';
+                ch = preset_charset[CHARSET_NUM_START]; /* From letters, jump to Numbers '0' */
             }
             save_name[save_cursor] = ch;
             return;
@@ -390,13 +415,13 @@ void bpsynth_ui_encoder(unsigned encoder_idx, int delta) {
             case 6: /* PRESETS Encoder -> Target Slot +/-1 */
                 save_target_slot = clamp_val(save_target_slot + delta, 1, 128);
                 break;
-            case 2: { /* Knob 1 -> Change Character */
+            case 2: { /* Knob 1 -> Change Character (Grouped Preset Charset) */
                 char c = save_name[save_cursor];
-                if (c == 0) c = ' ';
-                c += delta;
-                if (c < ' ') c = '~';
-                if (c > '~') c = ' ';
-                save_name[save_cursor] = c;
+                int idx = char_to_charset_idx(c);
+                idx += delta;
+                if (idx < 0) idx = CHARSET_LEN - 1;
+                if (idx >= CHARSET_LEN) idx = 0;
+                save_name[save_cursor] = preset_charset[idx];
                 break;
             }
             case 3: /* Knob 2 -> Move Cursor */
@@ -1777,8 +1802,8 @@ void bpsynth_ui_render(void (*fill_fn)(unsigned x, unsigned y, unsigned w, unsig
         draw_text(18, 160, "ALGO: JUMP +/-10", 1, COL_AMBER, COL_PANEL);
         draw_text(126, 160, "PRESET: +/-1", 1, COL_AMBER, COL_PANEL);
 
-        draw_text(18, 176, "OCT+: CASE (A/a)", 1, COL_ACCENT, COL_PANEL);
-        draw_text(126, 176, "OCT-: 0-9 / SYM", 1, COL_ACCENT, COL_PANEL);
+        draw_text(18, 176, "OCT+: UP/LOW CASE", 1, COL_ACCENT, COL_PANEL);
+        draw_text(126, 176, "OCT-: NUM / SYM", 1, COL_ACCENT, COL_PANEL);
 
         draw_text(18, 194, "[SAVE]: WRITE", 1, COL_GREEN, COL_PANEL);
         draw_text(126, 194, "[HOME]: CANCEL", 1, COL_TEXT, COL_PANEL);
