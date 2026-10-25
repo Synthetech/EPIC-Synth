@@ -350,10 +350,13 @@ void bpsynth_ui_encoder(unsigned encoder_idx, int delta) {
     /* SELECT Encoder (0) */
     if (encoder_idx == 0) {
         if (current_page == BPSYNTH_PAGE_HOME) {
-            /* Toggle User vs Factory Bank */
-            activePresetBank = (activePresetBank == 1) ? 0 : 1;
-            SynthPreset p;
-            preset_load(activePresetBank, activePresetSlot, &p);
+            /* CW -> User Bank (1), CCW -> Preset / Factory Bank (0) */
+            int new_bank = (delta > 0) ? 1 : 0;
+            if (new_bank != activePresetBank) {
+                activePresetBank = new_bank;
+                SynthPreset p;
+                preset_load(activePresetBank, activePresetSlot, &p);
+            }
         } else if (current_page == BPSYNTH_PAGE_ENGINE) {
             /* Switch Engine Mode */
             engineMode = clamp_val(engineMode + delta, 0, 4);
