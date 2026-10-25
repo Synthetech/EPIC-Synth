@@ -109,6 +109,25 @@ static void int_to_str(char *dest, int val) {
     *dest = '\0';
 }
 
+static const char *cat_abbreviations[CAT_COUNT] = {
+    "INIT", "LEAD", "BASS", "PAD ", "STRG", "PLUK", "ARP ", "GATE", "KEYS", "FX  "
+};
+
+static uint16_t get_category_color(uint8_t cat) {
+    switch (cat) {
+        case CAT_LEAD:    return COL_ACCENT; /* 0x07ff Cyan */
+        case CAT_BASS:    return COL_AMBER;  /* 0xfd20 Amber */
+        case CAT_PAD:     return 0xc43f;     /* Lavender / Purple */
+        case CAT_STRINGS: return 0xfb90;     /* Coral / Rose */
+        case CAT_PLUCK:   return 0x3dfd;     /* Sky Blue */
+        case CAT_ARP:     return 0x36b3;     /* Mint Green */
+        case CAT_GATER:   return 0xf273;     /* Hot Pink / Magenta */
+        case CAT_KEYS:    return 0xfde4;     /* Warm Yellow */
+        case CAT_FX:      return 0xa724;     /* Lime Green */
+        default:          return COL_DIM;    /* Slate Grey */
+    }
+}
+
 static void trigger_popup(enum bpsynth_popup type, const char *title, const char *sub, int val) {
     active_popup = type;
     popup_title = title;
@@ -477,11 +496,22 @@ void bpsynth_ui_encoder(unsigned encoder_idx, int delta) {
             }
         } else { /* 2.BROWSER */
             switch (encoder_idx) {
-                case 2: flt_cutoff = clamp_val((int)flt_cutoff + delta * 2, 0, 127); break;
-                case 3: flt_reso   = clamp_val((int)flt_reso + delta * 2, 0, 127); break;
-                case 4: mw1_val    = (uint8_t)clamp_val((int)mw1_val + delta * 2, 0, 127); WheelMod_setup(ModWhlSel1_LCD, mw1_val); break;
+                case 2:
+                    flt_cutoff = clamp_val((int)flt_cutoff + delta * 2, 0, 127);
+                    trigger_popup(POPUP_SLIDER, "CUTOFF", "", flt_cutoff);
+                    break;
+                case 3:
+                    flt_reso = clamp_val((int)flt_reso + delta * 2, 0, 127);
+                    trigger_popup(POPUP_SLIDER, "RESONANCE", "", flt_reso);
+                    break;
+                case 4:
+                    mw1_val = (uint8_t)clamp_val((int)mw1_val + delta * 2, 0, 127);
+                    WheelMod_setup(ModWhlSel1_LCD, mw1_val);
+                    trigger_popup(POPUP_SLIDER, "MOD WHEEL 1", get_mw_name(ModWhlSel1_LCD), mw1_val);
+                    break;
                 case 5: {
                     browser_cat_filter = clamp_val(browser_cat_filter + delta, 0, BROWSER_CAT_COUNT - 1);
+                    trigger_popup(POPUP_SLIDER, "CAT FILTER", browser_cat_names[browser_cat_filter], browser_cat_filter * (127 / (BROWSER_CAT_COUNT - 1)));
                     if (browser_cat_filter > 0) {
                         uint8_t target_cat = browser_cat_map[browser_cat_filter];
                         uint8_t cur_cat = (activePresetBank == 1) ? user_preset_categories[activePresetSlot] : factory_presets[activePresetSlot].category;
@@ -1736,7 +1766,7 @@ void bpsynth_ui_render(void (*fill_fn)(unsigned x, unsigned y, unsigned w, unsig
             draw_text(8, 200, "PRESETS: SELECT PATCH   SELECT: BANK (P/U)", 1, COL_DIM, COL_BG);
             draw_text(8, 215, "ALGO: MACRO GROUP (1-4)   HOME: PRESET BROWSER", 1, COL_DIM, COL_BG);
         } else {
-            /* 2. BROWSER TAB (10 Presets in 2 Columns of 5) */
+            /* 2. BROWSER TAB (Single Column of 10 Presets in Large Scale=2 Text) */
             int decade = activePresetSlot / 10;
             char page_str[32];
             strcpy(page_str, "DECADE: ");
@@ -1744,72 +1774,137 @@ void bpsynth_ui_render(void (*fill_fn)(unsigned x, unsigned y, unsigned w, unsig
             int_to_str(dstr, decade + 1);
             strcat(page_str, dstr);
             strcat(page_str, "/13");
-            draw_text(12, 48, page_str, 1, COL_DIM, COL_BG);
+            draw_text(12, 46, page_str, 1, COL_DIM, COL_BG);
 
             char cat_badge[32];
-            strcpy(cat_badge, "[CAT: ");
+            strcpy(cat_badge, "[FILTER: ");
             strcat(cat_badge, browser_cat_names[browser_cat_filter]);
             strcat(cat_badge, "]");
-            draw_text(150, 48, cat_badge, 1, (browser_cat_filter > 0) ? COL_AMBER : COL_DIM, COL_BG);
+            draw_text(142, 46, cat_badge, 1, (browser_cat_filter > 0) ? COL_AMBER : COL_DIM, COL_BG);
 
-            /* Render 10 slots: 5 on left column, 5 on right column */
+            /* Render 10 slots in single column (Y=58 to Y=217) */
             for (int i = 0; i < 10; i++) {
-                int col = (i < 5) ? 0 : 1;
-                int row = (i < 5) ? i : (i - 5);
-                unsigned bx = (col == 0) ? 8 : 122;
-                unsigned by = 58 + row * 14;
-
+                unsigned bx = 6;
+                unsigned by = 58 + i * 16;
                 int slot = decade * 10 + i;
+
                 if (slot > 127) {
-                    draw_fill(bx, by, 110, 13, COL_PANEL);
+                    draw_fill(bx, by, 228, 15, COL_PANEL);
                     continue;
                 }
 
                 bool is_active = (slot == activePresetSlot);
                 const char *s_name = (activePresetBank == 1) ? user_preset_names[slot] : factory_presets[slot].name;
                 uint8_t s_cat = (activePresetBank == 1) ? user_preset_categories[slot] : factory_presets[slot].category;
+                uint8_t cat_idx = (s_cat < CAT_COUNT) ? s_cat : CAT_INIT;
+                uint16_t cat_col = get_category_color(cat_idx);
+
+                /* 3-digit fixed-width preset number: "001".."128" */
+                char num_str[6];
+                if (slot + 1 < 10) {
+                    num_str[0] = '0';
+                    num_str[1] = '0';
+                    num_str[2] = '0' + (slot + 1);
+                    num_str[3] = '\0';
+                } else if (slot + 1 < 100) {
+                    num_str[0] = '0';
+                    int_to_str(num_str + 1, slot + 1);
+                } else {
+                    int_to_str(num_str, slot + 1);
+                }
+
+                /* Clean name (up to 9 chars trimmed) */
+                char clean_name[12];
+                strncpy(clean_name, s_name, 9);
+                clean_name[9] = '\0';
+                int nlen = (int)strlen(clean_name);
+                while (nlen > 0 && clean_name[nlen - 1] == ' ') {
+                    clean_name[nlen - 1] = '\0';
+                    nlen--;
+                }
 
                 if (is_active) {
-                    draw_fill(bx, by, 110, 13, COL_ACCENT);
+                    draw_fill(bx, by, 228, 15, COL_PANEL_HI);
+                    draw_fill(bx, by, 3, 15, COL_ACCENT);
+                    draw_fill(bx, by, 228, 1, COL_ACCENT);
+                    draw_fill(bx, by + 14, 228, 1, COL_ACCENT);
+
+                    /* Number & Name at scale=2 */
+                    draw_text(bx + 6, by + 1, num_str, 2, COL_ACCENT, COL_PANEL_HI);
+                    draw_text(bx + 46, by + 1, clean_name, 2, COL_TEXT, COL_PANEL_HI);
+
+                    /* Solid filled category pill */
+                    draw_fill(bx + 172, by + 2, 50, 11, cat_col);
+                    draw_text(bx + 184, by + 4, cat_abbreviations[cat_idx], 1, COL_BG, cat_col);
                 } else {
-                    draw_fill(bx, by, 110, 13, COL_PANEL);
-                    draw_fill(bx, by, 110, 1, COL_BORDER);
+                    draw_fill(bx, by, 228, 15, COL_PANEL);
+                    draw_fill(bx, by + 14, 228, 1, COL_BG);
+
+                    /* Number & Name at scale=2 */
+                    draw_text(bx + 6, by + 1, num_str, 2, COL_DIM, COL_PANEL);
+                    draw_text(bx + 46, by + 1, clean_name, 2, 0xc638, COL_PANEL);
+
+                    /* Outlined category pill */
+                    draw_fill(bx + 172, by + 2, 50, 11, COL_PANEL);
+                    draw_fill(bx + 172, by + 2, 50, 1, cat_col);
+                    draw_fill(bx + 172, by + 12, 50, 1, cat_col);
+                    draw_fill(bx + 172, by + 2, 1, 11, cat_col);
+                    draw_fill(bx + 221, by + 2, 1, 11, cat_col);
+                    draw_text(bx + 184, by + 4, cat_abbreviations[cat_idx], 1, cat_col, COL_PANEL);
                 }
-
-                /* Preset Number */
-                char snum[8];
-                int_to_str(snum, slot + 1);
-                char num_prefix[12];
-                if (slot + 1 < 10) {
-                    strcpy(num_prefix, "0");
-                    strcat(num_prefix, snum);
-                } else {
-                    strcpy(num_prefix, snum);
-                }
-                draw_text(bx + 3, by + 3, num_prefix, 1, is_active ? COL_BG : COL_DIM, is_active ? COL_ACCENT : COL_PANEL);
-
-                /* Preset Name (truncated to 8 chars to fit with category) */
-                char trunc_name[10];
-                strncpy(trunc_name, s_name, 8);
-                trunc_name[8] = '\0';
-                draw_text(bx + 18, by + 3, trunc_name, 1, is_active ? COL_BG : COL_TEXT, is_active ? COL_ACCENT : COL_PANEL);
-
-                /* Category Code (3 chars e.g. LED, BAS, PAD) */
-                const char *c_full = category_names[(s_cat < CAT_COUNT) ? s_cat : CAT_INIT];
-                char c_abbr[4];
-                strncpy(c_abbr, c_full, 3);
-                c_abbr[3] = '\0';
-                draw_text(bx + 86, by + 3, c_abbr, 1, is_active ? COL_BG : COL_AMBER, is_active ? COL_ACCENT : COL_PANEL);
             }
 
-            /* Sliders on Tab 2: K1 Cutoff, K2 Reso, K3 MW1, K4 Category Filter */
-            draw_slider(6,   135, 54, 40, "CUTOFF", flt_cutoff, 0, 127, false, 0);
-            draw_slider(65,  135, 54, 40, "RESO",   flt_reso,   0, 127, false, 0);
-            draw_slider(124, 135, 54, 40, "MW 1",   mw1_val,    0, 127, false, get_mw_name(ModWhlSel1_LCD));
-            draw_slider(183, 135, 54, 40, "CAT",    browser_cat_filter, 0, BROWSER_CAT_COUNT - 1, false, browser_cat_names[browser_cat_filter]);
+            /* Slim Footer Status Bar at Y=222 */
+            draw_fill(6, 221, 228, 1, COL_BORDER);
+            char footer_str[64];
+            char v_cut[8], v_res[8], v_mw[8];
+            int_to_str(v_cut, flt_cutoff);
+            int_to_str(v_res, flt_reso);
+            int_to_str(v_mw, mw1_val);
+            strcpy(footer_str, "CUT:");
+            strcat(footer_str, v_cut);
+            strcat(footer_str, " RES:");
+            strcat(footer_str, v_res);
+            strcat(footer_str, " MW1:");
+            strcat(footer_str, v_mw);
+            draw_text(8, 226, footer_str, 1, COL_DIM, COL_BG);
 
-            draw_text(8, 200, "PRESETS: +/-1   ALGO: DECADE (+/-10)   SEL: BANK", 1, COL_DIM, COL_BG);
-            draw_text(8, 215, "K1:CUTOFF  K2:RESO  K3:MW1  K4:CATEGORY FILTER", 1, COL_DIM, COL_BG);
+            char fcat_str[24];
+            strcpy(fcat_str, "[K4:");
+            strcat(fcat_str, browser_cat_names[browser_cat_filter]);
+            strcat(fcat_str, "]");
+            unsigned fcat_len = strlen(fcat_str);
+            draw_text(234 - fcat_len * 6, 226, fcat_str, 1, (browser_cat_filter > 0) ? COL_AMBER : COL_DIM, COL_BG);
+
+            /* Floating HUD Popup for K1/K2/K3/K4 adjustments */
+            if (now < popup_until && active_popup == POPUP_SLIDER) {
+                draw_fill(25, 84, 190, 52, COL_BG);
+                draw_fill(25, 84, 190, 2, COL_ACCENT);
+                draw_fill(25, 134, 190, 2, COL_ACCENT);
+                draw_fill(25, 84, 2, 52, COL_ACCENT);
+                draw_fill(213, 84, 2, 52, COL_ACCENT);
+
+                draw_text(35, 90, popup_title, 1, COL_AMBER, COL_BG);
+
+                if (popup_sub && popup_sub[0]) {
+                    draw_text(130, 90, popup_sub, 1, COL_ACCENT, COL_BG);
+                } else {
+                    char val_str[16];
+                    char vnum[8];
+                    int_to_str(vnum, popup_param_val);
+                    strcpy(val_str, "[");
+                    strcat(val_str, vnum);
+                    strcat(val_str, "]");
+                    draw_text(160, 90, val_str, 1, COL_ACCENT, COL_BG);
+                }
+
+                /* Graphical Slider Bar */
+                draw_fill(35, 110, 170, 14, COL_PANEL);
+                int bar_w = (popup_param_val * 168) / 127;
+                if (bar_w > 168) bar_w = 168;
+                if (bar_w < 0) bar_w = 0;
+                draw_fill(36, 111, bar_w, 12, COL_ACCENT);
+            }
         }
         return;
     }

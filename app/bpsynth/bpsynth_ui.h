@@ -21,7 +21,8 @@ enum bpsynth_popup {
     POPUP_PWM,
     POPUP_DETUNE,
     POPUP_SPREAD,
-    POPUP_SYNC
+    POPUP_SYNC,
+    POPUP_SLIDER
 };
 
 void bpsynth_ui_init(void);
