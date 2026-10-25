@@ -1540,14 +1540,23 @@ void bpsynth_ui_render(void (*fill_fn)(unsigned x, unsigned y, unsigned w, unsig
     draw_fill(0, 0, 240, 24, COL_PANEL);
     draw_fill(0, 24, 240, 1, COL_BORDER);
 
-    char top_left[32];
+    char top_left[16];
     char pnum_str[8];
     int_to_str(pnum_str, activePresetSlot + 1);
     strcpy(top_left, activePresetBank == 1 ? "U:" : "P:");
     strcat(top_left, pnum_str);
     draw_text(8, 7, top_left, 1, COL_ACCENT, COL_PANEL);
 
-    draw_text(130, 7, get_engine_name(engineMode), 1, COL_AMBER, COL_PANEL);
+    /* Preset Name next to Preset# */
+    unsigned pnum_len = strlen(top_left);
+    unsigned name_x = 8 + (pnum_len * 6) + 6;
+    draw_text(name_x, 7, psMemCopy, 1, COL_TEXT, COL_PANEL);
+
+    /* Engine Type right-aligned */
+    const char *eng = get_engine_name(engineMode);
+    unsigned eng_len = strlen(eng);
+    unsigned eng_x = 232 - (eng_len * 6);
+    draw_text(eng_x, 7, eng, 1, COL_AMBER, COL_PANEL);
 
     /* Toast Notification */
     if (now < toast_until && toast_msg) {
