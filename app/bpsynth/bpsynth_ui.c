@@ -58,6 +58,24 @@ static inline int clamp_val(int v, int min, int max) {
     return v;
 }
 
+static inline int step_signed_bipolar(int current, int delta, int min_val, int max_val) {
+    if (delta == 0) return current;
+    int step = delta * 2;
+    // If at an odd extremity, step by 1 on the way back to immediately realign to the even grid
+    if (current == max_val && delta < 0 && (max_val % 2 != 0)) {
+        return max_val - 1;
+    }
+    if (current == min_val && delta > 0 && (min_val % 2 != 0)) {
+        return min_val + 1;
+    }
+    int next_val = current + step;
+    // Zero-crossing snap: always land squarely on 0 when crossing or hitting zero
+    if ((current > 0 && next_val <= 0) || (current < 0 && next_val >= 0)) {
+        return 0;
+    }
+    return clamp_val(next_val, min_val, max_val);
+}
+
 static void int_to_str(char *dest, int val) {
     if (val < 0) {
         *dest++ = '-';
@@ -326,14 +344,14 @@ void bpsynth_ui_encoder(unsigned encoder_idx, int delta) {
                 key_trk_sw = (delta > 0) ? 1 : 0;
             } else if (filter_tab == 2) {
                 /* SELECT Knob: EG DEPTH (-63..+63) */
-                flt_eg_depth = clamp_val(flt_eg_depth + delta, -63, 63);
+                flt_eg_depth = step_signed_bipolar(flt_eg_depth, delta, -63, 63);
             }
         } else if (current_page == BPSYNTH_PAGE_ENV) {
             if (env_tab == 0) {
                 amp_velocity = clamp_val(amp_velocity + delta * 2, 0, 127);
             } else if (env_tab == 1) {
                 /* SELECT Knob: EG DEPTH (-63..+63) */
-                flt_eg_depth = clamp_val(flt_eg_depth + delta, -63, 63);
+                flt_eg_depth = step_signed_bipolar(flt_eg_depth, delta, -63, 63);
             } else if (env_tab == 2) {
                 pitch_bend_range = clamp_val(pitch_bend_range + delta, 1, 24);
             }
@@ -598,7 +616,7 @@ void bpsynth_ui_encoder(unsigned encoder_idx, int delta) {
                     flt_reso = clamp_val((int)flt_reso + delta * 2, 0, 127);
                     break;
                 case 4: /* Knob 3: EG Depth */
-                    flt_eg_depth = clamp_val((int)flt_eg_depth + delta * 2, -63, 63);
+                    flt_eg_depth = step_signed_bipolar(flt_eg_depth, delta, -63, 63);
                     break;
                 case 5: /* Knob 4: Velocity Sensitivity */
                     flt_vel = clamp_val((int)flt_vel + delta * 2, 0, 127);
@@ -613,7 +631,11 @@ void bpsynth_ui_encoder(unsigned encoder_idx, int delta) {
                     key_trk_dep = clamp_val((int)key_trk_dep + delta * 2, 0, 127);
                     break;
                 case 4: /* Knob 3: Curve (-64..0..+64, stored as 0..128) */
-                    key_trk_exp = clamp_val((int)key_trk_exp + delta * 2, 0, 128);
+                    {
+                        int cur_curve = (int)key_trk_exp - 64;
+                        cur_curve = step_signed_bipolar(cur_curve, delta, -64, 64);
+                        key_trk_exp = cur_curve + 64;
+                    }
                     break;
                 case 5: /* Knob 4: Cutoff (0..127) */
                     flt_cutoff = clamp_val((int)flt_cutoff + delta * 2, 0, 127);
@@ -658,7 +680,7 @@ void bpsynth_ui_encoder(unsigned encoder_idx, int delta) {
                 case 2: pitch_atk = clamp_val((int)pitch_atk + delta * 2, 0, 127); break;
                 case 3: pitch_dec = clamp_val((int)pitch_dec + delta * 2, 0, 127); break;
                 case 4: pitch_sus = clamp_val((int)pitch_sus + delta * 2, 0, 127); break;
-                case 5: pitch_pdp = clamp_val((int)pitch_pdp + delta * 2, -63, 63); break;
+                case 5: pitch_pdp = step_signed_bipolar(pitch_pdp, delta, -63, 63); break;
             }
         }
         return;
@@ -846,7 +868,7 @@ static void render_filter_curve(unsigned cx, unsigned cy, unsigned w, unsigned h
     unsigned grid1 = cx + (w * 25) / 100;
     unsigned grid2 = cx + (w * 55) / 100;
     unsigned grid3 = cx + (w * 80) / 100;
-    for (unsigned y = cy; y < cy + h; y += 4) {
+    for (unsigned y = cy + 16; y < cy + h - 14; y += 4) {
         draw_fill(grid1, y, 1, 2, COL_DIM);
         draw_fill(grid2, y, 1, 2, COL_DIM);
         draw_fill(grid3, y, 1, 2, COL_DIM);
@@ -855,46 +877,63 @@ static void render_filter_curve(unsigned cx, unsigned cy, unsigned w, unsigned h
     draw_text(grid2 - 12, cy + h - 11, "1kHz", 1, COL_DIM, COL_BG);
     draw_text(cx + w - 32, cy + h - 11, "16kHz", 1, COL_DIM, COL_BG);
 
-    if (type == 0) { /* OFF -> Flat Line Across Top */
-        draw_fill(cx + 4, cy + 12, w - 8, 2, COL_ACCENT);
-        draw_text(cx + w / 2 - 20, cy + 24, "BYPASS", 1, COL_DIM, COL_BG);
+    int floor_y = cy + h - 14;   /* Y = 111 */
+    int base_y  = cy + 28;       /* Y = 78 (Passband baseline) */
+    int reso_max = 10;           /* Max reso peak lifts up to Y = 68, safely below header text at Y=54..61 */
+
+    if (type == 0) { /* OFF -> Flat Line Across Passband with BYPASS indicator */
+        draw_fill(cx + 4, base_y, w - 8, 2, COL_DIM);
+        draw_text(cx + w / 2 - 18, base_y + 12, "BYPASS", 1, COL_DIM, COL_BG);
         return;
     }
 
     int cut_x = cx + 8 + (cutoff * (int)(w - 24)) / 127;
-    int reso_h = (reso * (int)(h / 3)) / 127;
+    int reso_h = (reso * reso_max) / 127;
+    int prev_py = base_y;
 
     for (unsigned x = 0; x < w - 12; x++) {
         int px = cx + 6 + x;
-        int py = cy + h - 14;
+        int py = floor_y;
 
-        if (type == 1 || type == 3) { /* LowPass */
-            if (px < cut_x - 12) {
-                py = cy + 16;
+        if (type == 1 || type == 3) { /* LowPass (12dB or 24dB) */
+            if (px < cut_x - 14) {
+                py = base_y;
             } else if (px < cut_x) {
-                int ratio = (px - (cut_x - 12));
-                py = cy + 16 - (ratio * reso_h) / 12;
+                int ratio = (px - (cut_x - 14));
+                py = base_y - (ratio * reso_h) / 14;
             } else {
                 int drop = px - cut_x;
-                int drop_y = cy + 16 - reso_h + (drop * drop) / 14;
-                py = (drop_y > (int)(cy + h - 14)) ? (cy + h - 14) : drop_y;
+                int slope = (type == 3) ? 10 : 16; /* 24dB drops faster than 12dB */
+                int drop_y = base_y - reso_h + (drop * drop) / slope;
+                py = (drop_y > floor_y) ? floor_y : drop_y;
             }
         } else { /* HighPass */
-            if (px > cut_x + 12) {
-                py = cy + 16;
+            if (px > cut_x + 14) {
+                py = base_y;
             } else if (px > cut_x) {
-                int ratio = ((cut_x + 12) - px);
-                py = cy + 16 - (ratio * reso_h) / 12;
+                int ratio = ((cut_x + 14) - px);
+                py = base_y - (ratio * reso_h) / 14;
             } else {
                 int drop = cut_x - px;
-                int drop_y = cy + 16 - reso_h + (drop * drop) / 14;
-                py = (drop_y > (int)(cy + h - 14)) ? (cy + h - 14) : drop_y;
+                int slope = (type == 4) ? 10 : 16;
+                int drop_y = base_y - reso_h + (drop * drop) / slope;
+                py = (drop_y > floor_y) ? floor_y : drop_y;
             }
         }
-        draw_fill(px, py, 1, 2, COL_ACCENT);
-        /* Subtle glow column under cutoff point */
+
+        /* Clamp py to safe viewport */
+        if (py < (int)cy + 17) py = cy + 17;
+        if (py > floor_y) py = floor_y;
+
+        if (x == 0) prev_py = py;
+        int y_min = (py < prev_py) ? py : prev_py;
+        int y_max = (py > prev_py) ? py : prev_py;
+        draw_fill(px, y_min, 1, y_max - y_min + 2, COL_ACCENT);
+        prev_py = py;
+
+        /* Subtle amber marker column under cutoff point */
         if (px == cut_x) {
-            draw_fill(px, py, 2, (cy + h - 14) - py, COL_AMBER);
+            draw_fill(px, py, 2, floor_y - py, COL_AMBER);
         }
     }
 }
