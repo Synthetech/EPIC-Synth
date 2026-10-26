@@ -201,7 +201,7 @@ static void draw_char_11x18(unsigned x, unsigned y, char ch, uint16_t col, uint1
         draw_fill(x, y, 12, 18, bg);
     }
     for (int r = 0; r < 18; r++) {
-        if (bg == 0 && r >= 16) continue;
+        // full 18-row rendering
         uint16_t row_bits = glyph[r];
         if (!row_bits) continue;
         int run_start = -1;
@@ -1884,16 +1884,19 @@ void bpsynth_ui_render(void (*fill_fn)(unsigned x, unsigned y, unsigned w, unsig
     draw_fill(0, 24, 240, 1, COL_BORDER);
 
     char top_left[16];
+    strcpy(top_left, activePresetBank == 1 ? "U:" : "P:");
+    if (activePresetSlot + 1 < 10) strcat(top_left, "00");
+    else if (activePresetSlot + 1 < 100) strcat(top_left, "0");
     char pnum_str[8];
     int_to_str(pnum_str, activePresetSlot + 1);
-    strcpy(top_left, activePresetBank == 1 ? "U:" : "P:");
     strcat(top_left, pnum_str);
-    draw_text(8, 7, top_left, 1, COL_ACCENT, COL_PANEL);
+    draw_text_7x10(8, 7, top_left, COL_ACCENT, COL_PANEL);
 
-    /* Preset Name next to Preset# */
-    unsigned pnum_len = strlen(top_left);
-    unsigned name_x = 8 + (pnum_len * 6) + 8;
-    draw_text_11x18(name_x, 3, psMemCopy, COL_TEXT, COL_PANEL);
+    /* Preset Name CENTERED at top in Font11x18 */
+    unsigned name_w = (unsigned)strlen(psMemCopy) * 12;
+    int center_name_x = (240 - (int)name_w) / 2;
+    if (center_name_x < 52) center_name_x = 52;
+    draw_text_11x18(center_name_x, 3, psMemCopy, COL_TEXT, COL_PANEL);
 
     /* Engine Type right-aligned */
     const char *eng = get_engine_name(engineMode);
@@ -1980,30 +1983,17 @@ void bpsynth_ui_render(void (*fill_fn)(unsigned x, unsigned y, unsigned w, unsig
             draw_text(8, 200, "PRESETS: SELECT PATCH   SELECT: BANK (P/U)", 1, COL_DIM, COL_BG);
             draw_text(8, 215, "ALGO: MACRO GROUP (1-4)   HOME: PRESET BROWSER", 1, COL_DIM, COL_BG);
         } else {
-            /* 2. BROWSER TAB (Single Column of 10 Presets in Large Scale=2 Text) */
+            /* 2. BROWSER TAB (Single Column of 10 Presets with 17px Row Height) */
             int decade = activePresetSlot / 10;
-            char page_str[32];
-            strcpy(page_str, "DECADE: ");
-            char dstr[8];
-            int_to_str(dstr, decade + 1);
-            strcat(page_str, dstr);
-            strcat(page_str, "/13");
-            draw_text(12, 46, page_str, 1, COL_DIM, COL_BG);
 
-            char cat_badge[32];
-            strcpy(cat_badge, "[FILTER: ");
-            strcat(cat_badge, browser_cat_names[browser_cat_filter]);
-            strcat(cat_badge, "]");
-            draw_text(142, 46, cat_badge, 1, (browser_cat_filter > 0) ? COL_AMBER : COL_DIM, COL_BG);
-
-            /* Render 10 slots in single column (Y=58 to Y=217) */
+            /* Render 10 slots in single column (Y=48 to Y=217, 17px pitch) */
             for (int i = 0; i < 10; i++) {
                 unsigned bx = 6;
-                unsigned by = 58 + i * 16;
+                unsigned by = 48 + i * 17;
                 int slot = decade * 10 + i;
 
                 if (slot > 127) {
-                    draw_fill(bx, by, 228, 15, COL_PANEL);
+                    draw_fill(bx, by, 228, 16, COL_PANEL);
                     continue;
                 }
 
@@ -2013,19 +2003,17 @@ void bpsynth_ui_render(void (*fill_fn)(unsigned x, unsigned y, unsigned w, unsig
                 uint8_t cat_idx = (s_cat < CAT_COUNT) ? s_cat : CAT_INIT;
                 uint16_t cat_col = get_category_color(cat_idx);
 
-                /* 3-digit fixed-width preset number: "001".."128" */
-                char num_str[6];
+                /* Fixed-width preset number: "P:001".."P:128" or "U:001".."U:128" */
+                char num_str[8];
+                strcpy(num_str, (activePresetBank == 1) ? "U:" : "P:");
                 if (slot + 1 < 10) {
-                    num_str[0] = '0';
-                    num_str[1] = '0';
-                    num_str[2] = '0' + (slot + 1);
-                    num_str[3] = '\0';
+                    strcat(num_str, "00");
                 } else if (slot + 1 < 100) {
-                    num_str[0] = '0';
-                    int_to_str(num_str + 1, slot + 1);
-                } else {
-                    int_to_str(num_str, slot + 1);
+                    strcat(num_str, "0");
                 }
+                char snum_s[8];
+                int_to_str(snum_s, slot + 1);
+                strcat(num_str, snum_s);
 
                 /* Clean name (up to 9 chars trimmed) */
                 char clean_name[12];
@@ -2038,32 +2026,35 @@ void bpsynth_ui_render(void (*fill_fn)(unsigned x, unsigned y, unsigned w, unsig
                 }
 
                 if (is_active) {
-                    draw_fill(bx, by, 228, 15, COL_PANEL_HI);
-                    draw_fill(bx, by, 3, 15, COL_ACCENT);
-                    draw_fill(bx, by, 228, 1, COL_ACCENT);
-                    draw_fill(bx, by + 14, 228, 1, COL_ACCENT);
+                    /* Active row background: subtle card fill, NO outline lines striking through characters */
+                    draw_fill(bx, by, 228, 16, COL_PANEL_HI);
 
-                    /* Number in Font 7x10, Name in Font 11x18 */
-                    draw_text_7x10(bx + 8, by + 3, num_str, COL_ACCENT, 0);
-                    draw_text_11x18(bx + 44, by - 1, clean_name, COL_TEXT, 0);
+                    /* Highlight the P/U:# on the left with a solid accent block */
+                    draw_fill(bx + 2, by + 1, 44, 14, COL_ACCENT);
+                    draw_text_7x10(bx + 4, by + 3, num_str, COL_BG, COL_ACCENT);
+
+                    /* Preset Name in Font11x18 without any strikethrough */
+                    draw_text_11x18(bx + 52, by - 1, clean_name, COL_TEXT, 0);
 
                     /* Solid filled category pill */
-                    draw_fill(bx + 172, by + 2, 50, 11, cat_col);
+                    draw_fill(bx + 172, by + 2, 50, 12, cat_col);
                     draw_text(bx + 184, by + 4, cat_abbreviations[cat_idx], 1, COL_BG, cat_col);
                 } else {
-                    draw_fill(bx, by, 228, 15, COL_PANEL);
-                    draw_fill(bx, by + 14, 228, 1, COL_BG);
+                    /* Inactive row background */
+                    draw_fill(bx, by, 228, 16, COL_PANEL);
 
-                    /* Number in Font 7x10, Name in Font 11x18 */
-                    draw_text_7x10(bx + 8, by + 3, num_str, COL_DIM, 0);
-                    draw_text_11x18(bx + 44, by - 1, clean_name, 0xd6ba, 0);
+                    /* Inactive P/U:# on the left */
+                    draw_text_7x10(bx + 4, by + 3, num_str, COL_DIM, COL_PANEL);
+
+                    /* Preset Name in Font11x18 */
+                    draw_text_11x18(bx + 52, by - 1, clean_name, 0xd6ba, 0);
 
                     /* Outlined category pill */
-                    draw_fill(bx + 172, by + 2, 50, 11, COL_PANEL);
+                    draw_fill(bx + 172, by + 2, 50, 12, COL_PANEL);
                     draw_fill(bx + 172, by + 2, 50, 1, cat_col);
-                    draw_fill(bx + 172, by + 12, 50, 1, cat_col);
-                    draw_fill(bx + 172, by + 2, 1, 11, cat_col);
-                    draw_fill(bx + 221, by + 2, 1, 11, cat_col);
+                    draw_fill(bx + 172, by + 13, 50, 1, cat_col);
+                    draw_fill(bx + 172, by + 2, 1, 12, cat_col);
+                    draw_fill(bx + 221, by + 2, 1, 12, cat_col);
                     draw_text(bx + 184, by + 4, cat_abbreviations[cat_idx], 1, cat_col, COL_PANEL);
                 }
             }
