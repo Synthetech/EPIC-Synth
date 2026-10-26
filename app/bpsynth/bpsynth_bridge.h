@@ -13,4 +13,6 @@ void bpsynth_fm1_encoder(unsigned encoder_idx, int delta);
 void bpsynth_fm1_button(unsigned button_idx, int is_down);
 void bpsynth_fm1_panic(void);
 
+#include <stdbool.h>
+bool bpsynth_ui_is_save_open(void);
 #endif

@@ -2,6 +2,7 @@
 /* Browser platform adapter: in-memory display, storage and MIDI input. */
 #include "internal.h"
 #include "bpsynth_bridge.h"
+#include "bpsynth_ui.h"
 #include "instrument.h"
 static int bpsynth_octave = 0;
 #include "sampledrum.h"
@@ -197,7 +198,7 @@ EXPORT("sim_control") void sim_control(unsigned kind, unsigned index, int value)
 {
     if (kind == 0 && index < 14) {
         if (value) controls.buttons |= 1U << index; else controls.buttons &= ~(1U << index);
-        if (value) {
+        if (value && !bpsynth_ui_is_save_open()) {
             if (index == 0 && bpsynth_octave > -2) bpsynth_octave--;
             if (index == 1 && bpsynth_octave < 2) bpsynth_octave++;
         }

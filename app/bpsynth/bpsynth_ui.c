@@ -22,6 +22,7 @@ extern int presetNum;
 #define COL_GREEN       0x07e0  /* Neon Green */
 #define COL_RED         0xf800
 #define COL_PURPLE      0xd01f
+#define COL_LAVENDER    0xD5BF  /* RGB(210, 180, 255) */
 
 /* State */
 static enum bpsynth_page current_page = BPSYNTH_PAGE_HOME;
@@ -158,6 +159,41 @@ static uint16_t get_category_color(uint8_t cat) {
     }
 }
 
+static void draw_char_7x10(unsigned x, unsigned y, char ch, uint16_t col, uint16_t bg) {
+    if (ch < 32 || ch > 126) ch = ' ';
+    const uint16_t *glyph = &Font7x10[(ch - 32) * 10];
+    if (bg != col && bg != 0) {
+        draw_fill(x, y, 8, 10, bg);
+    }
+    for (int r = 0; r < 10; r++) {
+        uint16_t row_bits = glyph[r];
+        if (!row_bits) continue;
+        int run_start = -1;
+        for (int col_idx = 0; col_idx < 7; col_idx++) {
+            if (row_bits & (0x8000 >> col_idx)) {
+                if (run_start < 0) run_start = col_idx;
+            } else {
+                if (run_start >= 0) {
+                    draw_fill(x + run_start, y + r, col_idx - run_start, 1, col);
+                    run_start = -1;
+                }
+            }
+        }
+        if (run_start >= 0) {
+            draw_fill(x + run_start, y + r, 7 - run_start, 1, col);
+        }
+    }
+}
+
+static void draw_text_7x10(unsigned x, unsigned y, const char *s, uint16_t col, uint16_t bg) {
+    if (!s) return;
+    while (*s) {
+        draw_char_7x10(x, y, *s, col, bg);
+        x += 8;
+        s++;
+    }
+}
+
 static void draw_char_11x18(unsigned x, unsigned y, char ch, uint16_t col, uint16_t bg) {
     if (ch < 32 || ch > 126) ch = ' ';
     const uint16_t *glyph = &Font11x18[(ch - 32) * 18];
@@ -165,6 +201,7 @@ static void draw_char_11x18(unsigned x, unsigned y, char ch, uint16_t col, uint1
         draw_fill(x, y, 12, 18, bg);
     }
     for (int r = 0; r < 18; r++) {
+        if (bg == 0 && r >= 16) continue;
         uint16_t row_bits = glyph[r];
         if (!row_bits) continue;
         int run_start = -1;
@@ -259,6 +296,10 @@ static const char *get_engine_name(int e) {
         case 4: return "4-OP FM";
         default: return "POLY-1";
     }
+}
+
+bool bpsynth_ui_is_save_open(void) {
+    return save_dialog_open;
 }
 
 void bpsynth_ui_init(void) {
@@ -1766,13 +1807,17 @@ void bpsynth_ui_render(void (*fill_fn)(unsigned x, unsigned y, unsigned w, unsig
 
         /* 4. TARGET SLOT & OVERWRITE INSPECTION */
         char target_str[24];
-        strcpy(target_str, "TARGET: USER ");
+        if (is_overwrite) {
+            strcpy(target_str, "SAVE TO  U:");
+        } else {
+            strcpy(target_str, "COPY TO  U:");
+        }
         char tnum[8];
         int_to_str(tnum, save_target_slot);
         if (save_target_slot < 10) strcat(target_str, "00");
         else if (save_target_slot < 100) strcat(target_str, "0");
         strcat(target_str, tnum);
-        draw_text_11x18(16, 96, target_str, COL_GREEN, COL_PANEL);
+        draw_text_11x18(20, 96, target_str, COL_LAVENDER, COL_PANEL);
 
         const char *existing_name = user_preset_names[save_target_slot - 1];
         char clean_exist[12];
@@ -1998,9 +2043,9 @@ void bpsynth_ui_render(void (*fill_fn)(unsigned x, unsigned y, unsigned w, unsig
                     draw_fill(bx, by, 228, 1, COL_ACCENT);
                     draw_fill(bx, by + 14, 228, 1, COL_ACCENT);
 
-                    /* Number & Name at scale=2 */
-                    draw_text(bx + 6, by + 1, num_str, 2, COL_ACCENT, COL_PANEL_HI);
-                    draw_text(bx + 46, by + 1, clean_name, 2, COL_TEXT, COL_PANEL_HI);
+                    /* Number in Font 7x10, Name in Font 11x18 */
+                    draw_text_7x10(bx + 8, by + 3, num_str, COL_ACCENT, 0);
+                    draw_text_11x18(bx + 44, by - 1, clean_name, COL_TEXT, 0);
 
                     /* Solid filled category pill */
                     draw_fill(bx + 172, by + 2, 50, 11, cat_col);
@@ -2009,9 +2054,9 @@ void bpsynth_ui_render(void (*fill_fn)(unsigned x, unsigned y, unsigned w, unsig
                     draw_fill(bx, by, 228, 15, COL_PANEL);
                     draw_fill(bx, by + 14, 228, 1, COL_BG);
 
-                    /* Number & Name at scale=2 */
-                    draw_text(bx + 6, by + 1, num_str, 2, COL_DIM, COL_PANEL);
-                    draw_text(bx + 46, by + 1, clean_name, 2, 0xc638, COL_PANEL);
+                    /* Number in Font 7x10, Name in Font 11x18 */
+                    draw_text_7x10(bx + 8, by + 3, num_str, COL_DIM, 0);
+                    draw_text_11x18(bx + 44, by - 1, clean_name, 0xd6ba, 0);
 
                     /* Outlined category pill */
                     draw_fill(bx + 172, by + 2, 50, 11, COL_PANEL);

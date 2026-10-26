@@ -28,6 +28,7 @@ enum bpsynth_popup {
 void bpsynth_ui_init(void);
 void bpsynth_ui_button(unsigned button_idx, int is_down);
 void bpsynth_ui_encoder(unsigned encoder_idx, int delta);
+bool bpsynth_ui_is_save_open(void);
 void bpsynth_ui_render(void (*fill_fn)(unsigned x, unsigned y, unsigned w, unsigned h, uint16_t col),
                        void (*text_fn)(unsigned x, unsigned y, const char *s, unsigned scale, uint16_t col, uint16_t bg));
 
