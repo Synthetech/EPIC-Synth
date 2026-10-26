@@ -444,6 +444,42 @@ void bpsynth_ui_button(unsigned button_idx, int is_down) {
     }
 }
 
+
+static void get_engine_pwm_targets(bool *out_has_pulse, bool *out_has_wave) {
+    bool has_pulse = false;
+    bool has_wave = false;
+
+    if (engineMode == 3) { /* MONO 3-OSC */
+        if (mono_wave1 == 1 || mono_wave2 == 1) has_pulse = true;
+        if (!mono_sync && mono_wave3 == 1) has_pulse = true;
+        if (mono_wave1 == 2 || mono_wave2 == 2) has_wave = true;
+        if (!mono_sync && mono_wave3 == 2) has_wave = true;
+    } else if (engineMode == 2) { /* POLY-2 */
+        if (poly2_wave1 == 1 || poly2_wave2 == 1) has_pulse = true;
+        if (poly2_wave1 == 2 || poly2_wave2 == 2) has_wave = true;
+    } else if (engineMode == 1) { /* POLY-1 */
+        if (poly1_wave1 == 1) has_pulse = true;
+        if (poly1_wave1 == 2) has_wave = true;
+    } else if (engineMode == 0) { /* SUPER OSC */
+        if (super_wave == 1) has_pulse = true;
+        if (super_wave == 2) has_wave = true;
+    }
+
+    if (!has_pulse && !has_wave) {
+        has_pulse = true;
+    }
+
+    *out_has_pulse = has_pulse;
+    *out_has_wave = has_wave;
+}
+
+static const char *get_pwm_mode_sub(int is_rate) {
+    if (is_rate) return "[LFO PWM]";
+    if (pwm_wav > 0) return "[MANUAL SHAPE]";
+    if (pwm_depth > 0) return "[LFO PWM]";
+    return "[EG FOLLOW]";
+}
+
 void bpsynth_ui_encoder(unsigned encoder_idx, int delta) {
     if (save_dialog_open) {
         if (save_confirm_prompt) {
@@ -710,18 +746,18 @@ void bpsynth_ui_encoder(unsigned encoder_idx, int delta) {
                         break;
                     case 3:
                         pwm_wav = clamp_val(pwm_wav + delta * 2, 0, 127);
-                        trigger_popup(POPUP_PWM, "PW SHAPE", "DUTY CYCLE", pwm_wav);
+                        trigger_popup(POPUP_PWM, "PW SHAPE", get_pwm_mode_sub(0), pwm_wav);
                         break;
                     case 4:
                         if (pwm_wav == 0) {
                             pwm_depth = clamp_val(pwm_depth + delta * 2, 0, 127);
-                            trigger_popup(POPUP_PWM, "PW DEPTH", "LFO MOD", pwm_depth);
+                            trigger_popup(POPUP_PWM, "PW DEPTH", get_pwm_mode_sub(0), pwm_depth);
                         }
                         break;
                     case 5:
                         if (pwm_wav == 0 && pwm_depth > 0) {
                             pwm_rate = clamp_val(pwm_rate + delta * 2, 0, 127);
-                            trigger_popup(POPUP_PWM, "PW LFO RATE", "SPEED", pwm_rate);
+                            trigger_popup(POPUP_PWM, "PW LFO RATE", get_pwm_mode_sub(1), pwm_rate);
                         }
                         break;
                 }
@@ -762,18 +798,18 @@ void bpsynth_ui_encoder(unsigned encoder_idx, int delta) {
                 switch (encoder_idx) {
                     case 2:
                         pwm_wav = clamp_val(pwm_wav + delta * 2, 0, 127);
-                        trigger_popup(POPUP_PWM, "PW SHAPE", "DUTY CYCLE", pwm_wav);
+                        trigger_popup(POPUP_PWM, "PW SHAPE", get_pwm_mode_sub(0), pwm_wav);
                         break;
                     case 3:
                         if (pwm_wav == 0) {
                             pwm_depth = clamp_val(pwm_depth + delta * 2, 0, 127);
-                            trigger_popup(POPUP_PWM, "PW DEPTH", "LFO MOD", pwm_depth);
+                            trigger_popup(POPUP_PWM, "PW DEPTH", get_pwm_mode_sub(0), pwm_depth);
                         }
                         break;
                     case 4:
                         if (pwm_wav == 0 && pwm_depth > 0) {
                             pwm_rate = clamp_val(pwm_rate + delta * 2, 0, 127);
-                            trigger_popup(POPUP_PWM, "PW LFO RATE", "SPEED", pwm_rate);
+                            trigger_popup(POPUP_PWM, "PW LFO RATE", get_pwm_mode_sub(1), pwm_rate);
                         }
                         break;
                 }
@@ -805,13 +841,19 @@ void bpsynth_ui_encoder(unsigned encoder_idx, int delta) {
                 switch (encoder_idx) {
                     case 2:
                         pwm_wav = clamp_val(pwm_wav + delta * 2, 0, 127);
-                        trigger_popup(POPUP_PWM, "PW SHAPE", "DUTY CYCLE", pwm_wav);
+                        trigger_popup(POPUP_PWM, "PW SHAPE", get_pwm_mode_sub(0), pwm_wav);
                         break;
                     case 3:
-                        if (pwm_wav == 0) pwm_depth = clamp_val(pwm_depth + delta * 2, 0, 127);
+                        if (pwm_wav == 0) {
+                            pwm_depth = clamp_val(pwm_depth + delta * 2, 0, 127);
+                            trigger_popup(POPUP_PWM, "PW DEPTH", get_pwm_mode_sub(0), pwm_depth);
+                        }
                         break;
                     case 4:
-                        if (pwm_wav == 0 && pwm_depth > 0) pwm_rate = clamp_val(pwm_rate + delta * 2, 0, 127);
+                        if (pwm_wav == 0 && pwm_depth > 0) {
+                            pwm_rate = clamp_val(pwm_rate + delta * 2, 0, 127);
+                            trigger_popup(POPUP_PWM, "PW LFO RATE", get_pwm_mode_sub(1), pwm_rate);
+                        }
                         break;
                 }
             }
@@ -834,13 +876,19 @@ void bpsynth_ui_encoder(unsigned encoder_idx, int delta) {
                 switch (encoder_idx) {
                     case 2:
                         pwm_wav = clamp_val(pwm_wav + delta * 2, 0, 127);
-                        trigger_popup(POPUP_PWM, "PW SHAPE", "DUTY CYCLE", pwm_wav);
+                        trigger_popup(POPUP_PWM, "PW SHAPE", get_pwm_mode_sub(0), pwm_wav);
                         break;
                     case 3:
-                        if (pwm_wav == 0) pwm_depth = clamp_val(pwm_depth + delta * 2, 0, 127);
+                        if (pwm_wav == 0) {
+                            pwm_depth = clamp_val(pwm_depth + delta * 2, 0, 127);
+                            trigger_popup(POPUP_PWM, "PW DEPTH", get_pwm_mode_sub(0), pwm_depth);
+                        }
                         break;
                     case 4:
-                        if (pwm_wav == 0 && pwm_depth > 0) pwm_rate = clamp_val(pwm_rate + delta * 2, 0, 127);
+                        if (pwm_wav == 0 && pwm_depth > 0) {
+                            pwm_rate = clamp_val(pwm_rate + delta * 2, 0, 127);
+                            trigger_popup(POPUP_PWM, "PW LFO RATE", get_pwm_mode_sub(1), pwm_rate);
+                        }
                         break;
                 }
             }
@@ -1045,11 +1093,155 @@ static void draw_slider(unsigned x, unsigned y, unsigned w, unsigned h,
     draw_text(x + 4, y + 26, buf, 1, COL_AMBER, COL_PANEL_HI);
 }
 
-static void render_wave_graphic(unsigned cx, unsigned cy, unsigned w, unsigned h, int wave, int pw_val) {
+
+static void draw_mode_card(unsigned x, unsigned y, unsigned w, unsigned h,
+                           const char *label, const char *mode_str, uint16_t val_col) {
+    draw_fill(x, y, w, h, COL_PANEL_HI);
+    draw_fill(x, y, w, 1, COL_BORDER);
+    draw_fill(x, y + h - 1, w, 1, COL_BORDER);
+    draw_text(x + 4, y + 4, label, 1, COL_TEXT, COL_PANEL_HI);
+    draw_text(x + 4, y + 20, mode_str, 1, val_col, COL_PANEL_HI);
+}
+
+static void render_pulse_wave(unsigned cx, unsigned cy, unsigned w, unsigned h, int duty_idx, uint16_t col) {
     draw_fill(cx, cy, w, h, COL_BG);
     draw_fill(cx, cy + h / 2, w, 1, COL_DIM);
 
+    if (duty_idx < 0) duty_idx = 0;
+    if (duty_idx > 126) duty_idx = 126;
+
+    unsigned num_cycles = (w >= 100) ? 2 : 1;
+    unsigned cw = w / num_cycles;
+
+    /* Margin so outer vertical lines never touch each other */
+    int min_m = cw / 14;
+    if (min_m < 3) min_m = 3;
+
+    for (unsigned c = 0; c < num_cycles; c++) {
+        unsigned x0 = cx + c * cw;
+        int high_w = min_m + (duty_idx * (cw - 2 * min_m)) / 126;
+        if (high_w < min_m) high_w = min_m;
+        if (high_w > (int)cw - min_m) high_w = (int)cw - min_m;
+
+        /* Left edge */
+        draw_fill(x0, cy + 3, 2, h - 6, col);
+        /* Top rail */
+        draw_fill(x0, cy + 3, high_w, 2, col);
+        /* Vertical transition */
+        draw_fill(x0 + high_w, cy + 3, 2, h - 6, col);
+        /* Bottom rail */
+        draw_fill(x0 + high_w, cy + h - 4, cw - high_w, 2, col);
+        /* Right edge */
+        draw_fill(x0 + cw - 2, cy + 3, 2, h - 6, col);
+    }
+}
+
+static void render_waveshaper_wave(unsigned cx, unsigned cy, unsigned w, unsigned h, int duty_idx, uint16_t col) {
+    draw_fill(cx, cy, w, h, COL_BG);
+    draw_fill(cx, cy + h / 2, w, 1, COL_DIM);
+
+    if (duty_idx < 0) duty_idx = 0;
+    if (duty_idx > 126) duty_idx = 126;
+
+    unsigned num_cycles = (w >= 100) ? 2 : 1;
+    unsigned cw = w / num_cycles;
+
+    int min_w = cw / 16;
+    if (min_w < 2) min_w = 2;
+    int max_w = (cw / 2) - (cw / 7);
+    if (max_w < min_w + 1) max_w = min_w + 1;
+    int w_px = min_w + (duty_idx * (max_w - min_w)) / 126;
+
+    int min_h = (h - 6) / 14;
+    if (min_h < 2) min_h = 2;
+    int max_h = ((h - 6) * 4) / 10;
+    if (max_h < min_h + 1) max_h = min_h + 1;
+    int half_h = min_h + (duty_idx * (max_h - min_h)) / 126;
+
+    int mid_y = cy + h / 2;
+    int y_ramp_top = mid_y - half_h;
+    int y_ramp_bot = mid_y + half_h;
+    int dy_ramp = y_ramp_bot - y_ramp_top;
+
+    for (unsigned c = 0; c < num_cycles; c++) {
+        unsigned x0 = cx + c * cw;
+        int mid_x = x0 + cw / 2;
+        int x_m1 = mid_x - w_px;
+        int x_m2 = mid_x + w_px;
+        int dx_ramp = x_m2 - x_m1;
+        if (dx_ramp < 1) dx_ramp = 1;
+
+        /* Outer "N" left vertical edge */
+        draw_fill(x0, cy + 3, 2, h - 6, col);
+
+        /* Main rising ramp section 1 */
+        for (int x = x0; x < x_m1; x++) {
+            int y = cy + 3 + ((x - (int)x0) * (int)(h - 6)) / (int)cw;
+            draw_fill(x, y, 1, 2, col);
+        }
+
+        /* Vertical connect at x_m1 */
+        int y_main_m1 = cy + 3 + ((x_m1 - (int)x0) * (int)(h - 6)) / (int)cw;
+        int y1_start = (y_main_m1 < y_ramp_bot) ? y_main_m1 : y_ramp_bot;
+        int y1_end   = (y_main_m1 > y_ramp_bot) ? y_main_m1 : y_ramp_bot;
+        draw_fill(x_m1, y1_start, 2, y1_end - y1_start + 1, col);
+
+        /* Inner dynamic backwards "N" */
+        for (int x = x_m1; x <= x_m2; x++) {
+            int y = y_ramp_bot - ((x - x_m1) * dy_ramp) / dx_ramp;
+            draw_fill(x, y, 1, 2, col);
+        }
+
+        /* Vertical connect at x_m2 */
+        int y_main_m2 = cy + 3 + ((x_m2 - (int)x0) * (int)(h - 6)) / (int)cw;
+        int y2_start = (y_main_m2 < y_ramp_top) ? y_main_m2 : y_ramp_top;
+        int y2_end   = (y_main_m2 > y_ramp_top) ? y_main_m2 : y_ramp_top;
+        draw_fill(x_m2, y2_start, 2, y2_end - y2_start + 1, col);
+
+        /* Main rising ramp section 2 */
+        for (int x = x_m2 + 1; x < (int)(x0 + cw - 2); x++) {
+            int y = cy + 3 + ((x - (int)x0) * (int)(h - 6)) / (int)cw;
+            draw_fill(x, y, 1, 2, col);
+        }
+
+        /* Outer "N" right vertical edge */
+        draw_fill(x0 + cw - 2, cy + 3, 2, h - 6, col);
+    }
+}
+
+static void render_lfo_sine_graphic(unsigned cx, unsigned cy, unsigned w, unsigned h, int rate_val) {
+    draw_fill(cx, cy, w, h, COL_BG);
+    draw_fill(cx, cy + h / 2, w, 1, COL_DIM);
+
+    if (rate_val < 0) rate_val = 0;
+    if (rate_val > 127) rate_val = 127;
+
+    float num_cycles = 1.0f + ((float)rate_val / 127.0f) * 8.0f;
+    int amp = ((int)h / 2) - 5;
+    int mid_y = cy + h / 2;
+    int prev_y = -1;
+
+    for (unsigned i = 0; i < w; i++) {
+        float angle = ((float)i / (float)(w - 1)) * (num_cycles * 6.2831853f);
+        int y = mid_y - (int)(sinf(angle) * (float)amp);
+        if (y < (int)cy + 2) y = cy + 2;
+        if (y > (int)(cy + h - 3)) y = cy + h - 3;
+
+        if (prev_y >= 0 && abs(y - prev_y) > 1) {
+            int y1 = (prev_y < y) ? prev_y : y;
+            int y2 = (prev_y > y) ? prev_y : y;
+            draw_fill(cx + i, y1, 2, y2 - y1 + 1, COL_ACCENT);
+        } else {
+            draw_fill(cx + i, y, 2, 2, COL_ACCENT);
+        }
+        prev_y = y;
+    }
+}
+
+static void render_wave_graphic(unsigned cx, unsigned cy, unsigned w, unsigned h, int wave, int pw_val) {
     if (wave == 0) { /* SAW */
+        draw_fill(cx, cy, w, h, COL_BG);
+        draw_fill(cx, cy + h / 2, w, 1, COL_DIM);
         unsigned cycles = 3;
         unsigned cw = w / cycles;
         for (unsigned c = 0; c < cycles; c++) {
@@ -1061,39 +1253,45 @@ static void render_wave_graphic(unsigned cx, unsigned cy, unsigned w, unsigned h
             draw_fill(x0 + cw - 1, cy + 4, 1, h - 8, COL_ACCENT);
         }
     } else if (wave == 1) { /* PULSE */
-        unsigned cycles = 3;
-        unsigned cw = w / cycles;
-        int duty = pw_val > 0 ? pw_val : 64;
-        unsigned high_w = (cw * duty) / 127;
-        if (high_w < 2) high_w = 2;
-        if (high_w > cw - 2) high_w = cw - 2;
-
-        for (unsigned c = 0; c < cycles; c++) {
-            unsigned x0 = cx + c * cw;
-            draw_fill(x0, cy + 4, high_w, 2, COL_ACCENT);
-            draw_fill(x0 + high_w, cy + 4, 1, h - 8, COL_ACCENT);
-            draw_fill(x0 + high_w, cy + h - 6, cw - high_w, 2, COL_ACCENT);
-            draw_fill(x0 + cw - 1, cy + 4, 1, h - 8, COL_ACCENT);
-        }
+        int duty = (pw_val > 0) ? (pw_val - 1) : 63;
+        render_pulse_wave(cx, cy, w, h, duty, COL_ACCENT);
     } else if (wave == 2) { /* WAVESHAPER */
-        unsigned cycles = 3;
-        unsigned cw = w / cycles;
-        for (unsigned c = 0; c < cycles; c++) {
-            unsigned x0 = cx + c * cw;
-            unsigned half = cw / 2;
-            for (unsigned x = 0; x < half; x++) {
-                int y = cy + h - 4 - (x * (h - 8)) / half;
-                draw_fill(x0 + x, y, 1, 2, COL_ACCENT);
+        /* Accurate OLED waveshaper render at ~mid amount (duty 64) for OSC selection */
+        int duty = (pw_val > 0) ? (pw_val - 1) : 64;
+        render_waveshaper_wave(cx, cy, w, h, duty, COL_ACCENT);
+    } else { /* NOISE OSC: Tight continuous jagged V and ^ vertical noise waveform */
+        draw_fill(cx, cy, w, h, COL_BG);
+        draw_fill(cx, cy + h / 2, w, 1, COL_DIM);
+
+        int mid_y = cy + h / 2;
+        int max_amp = (h / 2) - 4;
+        if (max_amp < 4) max_amp = 4;
+
+        uint32_t seed = 0x193a4e5b;
+        int prev_y = mid_y;
+
+        for (unsigned x = 0; x < w; x++) {
+            seed = seed * 1664525U + 1013904223U;
+            uint32_t v1 = seed ^ (seed >> 16);
+            seed = seed * 1664525U + 1013904223U;
+            uint32_t v2 = seed ^ (seed >> 16);
+
+            float norm = ((float)(int)(v1 & 0x7FFF) - (float)(int)(v2 & 0x7FFF)) / 32767.0f;
+            if ((x % 2 == 1) && (norm * norm < 0.25f)) {
+                norm = -norm * 1.5f;
             }
-            for (unsigned x = 0; x < cw - half; x++) {
-                int y = cy + 4 + (x * (h - 8)) / (cw - half);
-                draw_fill(x0 + half + x, y, 1, 2, COL_ACCENT);
-            }
-        }
-    } else { /* NOISE */
-        for (unsigned i = 0; i < w; i += 2) {
-            unsigned pseudo = (i * 1103515245U + 12345U) % (h - 8);
-            draw_fill(cx + i, cy + 4 + pseudo, 2, 2, COL_AMBER);
+            if (norm > 1.0f) norm = 1.0f;
+            if (norm < -1.0f) norm = -1.0f;
+
+            int y = mid_y + (int)(norm * (float)max_amp);
+            if (y < (int)cy + 2) y = cy + 2;
+            if (y > (int)(cy + h - 3)) y = cy + h - 3;
+
+            int y1 = (prev_y < y) ? prev_y : y;
+            int y2 = (prev_y > y) ? prev_y : y;
+            draw_fill(cx + x, y1, 1, y2 - y1 + 1, COL_AMBER);
+
+            prev_y = y;
         }
     }
 }
@@ -2127,23 +2325,95 @@ void bpsynth_ui_render(void (*fill_fn)(unsigned x, unsigned y, unsigned w, unsig
         strcat(tab_info, t2);
         draw_text(12, 32, tab_info, 1, COL_ACCENT, COL_BG);
 
+        /* Mode indicator next to Tab indicator on Tab 1 */
+        if (engine_tab == 1 && engineMode != 4) {
+            const char *mode_badge = (pwm_wav > 0) ? "[MANUAL SHAPE]" : ((pwm_depth > 0) ? "[LFO PWM]" : "[EG FOLLOW]");
+            uint16_t mode_badge_col = (pwm_wav > 0) ? COL_AMBER : ((pwm_depth > 0) ? COL_ACCENT : COL_LAVENDER);
+            draw_text(76, 32, mode_badge, 1, mode_badge_col, COL_BG);
+        }
+
         /* Active Popup */
         if (now < popup_until && active_popup != POPUP_NONE) {
-            draw_fill(20, 50, 200, 75, COL_PANEL);
-            draw_fill(20, 50, 200, 2, COL_ACCENT);
-            draw_fill(20, 123, 200, 2, COL_ACCENT);
+            if (active_popup == POPUP_PWM) {
+                bool is_rate = (strcmp(popup_title, "PW LFO RATE") == 0);
+                if (is_rate) {
+                    draw_fill(18, 48, 204, 84, COL_PANEL);
+                    draw_fill(18, 48, 204, 2, COL_ACCENT);
+                    draw_fill(18, 130, 204, 2, COL_ACCENT);
 
-            draw_text(30, 56, popup_title, 1, COL_TEXT, COL_PANEL);
-            draw_text(130, 56, popup_sub, 1, COL_AMBER, COL_PANEL);
+                    draw_text(26, 54, popup_title, 1, COL_TEXT, COL_PANEL);
+                    draw_text(138, 54, popup_sub, 1, COL_ACCENT, COL_PANEL);
 
-            if (active_popup == POPUP_WAVE) {
-                render_wave_graphic(30, 72, 180, 42, popup_param_val, pwm_wav);
-            } else if (active_popup == POPUP_PWM) {
-                render_wave_graphic(30, 72, 180, 42, 1, popup_param_val);
-            } else if (active_popup == POPUP_DETUNE) {
-                render_detune_graphic(30, 72, 180, 42, popup_param_val);
-            } else if (active_popup == POPUP_SPREAD) {
-                render_spread_graphic(30, 72, 180, 42, popup_param_val);
+                    render_lfo_sine_graphic(26, 68, 188, 54, popup_param_val);
+                } else {
+                    bool has_pulse = false, has_wave = false;
+                    get_engine_pwm_targets(&has_pulse, &has_wave);
+
+                    int duty_idx = 63;
+                    if (strcmp(popup_title, "PW SHAPE") == 0) {
+                        duty_idx = (pwm_wav > 0) ? (pwm_wav - 1) : 63;
+                    } else if (strcmp(popup_title, "PW DEPTH") == 0) {
+                        duty_idx = (pwm_depth > 0) ? ((pwm_depth * 126) / 127) : 63;
+                    }
+
+                    uint16_t sub_col = (pwm_wav > 0) ? COL_AMBER : ((pwm_depth > 0) ? COL_ACCENT : COL_LAVENDER);
+
+                    if (has_pulse && has_wave) {
+                        /* DUAL STACKED GRAPHICS: Both Pulse & Waveshaper used in engine */
+                        draw_fill(16, 44, 208, 108, COL_PANEL);
+                        draw_fill(16, 44, 208, 2, COL_ACCENT);
+                        draw_fill(16, 150, 208, 2, COL_ACCENT);
+
+                        draw_text(24, 49, popup_title, 1, COL_TEXT, COL_PANEL);
+                        draw_text(126, 49, popup_sub, 1, sub_col, COL_PANEL);
+
+                        /* Top: Pulse */
+                        draw_text(20, 72, "PULSE", 1, COL_DIM, COL_PANEL);
+                        render_pulse_wave(60, 62, 156, 34, duty_idx, COL_ACCENT);
+
+                        /* Divider */
+                        draw_fill(20, 101, 200, 1, COL_BORDER);
+
+                        /* Bottom: Waveshaper */
+                        draw_text(20, 118, "WSHPR", 1, COL_DIM, COL_PANEL);
+                        render_waveshaper_wave(60, 107, 156, 34, duty_idx, COL_AMBER);
+                    } else if (has_wave) {
+                        /* WAVESHAPER ONLY */
+                        draw_fill(18, 48, 204, 84, COL_PANEL);
+                        draw_fill(18, 48, 204, 2, COL_ACCENT);
+                        draw_fill(18, 130, 204, 2, COL_ACCENT);
+
+                        draw_text(26, 54, popup_title, 1, COL_TEXT, COL_PANEL);
+                        draw_text(126, 54, popup_sub, 1, sub_col, COL_PANEL);
+
+                        render_waveshaper_wave(26, 68, 188, 54, duty_idx, COL_AMBER);
+                    } else {
+                        /* PULSE ONLY */
+                        draw_fill(18, 48, 204, 84, COL_PANEL);
+                        draw_fill(18, 48, 204, 2, COL_ACCENT);
+                        draw_fill(18, 130, 204, 2, COL_ACCENT);
+
+                        draw_text(26, 54, popup_title, 1, COL_TEXT, COL_PANEL);
+                        draw_text(126, 54, popup_sub, 1, sub_col, COL_PANEL);
+
+                        render_pulse_wave(26, 68, 188, 54, duty_idx, COL_ACCENT);
+                    }
+                }
+            } else {
+                draw_fill(20, 50, 200, 75, COL_PANEL);
+                draw_fill(20, 50, 200, 2, COL_ACCENT);
+                draw_fill(20, 123, 200, 2, COL_ACCENT);
+
+                draw_text(30, 56, popup_title, 1, COL_TEXT, COL_PANEL);
+                draw_text(130, 56, popup_sub, 1, COL_AMBER, COL_PANEL);
+
+                if (active_popup == POPUP_WAVE) {
+                    render_wave_graphic(30, 72, 180, 42, popup_param_val, pwm_wav);
+                } else if (active_popup == POPUP_DETUNE) {
+                    render_detune_graphic(30, 72, 180, 42, popup_param_val);
+                } else if (active_popup == POPUP_SPREAD) {
+                    render_spread_graphic(30, 72, 180, 42, popup_param_val);
+                }
             }
         } else {
             /* Parameter Sliders depending on Engine and Tab */
@@ -2159,12 +2429,14 @@ void bpsynth_ui_render(void (*fill_fn)(unsigned x, unsigned y, unsigned w, unsig
                     } else {
                         draw_slider(6, 55, 54, 40, "P-EG DP", mono_pdp + 63, 0, 126, false, 0);
                     }
-                    bool no_pulse = (mono_wave1 != 1 && mono_wave1 != 2 && mono_wave2 != 1 && mono_wave2 != 2);
+                    bool has_p = false, has_w = false;
+                    get_engine_pwm_targets(&has_p, &has_w);
+                    bool no_pulse = (!has_p && !has_w);
                     draw_slider(65,  55, 54, 40, "PW SHP", pwm_wav, 0, 127, no_pulse, no_pulse ? "NO PULSE" : 0);
                     bool eg_follow = (pwm_wav == 0 && pwm_depth == 0);
                     bool manual = (pwm_wav > 0);
                     draw_slider(124, 55, 54, 40, "PW DP", pwm_depth, 0, 127, no_pulse || manual, manual ? "MANUAL" : (eg_follow ? "EG MOD" : 0));
-                    draw_slider(183, 55, 54, 40, "PW RAT", pwm_rate, 0, 127, no_pulse || manual || eg_follow, 0);
+                    draw_slider(183, 55, 54, 40, "PW RAT", pwm_rate, 0, 127, no_pulse || manual || eg_follow, (manual || eg_follow) ? "OFF" : 0);
                 } else if (engine_tab == 2) {
                     draw_slider(6,   55, 54, 40, mono_sync ? "MASTER" : "OSC1 T", mono_tune1, -24, 24, false, 0);
                     draw_slider(65,  55, 54, 40, mono_sync ? "SLAVE"  : "OSC2 T", mono_tune2, -24, 24, false, 0);
@@ -2178,11 +2450,15 @@ void bpsynth_ui_render(void (*fill_fn)(unsigned x, unsigned y, unsigned w, unsig
                     draw_slider(124, 55, 54, 40, "DETUNE", poly2_detune, 0, 127, false, 0);
                     draw_slider(183, 55, 54, 40, "GLIDE", portamento, 0, 127, false, 0);
                 } else if (engine_tab == 1) {
-                    bool no_pulse = (poly2_wave1 != 1 && poly2_wave1 != 2 && poly2_wave2 != 1 && poly2_wave2 != 2);
+                    bool has_p = false, has_w = false;
+                    get_engine_pwm_targets(&has_p, &has_w);
+                    bool no_pulse = (!has_p && !has_w);
+                    bool eg_follow = (pwm_wav == 0 && pwm_depth == 0);
+                    bool manual = (pwm_wav > 0);
                     draw_slider(6,   55, 54, 40, "PW SHP", pwm_wav, 0, 127, no_pulse, no_pulse ? "NO PULSE" : 0);
-                    draw_slider(65,  55, 54, 40, "PW DP", pwm_depth, 0, 127, no_pulse || pwm_wav > 0, 0);
-                    draw_slider(124, 55, 54, 40, "PW RAT", pwm_rate, 0, 127, no_pulse || pwm_wav > 0, 0);
-                    draw_slider(183, 55, 54, 40, "---", 0, 0, 0, true, "UNUSED");
+                    draw_slider(65,  55, 54, 40, "PW DP", pwm_depth, 0, 127, no_pulse || manual, manual ? "MANUAL" : (eg_follow ? "EG MOD" : 0));
+                    draw_slider(124, 55, 54, 40, "PW RAT", pwm_rate, 0, 127, no_pulse || manual || eg_follow, (manual || eg_follow) ? "OFF" : 0);
+                    draw_mode_card(183, 55, 54, 40, "PW MODE", manual ? "SHAPE" : (eg_follow ? "EG FOLW" : "PWM LFO"), manual ? COL_AMBER : (eg_follow ? COL_LAVENDER : COL_ACCENT));
                 } else if (engine_tab == 2) {
                     draw_slider(6,   55, 54, 40, "OSC1 T", poly2_off1, -24, 24, false, 0);
                     draw_slider(65,  55, 54, 40, "OSC2 T", poly2_off2, -24, 24, false, 0);
@@ -2196,10 +2472,15 @@ void bpsynth_ui_render(void (*fill_fn)(unsigned x, unsigned y, unsigned w, unsig
                     draw_slider(124, 55, 54, 40, "GLIDE", portamento, 0, 127, false, 0);
                     draw_slider(183, 55, 54, 40, "---", 0, 0, 0, true, "UNUSED");
                 } else if (engine_tab == 1) {
-                    draw_slider(6,   55, 54, 40, "PW SHP", pwm_wav, 0, 127, false, 0);
-                    draw_slider(65,  55, 54, 40, "PW DP", pwm_depth, 0, 127, pwm_wav > 0, 0);
-                    draw_slider(124, 55, 54, 40, "PW RAT", pwm_rate, 0, 127, pwm_wav > 0, 0);
-                    draw_slider(183, 55, 54, 40, "---", 0, 0, 0, true, "UNUSED");
+                    bool has_p = false, has_w = false;
+                    get_engine_pwm_targets(&has_p, &has_w);
+                    bool no_pulse = (!has_p && !has_w);
+                    bool eg_follow = (pwm_wav == 0 && pwm_depth == 0);
+                    bool manual = (pwm_wav > 0);
+                    draw_slider(6,   55, 54, 40, "PW SHP", pwm_wav, 0, 127, no_pulse, no_pulse ? "NO PULSE" : 0);
+                    draw_slider(65,  55, 54, 40, "PW DP", pwm_depth, 0, 127, no_pulse || manual, manual ? "MANUAL" : (eg_follow ? "EG MOD" : 0));
+                    draw_slider(124, 55, 54, 40, "PW RAT", pwm_rate, 0, 127, no_pulse || manual || eg_follow, (manual || eg_follow) ? "OFF" : 0);
+                    draw_mode_card(183, 55, 54, 40, "PW MODE", manual ? "SHAPE" : (eg_follow ? "EG FOLW" : "PWM LFO"), manual ? COL_AMBER : (eg_follow ? COL_LAVENDER : COL_ACCENT));
                 }
             } else if (engineMode == 0) { /* SUPER OSC */
                 if (engine_tab == 0) {
@@ -2208,10 +2489,15 @@ void bpsynth_ui_render(void (*fill_fn)(unsigned x, unsigned y, unsigned w, unsig
                     draw_slider(124, 55, 54, 40, "GLIDE", portamento, 0, 127, false, 0);
                     draw_slider(183, 55, 54, 40, "---", 0, 0, 0, true, "UNUSED");
                 } else if (engine_tab == 1) {
-                    draw_slider(6,   55, 54, 40, "PW SHP", pwm_wav, 0, 127, false, 0);
-                    draw_slider(65,  55, 54, 40, "PW DP", pwm_depth, 0, 127, pwm_wav > 0, 0);
-                    draw_slider(124, 55, 54, 40, "PW RAT", pwm_rate, 0, 127, pwm_wav > 0, 0);
-                    draw_slider(183, 55, 54, 40, "---", 0, 0, 0, true, "UNUSED");
+                    bool has_p = false, has_w = false;
+                    get_engine_pwm_targets(&has_p, &has_w);
+                    bool no_pulse = (!has_p && !has_w);
+                    bool eg_follow = (pwm_wav == 0 && pwm_depth == 0);
+                    bool manual = (pwm_wav > 0);
+                    draw_slider(6,   55, 54, 40, "PW SHP", pwm_wav, 0, 127, no_pulse, no_pulse ? "NO PULSE" : 0);
+                    draw_slider(65,  55, 54, 40, "PW DP", pwm_depth, 0, 127, no_pulse || manual, manual ? "MANUAL" : (eg_follow ? "EG MOD" : 0));
+                    draw_slider(124, 55, 54, 40, "PW RAT", pwm_rate, 0, 127, no_pulse || manual || eg_follow, (manual || eg_follow) ? "OFF" : 0);
+                    draw_mode_card(183, 55, 54, 40, "PW MODE", manual ? "SHAPE" : (eg_follow ? "EG FOLW" : "PWM LFO"), manual ? COL_AMBER : (eg_follow ? COL_LAVENDER : COL_ACCENT));
                 }
             } else if (engineMode == 4) { /* 4-OP FM */
                 if (engine_tab == 0) {
