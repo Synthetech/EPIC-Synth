@@ -1892,9 +1892,9 @@ void bpsynth_ui_render(void (*fill_fn)(unsigned x, unsigned y, unsigned w, unsig
     strcat(top_left, pnum_str);
     draw_text_7x10(8, 7, top_left, COL_ACCENT, COL_PANEL);
 
-    /* Preset Name CENTERED at top in Font11x18 */
+    /* Preset Name at top in Font11x18 (shifted left by 1 char / 12px to clear MONO 3-OSC) */
     unsigned name_w = (unsigned)strlen(psMemCopy) * 12;
-    int center_name_x = (240 - (int)name_w) / 2;
+    int center_name_x = ((240 - (int)name_w) / 2) - 12;
     if (center_name_x < 52) center_name_x = 52;
     draw_text_11x18(center_name_x, 3, psMemCopy, COL_TEXT, COL_PANEL);
 
