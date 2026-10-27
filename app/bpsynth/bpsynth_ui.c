@@ -46,6 +46,11 @@ static int filter_tab = 0;
 static int env_tab = 0;
 static int lfo_tab = 0;
 static int lfo_subtab = 0;
+static int fx_tab = 0;
+
+static const char *delay_mode_names[6] = {"SINGLE", "PING PONG", "DUAL TAP", "SPACE 1", "SPACE 2", "SPACE 3"};
+static const char *reverb_mode_names[6] = {"ROOM", "HALL", "PLATE", "SPRING", "SHIMMER", "SPACE"};
+static const char *phaser_stage_names[3] = {"4 STAGE", "8 STAGE", "12 STAGE"};
 static enum bpsynth_popup active_popup = POPUP_NONE;
 static uint32_t popup_until = 0;
 static int popup_param_val = 0;
@@ -389,6 +394,16 @@ void bpsynth_ui_button(unsigned button_idx, int is_down) {
         return;
     }
 
+    if (button_idx == 2) { /* FX Button (5-Tab FX Suite) */
+        if (current_page == BPSYNTH_PAGE_FX) {
+            fx_tab = (fx_tab + 1) % 5;
+        } else {
+            current_page = BPSYNTH_PAGE_FX;
+            fx_tab = 0;
+        }
+        return;
+    }
+
     if (button_idx == 3) { /* SCL / FILTER Button */
         if (current_page == BPSYNTH_PAGE_FILTER) {
             filter_tab = (filter_tab + 1) % 3;
@@ -604,6 +619,27 @@ void bpsynth_ui_encoder(unsigned encoder_idx, int delta) {
                 else if (lfo_tab == 1) trem_inv = new_inv;
                 else if (lfo_tab == 2) vibr_inv = new_inv;
             }
+        } else if (current_page == BPSYNTH_PAGE_FX) {
+            if (fx_tab == 0) {
+                DelaySw_LCD = (delta > 0) ? 1 : 0;
+                sanitize_synth_state();
+                trigger_popup(POPUP_NONE, DelaySw_LCD ? "DELAY: ON" : "DELAY: OFF", "", DelaySw_LCD);
+            } else if (fx_tab == 1) {
+                ReverbSw_LCD = (delta > 0) ? 1 : 0;
+                sanitize_synth_state();
+                trigger_popup(POPUP_NONE, ReverbSw_LCD ? "REVERB: ON" : "REVERB: OFF", "", ReverbSw_LCD);
+            } else if (fx_tab == 2) {
+                ChorusSw_LCD = (delta > 0) ? 1 : 0;
+                sanitize_synth_state();
+                trigger_popup(POPUP_NONE, ChorusSw_LCD ? "CHORUS: ON" : "CHORUS: OFF", "", ChorusSw_LCD);
+            } else if (fx_tab == 3) {
+                PhaserSw_LCD = (delta > 0) ? 1 : 0;
+                sanitize_synth_state();
+                trigger_popup(POPUP_NONE, PhaserSw_LCD ? "PHASER: ON" : "PHASER: OFF", "", PhaserSw_LCD);
+            } else if (fx_tab == 4) {
+                RingModSw_LCD = (delta > 0) ? 1 : 0;
+                trigger_popup(POPUP_NONE, RingModSw_LCD ? "RINGMOD: ON" : "RINGMOD: OFF", "", RingModSw_LCD);
+            }
         }
         return;
     }
@@ -634,6 +670,23 @@ void bpsynth_ui_encoder(unsigned encoder_idx, int delta) {
             env_tab = clamp_val(env_tab + delta, 0, 2);
         } else if (current_page == BPSYNTH_PAGE_LFO) {
             lfo_tab = clamp_val(lfo_tab + delta, 0, 2);
+        } else if (current_page == BPSYNTH_PAGE_FX) {
+            if (fx_tab == 0) {
+                DelayMix_LCD = clamp_val((int)DelayMix_LCD + delta * 2, 0, 127);
+                trigger_popup(POPUP_SLIDER, "DELAY WET MIX", "", DelayMix_LCD);
+            } else if (fx_tab == 1) {
+                ReverbMix_LCD = clamp_val((int)ReverbMix_LCD + delta * 2, 0, 127);
+                trigger_popup(POPUP_SLIDER, "REVERB WET MIX", "", ReverbMix_LCD);
+            } else if (fx_tab == 2) {
+                ChorusMix_LCD = clamp_val((int)ChorusMix_LCD + delta * 2, 0, 127);
+                trigger_popup(POPUP_SLIDER, "CHORUS WET MIX", "", ChorusMix_LCD);
+            } else if (fx_tab == 3) {
+                PhaserMix_LCD = clamp_val((int)PhaserMix_LCD + delta * 2, 0, 127);
+                trigger_popup(POPUP_SLIDER, "PHASER WET MIX", "", PhaserMix_LCD);
+            } else if (fx_tab == 4) {
+                RingModMix_LCD = clamp_val((int)RingModMix_LCD + delta * 2, 0, 127);
+                trigger_popup(POPUP_SLIDER, "RINGMOD WET MIX", "", RingModMix_LCD);
+            }
         }
         return;
     }
@@ -1049,6 +1102,104 @@ void bpsynth_ui_encoder(unsigned encoder_idx, int delta) {
                     case 4: vibr_rel = clamp_val((int)vibr_rel + delta * 2, 0, 127); break;
                     case 5: vibr_des = clamp_val((int)vibr_des + delta, 0, 2); break;
                 }
+            }
+        }
+        return;
+    }
+
+    if (current_page == BPSYNTH_PAGE_FX) {
+        if (fx_tab == 0) { /* 1.DELAY */
+            switch (encoder_idx) {
+                case 2: /* Knob 1 -> Mode */
+                    DelayMode_LCD = clamp_val((int)DelayMode_LCD + delta, 0, 5);
+                    trigger_popup(POPUP_SLIDER, "DELAY MODE", delay_mode_names[DelayMode_LCD % 6], DelayMode_LCD * 25);
+                    break;
+                case 3: /* Knob 2 -> Time */
+                    DelayTime_LCD = clamp_val((int)DelayTime_LCD + delta * 2, 0, 127);
+                    trigger_popup(POPUP_SLIDER, "DELAY TIME", "", DelayTime_LCD);
+                    break;
+                case 4: /* Knob 3 -> Feedback */
+                    DelayFb_LCD = clamp_val((int)DelayFb_LCD + delta * 2, 0, 127);
+                    trigger_popup(POPUP_SLIDER, "DELAY FEEDBACK", "", DelayFb_LCD);
+                    break;
+                case 5: /* Knob 4 -> Dedicated XPAND / WOW */
+                    if (DelayMode_LCD < 3) {
+                        DelayXpand_LCD = clamp_val((int)DelayXpand_LCD + delta * 2, 0, 127);
+                        trigger_popup(POPUP_SLIDER, "DELAY XPAND", "", DelayXpand_LCD);
+                    } else {
+                        DelayWow_LCD = clamp_val((int)DelayWow_LCD + delta * 2, 0, 127);
+                        trigger_popup(POPUP_SLIDER, "DELAY WOW/FLUTTER", "", DelayWow_LCD);
+                    }
+                    break;
+            }
+        } else if (fx_tab == 1) { /* 2.REVERB */
+            switch (encoder_idx) {
+                case 2: /* Knob 1 -> Mode */
+                    ReverbMode_LCD = clamp_val((int)ReverbMode_LCD + delta, 0, 5);
+                    trigger_popup(POPUP_SLIDER, "REVERB MODE", reverb_mode_names[ReverbMode_LCD % 6], ReverbMode_LCD * 25);
+                    break;
+                case 3: /* Knob 2 -> Decay */
+                    ReverbDecay_LCD = clamp_val((int)ReverbDecay_LCD + delta * 2, 0, 127);
+                    trigger_popup(POPUP_SLIDER, "REVERB DECAY", "", ReverbDecay_LCD);
+                    break;
+                case 4: /* Knob 3 -> Damp */
+                    ReverbDamp_LCD = clamp_val((int)ReverbDamp_LCD + delta * 2, 0, 127);
+                    trigger_popup(POPUP_SLIDER, "REVERB DAMP", "", ReverbDamp_LCD);
+                    break;
+                case 5: /* Knob 4 -> Mode cycle or predelay info */
+                    break;
+            }
+        } else if (fx_tab == 2) { /* 3.CHORUS */
+            switch (encoder_idx) {
+                case 2: /* Knob 1 -> Rate */
+                    ChorusRate_LCD = clamp_val((int)ChorusRate_LCD + delta * 2, 0, 127);
+                    trigger_popup(POPUP_SLIDER, "CHORUS RATE", "", ChorusRate_LCD);
+                    break;
+                case 3: /* Knob 2 -> Depth */
+                    ChorusDepth_LCD = clamp_val((int)ChorusDepth_LCD + delta * 2, 0, 127);
+                    trigger_popup(POPUP_SLIDER, "CHORUS DEPTH", "", ChorusDepth_LCD);
+                    break;
+                case 4:
+                case 5:
+                    break;
+            }
+        } else if (fx_tab == 3) { /* 4.PHASER */
+            switch (encoder_idx) {
+                case 2: /* Knob 1 -> Stages */
+                    PhaserStages_LCD = clamp_val((int)PhaserStages_LCD + delta, 0, 2);
+                    trigger_popup(POPUP_SLIDER, "PHASER STAGES", phaser_stage_names[PhaserStages_LCD % 3], PhaserStages_LCD * 63);
+                    break;
+                case 3: /* Knob 2 -> Rate */
+                    PhaserRate_LCD = clamp_val((int)PhaserRate_LCD + delta * 2, 0, 127);
+                    trigger_popup(POPUP_SLIDER, "PHASER RATE", "", PhaserRate_LCD);
+                    break;
+                case 4: /* Knob 3 -> Depth */
+                    PhaserDepth_LCD = clamp_val((int)PhaserDepth_LCD + delta * 2, 0, 127);
+                    trigger_popup(POPUP_SLIDER, "PHASER DEPTH", "", PhaserDepth_LCD);
+                    break;
+                case 5: /* Knob 4 -> Feedback */
+                    PhaserFb_LCD = clamp_val((int)PhaserFb_LCD + delta * 2, 0, 127);
+                    trigger_popup(POPUP_SLIDER, "PHASER FEEDBACK", "", PhaserFb_LCD);
+                    break;
+            }
+        } else if (fx_tab == 4) { /* 5.RINGMOD */
+            switch (encoder_idx) {
+                case 2: /* Knob 1 -> Frequency */
+                    RingModFreq_LCD = clamp_val((int)RingModFreq_LCD + delta * 2, 0, 127);
+                    trigger_popup(POPUP_SLIDER, "RINGMOD FREQ", "", RingModFreq_LCD);
+                    break;
+                case 3: /* Knob 2 -> Pitch EG Depth */
+                    RingModDepth_LCD = clamp_val((int)RingModDepth_LCD + delta * 2, 0, 127);
+                    trigger_popup(POPUP_SLIDER, "RINGMOD P-EG DP", "", RingModDepth_LCD);
+                    break;
+                case 4: /* Knob 3 -> LFO Depth */
+                    RingModLfo_LCD = clamp_val((int)RingModLfo_LCD + delta * 2, 0, 127);
+                    trigger_popup(POPUP_SLIDER, "RINGMOD LFO DP", "", RingModLfo_LCD);
+                    break;
+                case 5: /* Knob 4 -> KeyTrack (ON/OFF) */
+                    RingModTrk_LCD = (delta > 0) ? 1 : 0;
+                    trigger_popup(POPUP_NONE, RingModTrk_LCD ? "KEY TRACK: ON" : "KEY TRACK: OFF", "", RingModTrk_LCD);
+                    break;
             }
         }
         return;
@@ -1938,6 +2089,339 @@ static void render_lfo_wave_graphic(unsigned cx, unsigned cy, unsigned w, unsign
     }
 }
 
+
+/* ---------------- FX GRAPHIC SCOPE RENDERERS ---------------- */
+
+static void render_delay_graphic(unsigned cx, unsigned cy, unsigned w, unsigned h) {
+    draw_fill(cx, cy, w, h, COL_BG);
+    draw_fill(cx, cy, w, 1, COL_BORDER);
+    draw_fill(cx, cy + h - 1, w, 1, COL_BORDER);
+
+    int floor_y = cy + h - 14;
+    int top_y   = cy + 18;
+    int act_h   = floor_y - top_y;
+
+    /* Header */
+    draw_text(cx + 6, cy + 4, "DELAY", 1, COL_AMBER, COL_BG);
+
+    const char *dmode = delay_mode_names[DelayMode_LCD % 6];
+    draw_fill(cx + 42, cy + 3, (unsigned)strlen(dmode) * 6 + 8, 11, COL_PANEL_HI);
+    draw_text(cx + 46, cy + 4, dmode, 1, COL_ACCENT, COL_PANEL_HI);
+
+    if (DelaySw_LCD) {
+        draw_text(cx + w - 86, cy + 4, "[ON]", 1, COL_GREEN, COL_BG);
+    } else {
+        draw_text(cx + w - 86, cy + 4, "[OFF]", 1, COL_DIM, COL_BG);
+    }
+    char mix_buf[16];
+    strcpy(mix_buf, "WET:");
+    char mval[8];
+    int_to_str(mval, DelayMix_LCD);
+    strcat(mix_buf, mval);
+    draw_text(cx + w - 46, cy + 4, mix_buf, 1, COL_AMBER, COL_BG);
+
+    /* Impulse Ladder */
+    int x0 = cx + 18;
+    draw_fill(x0, top_y + 4, 3, act_h - 4, COL_TEXT); /* Initial dry impulse */
+
+    int spacing = 12 + ((int)DelayTime_LCD * 18) / 127;
+    float fb = ((float)DelayFb_LCD / 127.0f) * 0.88f;
+
+    for (int k = 1; k <= 7; k++) {
+        int xk = x0 + k * spacing;
+        if (xk > (int)(cx + w - 12)) break;
+        float amp = powf(fb, (float)k);
+        int th = (int)(amp * (float)(act_h - 6));
+        if (th < 2) th = 2;
+        int ty = floor_y - th;
+
+        uint16_t col = COL_ACCENT;
+        if (DelayMode_LCD == 1) { /* PING PONG */
+            col = (k % 2 == 1) ? COL_ACCENT : COL_LAVENDER;
+        } else if (DelayMode_LCD >= 3) { /* SPACE ECHO */
+            col = COL_AMBER;
+        }
+
+        draw_fill(xk, ty, 2, th, col);
+        draw_fill(xk - 1, ty - 1, 4, 2, col);
+
+        if (DelayMode_LCD == 1) {
+            draw_text(xk - 2, floor_y + 2, (k % 2 == 1) ? "L" : "R", 1, col, COL_BG);
+        }
+    }
+
+    /* Envelope decay guide */
+    for (int x = x0; x < (int)(cx + w - 14); x += 2) {
+        float norm = (float)(x - x0) / (float)(spacing > 0 ? spacing : 1);
+        float env = powf(fb, norm);
+        int ey = floor_y - (int)(env * (float)(act_h - 6));
+        if (ey >= top_y && ey <= floor_y) {
+            draw_fill(x, ey, 1, 1, COL_DIM);
+        }
+    }
+
+    /* Sub-bar detail */
+    if (DelayMode_LCD >= 3) {
+        draw_text(cx + 6, floor_y + 2, "TAPE ECHO [WOW/FLUTTER ACTIVE]", 1, COL_AMBER, COL_BG);
+    } else {
+        char xp_buf[24];
+        strcpy(xp_buf, "STEREO XPAND: ");
+        char xpv[8];
+        int_to_str(xpv, DelayXpand_LCD);
+        strcat(xp_buf, xpv);
+        draw_text(cx + 6, floor_y + 2, xp_buf, 1, COL_DIM, COL_BG);
+    }
+}
+
+static void render_reverb_graphic(unsigned cx, unsigned cy, unsigned w, unsigned h) {
+    draw_fill(cx, cy, w, h, COL_BG);
+    draw_fill(cx, cy, w, 1, COL_BORDER);
+    draw_fill(cx, cy + h - 1, w, 1, COL_BORDER);
+
+    int floor_y = cy + h - 14;
+    int top_y   = cy + 18;
+    int act_h   = floor_y - top_y;
+
+    /* Header */
+    draw_text(cx + 6, cy + 4, "REVERB", 1, COL_AMBER, COL_BG);
+
+    const char *rmode = reverb_mode_names[ReverbMode_LCD % 6];
+    draw_fill(cx + 48, cy + 3, (unsigned)strlen(rmode) * 6 + 8, 11, COL_PANEL_HI);
+    draw_text(cx + 52, cy + 4, rmode, 1, COL_ACCENT, COL_PANEL_HI);
+
+    if (ReverbSw_LCD) {
+        draw_text(cx + w - 86, cy + 4, "[ON]", 1, COL_GREEN, COL_BG);
+    } else {
+        draw_text(cx + w - 86, cy + 4, "[OFF]", 1, COL_DIM, COL_BG);
+    }
+    char mix_buf[16];
+    strcpy(mix_buf, "WET:");
+    char mval[8];
+    int_to_str(mval, ReverbMix_LCD);
+    strcat(mix_buf, mval);
+    draw_text(cx + w - 46, cy + 4, mix_buf, 1, COL_AMBER, COL_BG);
+
+    /* Early reflections */
+    draw_fill(cx + 16, top_y + 4, 2, act_h - 4, COL_TEXT);
+    if (ReverbMode_LCD == 0 || ReverbMode_LCD == 2) { /* ROOM or PLATE: immediate reflections */
+        draw_fill(cx + 20, top_y + 12, 1, act_h - 12, COL_ACCENT);
+        draw_fill(cx + 25, top_y + 16, 1, act_h - 16, COL_AMBER);
+        draw_fill(cx + 31, top_y + 20, 1, act_h - 20, COL_LAVENDER);
+    } else { /* HALL / SPACE: spaced early reflections */
+        draw_fill(cx + 24, top_y + 10, 1, act_h - 10, COL_ACCENT);
+        draw_fill(cx + 33, top_y + 18, 1, act_h - 18, COL_AMBER);
+    }
+
+    /* Exponential decay curve */
+    float k_dec = 0.015f + ((127.0f - (float)ReverbDecay_LCD) * 0.050f) / 127.0f;
+    for (int x = 0; x < (int)w - 38; x++) {
+        float t = (float)x;
+        float env = expf(-k_dec * t);
+        int py = floor_y - (int)(env * (float)(act_h - 4));
+        if (py < top_y) py = top_y;
+        if (py > floor_y) py = floor_y;
+
+        uint16_t c = (x < 35) ? COL_ACCENT : ((ReverbDamp_LCD > 60) ? COL_AMBER : COL_LAVENDER);
+        draw_fill(cx + 24 + x, py, 1, 2, c);
+
+        /* Density shimmer / particles */
+        if ((x % 7 == 0) && py < floor_y - 4) {
+            int dot_y = py + 2 + ((x * 11) % (floor_y - py - 2));
+            draw_fill(cx + 24 + x, dot_y, 1, 1, COL_PANEL_HI);
+        }
+    }
+
+    /* Spring or Shimmer special badge */
+    if (ReverbMode_LCD == 3) {
+        draw_text(cx + 6, floor_y + 2, "DUAL SPRING TANK [DISPERSION FLUTTER]", 1, COL_AMBER, COL_BG);
+    } else if (ReverbMode_LCD == 4) {
+        draw_text(cx + 6, floor_y + 2, "SHIMMER WASH [OCTAVE HARMONICS]", 1, COL_ACCENT, COL_BG);
+    } else {
+        const char *verb_desc[] = {"TIGHT ROOM ACOUSTICS", "CONCERT HALL STEREO TAIL", "EMT VINTAGE METAL PLATE", "SPRING", "SHIMMER", "MASSIVE FREEZE EXPANSE"};
+        draw_text(cx + 6, floor_y + 2, verb_desc[ReverbMode_LCD % 6], 1, COL_DIM, COL_BG);
+    }
+}
+
+static void render_chorus_graphic(unsigned cx, unsigned cy, unsigned w, unsigned h) {
+    draw_fill(cx, cy, w, h, COL_BG);
+    draw_fill(cx, cy, w, 1, COL_BORDER);
+    draw_fill(cx, cy + h - 1, w, 1, COL_BORDER);
+
+    int floor_y = cy + h - 14;
+    int mid_y   = cy + 42;
+
+    /* Header */
+    draw_text(cx + 6, cy + 4, "CHORUS", 1, COL_AMBER, COL_BG);
+    draw_fill(cx + 48, cy + 3, 94, 11, COL_PANEL_HI);
+    draw_text(cx + 52, cy + 4, "[DIMENSION BBD]", 1, COL_ACCENT, COL_PANEL_HI);
+
+    if (ChorusSw_LCD) {
+        draw_text(cx + w - 86, cy + 4, "[ON]", 1, COL_GREEN, COL_BG);
+    } else {
+        draw_text(cx + w - 86, cy + 4, "[OFF]", 1, COL_DIM, COL_BG);
+    }
+    char mix_buf[16];
+    strcpy(mix_buf, "WET:");
+    char mval[8];
+    int_to_str(mval, ChorusMix_LCD);
+    strcat(mix_buf, mval);
+    draw_text(cx + w - 46, cy + 4, mix_buf, 1, COL_AMBER, COL_BG);
+
+    /* Centerline */
+    draw_fill(cx + 10, mid_y, w - 20, 1, COL_DIM);
+
+    /* Dual undulating quadrature sine waves */
+    float num_cycles = 1.5f + ((float)ChorusRate_LCD / 127.0f) * 3.5f;
+    int amp = ((int)ChorusDepth_LCD * 19) / 127;
+    if (amp < 1) amp = 1;
+
+    for (int x = 0; x < (int)w - 20; x++) {
+        float angleL = ((float)x / (float)(w - 20)) * (num_cycles * 6.2831853f);
+        float angleR = angleL + 1.5707963f; /* 90-degree phase shift */
+
+        int yL = mid_y - (int)(sinf(angleL) * (float)amp);
+        int yR = mid_y - (int)(sinf(angleR) * (float)amp);
+
+        draw_fill(cx + 10 + x, yL, 1, 2, COL_ACCENT);
+        draw_fill(cx + 10 + x, yR, 1, 2, COL_LAVENDER);
+
+        if (abs(yL - yR) <= 1) {
+            draw_fill(cx + 10 + x, yL, 2, 2, COL_GREEN);
+        }
+    }
+
+    draw_text(cx + 6, floor_y + 2, "DUAL DELAY LINE [L: CYAN   R: LAVENDER]", 1, COL_DIM, COL_BG);
+}
+
+static void render_phaser_graphic(unsigned cx, unsigned cy, unsigned w, unsigned h) {
+    draw_fill(cx, cy, w, h, COL_BG);
+    draw_fill(cx, cy, w, 1, COL_BORDER);
+    draw_fill(cx, cy + h - 1, w, 1, COL_BORDER);
+
+    int floor_y = cy + h - 14;
+    int top_y   = cy + 18;
+    int act_h   = floor_y - top_y;
+
+    /* Header */
+    draw_text(cx + 6, cy + 4, "PHASER", 1, COL_AMBER, COL_BG);
+
+    const char *stg = phaser_stage_names[PhaserStages_LCD % 3];
+    draw_fill(cx + 48, cy + 3, (unsigned)strlen(stg) * 6 + 8, 11, COL_PANEL_HI);
+    draw_text(cx + 52, cy + 4, stg, 1, COL_ACCENT, COL_PANEL_HI);
+
+    if (PhaserSw_LCD) {
+        draw_text(cx + w - 86, cy + 4, "[ON]", 1, COL_GREEN, COL_BG);
+    } else {
+        draw_text(cx + w - 86, cy + 4, "[OFF]", 1, COL_DIM, COL_BG);
+    }
+    char mix_buf[16];
+    strcpy(mix_buf, "WET:");
+    char mval[8];
+    int_to_str(mval, PhaserMix_LCD);
+    strcat(mix_buf, mval);
+    draw_text(cx + w - 46, cy + 4, mix_buf, 1, COL_AMBER, COL_BG);
+
+    /* Notch spectrum curve */
+    int num_notches = (PhaserStages_LCD == 0) ? 2 : ((PhaserStages_LCD == 1) ? 4 : 6);
+    int notch_depth = ((int)PhaserDepth_LCD * (act_h - 6)) / 127;
+    int fb_boost = ((int)PhaserFb_LCD * 5) / 127;
+
+    int prev_py = -1;
+    for (int x = 0; x < (int)w - 20; x++) {
+        float norm_x = (float)x / (float)(w - 20);
+        float curve = 0.0f;
+
+        /* Sum notch dips */
+        for (int n = 0; n < num_notches; n++) {
+            float center = (float)(n + 1) / (float)(num_notches + 1);
+            float dist = fabsf(norm_x - center);
+            if (dist < 0.12f) {
+                float dip = 1.0f - (dist / 0.12f);
+                curve += dip * dip;
+            }
+        }
+        if (curve > 1.0f) curve = 1.0f;
+
+        int py = top_y + 4 + (int)(curve * (float)notch_depth) - fb_boost;
+        if (py < top_y) py = top_y;
+        if (py > floor_y) py = floor_y;
+
+        if (prev_py >= 0 && abs(py - prev_py) > 1) {
+            int y1 = (prev_py < py) ? prev_py : py;
+            int y2 = (prev_py > py) ? prev_py : py;
+            draw_fill(cx + 10 + x, y1, 1, y2 - y1 + 1, COL_ACCENT);
+        } else {
+            draw_fill(cx + 10 + x, py, 1, 2, COL_ACCENT);
+        }
+        prev_py = py;
+    }
+
+    draw_text(cx + 6, floor_y + 2, "ALLPASS NOTCH SPECTRUM [SWEEP RESONANCE]", 1, COL_DIM, COL_BG);
+}
+
+static void render_ringmod_graphic(unsigned cx, unsigned cy, unsigned w, unsigned h) {
+    draw_fill(cx, cy, w, h, COL_BG);
+    draw_fill(cx, cy, w, 1, COL_BORDER);
+    draw_fill(cx, cy + h - 1, w, 1, COL_BORDER);
+
+    int floor_y = cy + h - 14;
+    int top_y   = cy + 18;
+    int act_h   = floor_y - top_y;
+
+    /* Header */
+    draw_text(cx + 6, cy + 4, "RING MOD", 1, COL_AMBER, COL_BG);
+
+    draw_fill(cx + 56, cy + 3, RingModTrk_LCD ? 78 : 84, 11, COL_PANEL_HI);
+    draw_text(cx + 60, cy + 4, RingModTrk_LCD ? "[KEY TRK: ON]" : "[KEY TRK: OFF]", 1, COL_ACCENT, COL_PANEL_HI);
+
+    if (RingModSw_LCD) {
+        draw_text(cx + w - 86, cy + 4, "[ON]", 1, COL_GREEN, COL_BG);
+    } else {
+        draw_text(cx + w - 86, cy + 4, "[OFF]", 1, COL_DIM, COL_BG);
+    }
+    char mix_buf[16];
+    strcpy(mix_buf, "WET:");
+    char mval[8];
+    int_to_str(mval, RingModMix_LCD);
+    strcat(mix_buf, mval);
+    draw_text(cx + w - 46, cy + 4, mix_buf, 1, COL_AMBER, COL_BG);
+
+    /* Spectrum with Carrier & Sidebands */
+    int mid_x = cx + w / 2;
+
+    /* Carrier Spike */
+    draw_fill(mid_x - 1, top_y + 4, 3, act_h - 4, COL_AMBER);
+    draw_text(mid_x - 6, top_y + 1, "Fc", 1, COL_AMBER, COL_BG);
+
+    /* Sideband offset */
+    int sb_offset = 12 + ((int)RingModFreq_LCD * 68) / 127;
+    int sb_h = ((int)RingModDepth_LCD * (act_h - 8)) / 127;
+    if (sb_h < 4) sb_h = 4;
+
+    /* Lower sideband (Fc - Fm) */
+    int x_lsb = mid_x - sb_offset;
+    if (x_lsb > (int)cx + 10) {
+        draw_fill(x_lsb, floor_y - sb_h, 2, sb_h, COL_ACCENT);
+        draw_text(x_lsb - 6, floor_y + 2, "LSB", 1, COL_ACCENT, COL_BG);
+    }
+
+    /* Upper sideband (Fc + Fm) */
+    int x_usb = mid_x + sb_offset;
+    if (x_usb < (int)(cx + w - 12)) {
+        draw_fill(x_usb, floor_y - sb_h, 2, sb_h, COL_ACCENT);
+        draw_text(x_usb - 6, floor_y + 2, "USB", 1, COL_ACCENT, COL_BG);
+    }
+
+    /* Modulation amplitude envelope wave */
+    for (int x = 0; x < (int)w - 24; x++) {
+        float angle = ((float)x / (float)(w - 24)) * 12.56637f;
+        int y_wave = (cy + 42) + (int)(sinf(angle) * (float)(((int)RingModLfo_LCD * 10) / 127));
+        draw_fill(cx + 12 + x, y_wave, 1, 1, COL_DIM);
+    }
+
+    draw_text(cx + 6, floor_y + 2, "BALANCED MODULATOR [CARRIER & SIDEBANDS]", 1, COL_DIM, COL_BG);
+}
+
 void bpsynth_ui_render(void (*fill_fn)(unsigned x, unsigned y, unsigned w, unsigned h, uint16_t col),
                        void (*text_fn)(unsigned x, unsigned y, const char *s, unsigned scale, uint16_t col, uint16_t bg)) {
     draw_fill = fill_fn;
@@ -2756,6 +3240,97 @@ void bpsynth_ui_render(void (*fill_fn)(unsigned x, unsigned y, unsigned w, unsig
             draw_fill(70, 52, 74, 11, COL_AMBER);
             draw_text(74, 54, "[B: ASR ENV]", 1, COL_BG, COL_AMBER);
         }
+        return;
+    }
+
+    if (current_page == BPSYNTH_PAGE_FX) {
+        /* Tab Bar: 5 Tabs (1.DLY, 2.REV, 3.CHO, 4.PHS, 5.RNG) */
+        draw_fill(10, 28, 220, 16, COL_PANEL);
+        draw_fill(10, 44, 220, 1, COL_BORDER);
+
+        const char *fxtabs[] = {"1.DLY", "2.REV", "3.CHO", "4.PHS", "5.RNG"};
+        uint8_t fx_switches[] = {DelaySw_LCD, ReverbSw_LCD, ChorusSw_LCD, PhaserSw_LCD, RingModSw_LCD};
+
+        for (int t = 0; t < 5; t++) {
+            unsigned tx = 12 + t * 44;
+            bool active = (fx_tab == t);
+            if (active) {
+                draw_fill(tx, 30, 42, 14, COL_ACCENT);
+                draw_text(tx + 4, 33, fxtabs[t], 1, COL_BG, COL_ACCENT);
+            } else {
+                draw_text(tx + 4, 33, fxtabs[t], 1, COL_DIM, COL_PANEL);
+            }
+            /* Active ON indicator dot */
+            if (fx_switches[t]) {
+                draw_fill(tx + 36, 33, 3, 3, active ? COL_BG : COL_GREEN);
+            }
+        }
+
+        /* Hero Graphic Area */
+        if (fx_tab == 0) {
+            render_delay_graphic(12, 50, 216, 75);
+            draw_slider(6,   135, 54, 40, "MODE", DelayMode_LCD, 0, 5, false, delay_mode_names[DelayMode_LCD % 6]);
+            draw_slider(65,  135, 54, 40, "TIME", DelayTime_LCD, 0, 127, false, 0);
+            draw_slider(124, 135, 54, 40, "FEEDBK", DelayFb_LCD, 0, 127, false, 0);
+            if (DelayMode_LCD < 3) {
+                draw_slider(183, 135, 54, 40, "XPAND", DelayXpand_LCD, 0, 127, false, 0);
+            } else {
+                draw_slider(183, 135, 54, 40, "WOW", DelayWow_LCD, 0, 127, false, 0);
+            }
+            draw_text(8, 200, "SELECT: ON/OFF    ALGO: WET MIX (0-127)", 1, COL_DIM, COL_BG);
+            draw_text(8, 215, "K1:MODE K2:TIME K3:FEEDBK K4:XPAND/WOW", 1, COL_DIM, COL_BG);
+        } else if (fx_tab == 1) {
+            render_reverb_graphic(12, 50, 216, 75);
+            draw_slider(6,   135, 54, 40, "MODE",  ReverbMode_LCD, 0, 5, false, reverb_mode_names[ReverbMode_LCD % 6]);
+            draw_slider(65,  135, 54, 40, "DECAY", ReverbDecay_LCD, 0, 127, false, 0);
+            draw_slider(124, 135, 54, 40, "DAMP",  ReverbDamp_LCD, 0, 127, false, 0);
+            const char *verb_sizes[] = {"TIGHT", "MEDIUM", "PLATE", "SPRING", "SHIMMER", "SPACE"};
+            draw_slider(183, 135, 54, 40, "SPACE", ReverbMode_LCD, 0, 5, false, verb_sizes[ReverbMode_LCD % 6]);
+            draw_text(8, 200, "SELECT: ON/OFF    ALGO: WET MIX (0-127)", 1, COL_DIM, COL_BG);
+            draw_text(8, 215, "K1:MODE  K2:DECAY  K3:DAMP  K4:SPACE", 1, COL_DIM, COL_BG);
+        } else if (fx_tab == 2) {
+            render_chorus_graphic(12, 50, 216, 75);
+            draw_slider(6,   135, 54, 40, "RATE",  ChorusRate_LCD, 0, 127, false, 0);
+            draw_slider(65,  135, 54, 40, "DEPTH", ChorusDepth_LCD, 0, 127, false, 0);
+            draw_slider(124, 135, 54, 40, "SPREAD", 100, 0, 127, false, "WIDE");
+            draw_slider(183, 135, 54, 40, "VOICES", 2, 0, 2, false, "DUAL");
+            draw_text(8, 200, "SELECT: ON/OFF    ALGO: WET MIX (0-127)", 1, COL_DIM, COL_BG);
+            draw_text(8, 215, "K1:RATE  K2:DEPTH  K3:SPREAD  K4:VOICES", 1, COL_DIM, COL_BG);
+        } else if (fx_tab == 3) {
+            render_phaser_graphic(12, 50, 216, 75);
+            draw_slider(6,   135, 54, 40, "STAGES", PhaserStages_LCD, 0, 2, false, phaser_stage_names[PhaserStages_LCD % 3]);
+            draw_slider(65,  135, 54, 40, "RATE",   PhaserRate_LCD, 0, 127, false, 0);
+            draw_slider(124, 135, 54, 40, "DEPTH",  PhaserDepth_LCD, 0, 127, false, 0);
+            draw_slider(183, 135, 54, 40, "FEEDBK", PhaserFb_LCD, 0, 127, false, 0);
+            draw_text(8, 200, "SELECT: ON/OFF    ALGO: WET MIX (0-127)", 1, COL_DIM, COL_BG);
+            draw_text(8, 215, "K1:STAGES K2:RATE K3:DEPTH K4:FEEDBK", 1, COL_DIM, COL_BG);
+        } else if (fx_tab == 4) {
+            render_ringmod_graphic(12, 50, 216, 75);
+            char rm_dep_tag[12];
+            int st = (((int)RingModDepth_LCD - 64) * 48) / 64;
+            if (st > 0) {
+                strcpy(rm_dep_tag, "+");
+                char snum[8];
+                int_to_str(snum, st);
+                strcat(rm_dep_tag, snum);
+                strcat(rm_dep_tag, "st");
+            } else if (st < 0) {
+                char snum[8];
+                int_to_str(snum, st);
+                strcpy(rm_dep_tag, snum);
+                strcat(rm_dep_tag, "st");
+            } else {
+                strcpy(rm_dep_tag, "0st");
+            }
+            draw_slider(6,   135, 54, 40, "FREQ",   RingModFreq_LCD, 0, 127, false, 0);
+            draw_slider(65,  135, 54, 40, "P-EG DP", RingModDepth_LCD, 0, 127, false, rm_dep_tag);
+            draw_slider(124, 135, 54, 40, "LFO DP", RingModLfo_LCD, 0, 127, false, 0);
+            draw_slider(183, 135, 54, 40, "KEY TRK", RingModTrk_LCD, 0, 1, false, RingModTrk_LCD ? "ON" : "OFF");
+            draw_text(8, 200, "SELECT: ON/OFF    ALGO: WET MIX (0-127)", 1, COL_DIM, COL_BG);
+            draw_text(8, 215, "K1:FREQ K2:P-EG K3:LFO K4:KEY TRK", 1, COL_DIM, COL_BG);
+        }
+
+        draw_text(8, 230, "TAP [FX] TO FLIP TABS   [HOME]: EXIT", 1, COL_ACCENT, COL_BG);
         return;
     }
 }
