@@ -92,6 +92,14 @@ void bpsynth_fm1_cc(uint8_t cc, uint8_t val) {
         case 14: DelayTime_LCD = val; break;
         case 15: DelayFb_LCD = val; break;
         case 16: DelayMix_LCD = val; break;
+        case 17: {
+            uint8_t m = (val <= 5) ? val : ((val * 6) / 128);
+            if (m > 5) m = 5;
+            DelayMode_LCD = m;
+            break;
+        }
+        case 18: DelayWow_LCD = val; break;
+        case 19: DelayXpand_LCD = val; break;
         case 20: {
             uint8_t em = (val <= 4) ? val : ((val * 5) / 128);
             if (em > 4) em = 4;

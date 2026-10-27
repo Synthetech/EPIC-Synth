@@ -133,16 +133,8 @@ void Delay_Mode_set(uint8_t val)
     if (val > 5) val = 5;
     delay_mode = val;
 
-    // Clamp shift if switching to Space Echo or Ping-Pong modes
-    if (delay_mode >= 3) {
-        uint32_t max_limit = (DELAYLINE_LEN * 100) / 215 - 1 - MIN_DELAY;
-        if (delay_shift > max_limit) delay_shift = max_limit;
-        if (smoothed_shift > (float)max_limit) smoothed_shift = (float)max_limit;
-    } else if (delay_mode == 1 || delay_mode == 2) {
-        uint32_t max_limit = PP_HALF - 1 - MIN_DELAY;
-        if (delay_shift > max_limit) delay_shift = max_limit;
-        if (smoothed_shift > (float)max_limit) smoothed_shift = (float)max_limit;
-    }
+    Delay_time_set(DelayTime_LCD);
+    Delay_clean();
 }
 
 void Delay_Flutter_set(uint8_t val)
@@ -166,6 +158,7 @@ void Delay_sync_params(void)
     }
     if (DelayMode_LCD != last_DelayMode) {
         Delay_Mode_set(DelayMode_LCD);
+        Delay_time_set(DelayTime_LCD);
         last_DelayMode = DelayMode_LCD;
     }
     if (DelayTime_LCD != last_DelayTime) {

@@ -207,13 +207,19 @@ static inline void Delay_compute(float x)
         float sample_L = get_interpolated_sample_PP_L(smoothed_shift);
         float sample_R = get_interpolated_sample_PP_R(smoothed_shift);
 
-        float dy_L = (1.0f - delay_coeff_a1) * sample_L + delay_coeff_a1 * old_dy_L;
+        // Crisp, articulate damping (cutoff >13kHz) preserves high-end sparkle and clarity
+        float dy_L = 0.85f * sample_L + 0.15f * old_dy_L;
         old_dy_L = dy_L;
-        float dy_R = (1.0f - delay_coeff_a1) * sample_R + delay_coeff_a1 * old_dy_R;
+        float dy_R = 0.85f * sample_R + 0.15f * old_dy_R;
         old_dy_R = dy_R;
 
-        float in_L = tape_saturate(x + delay_fdb * dy_R);
-        float in_R = tape_saturate(delay_fdb * dy_L);
+        // Clean linear feedback with soft-limiting only when exceeding digital headroom
+        float in_L = x + delay_fdb * dy_R;
+        float in_R = delay_fdb * dy_L;
+        if (in_L > 1.0f)  in_L = 1.0f;
+        if (in_L < -1.0f) in_L = -1.0f;
+        if (in_R > 1.0f)  in_R = 1.0f;
+        if (in_R < -1.0f) in_R = -1.0f;
 
         *writepos_L = (int16_t)(in_L * 32767.0f);
         *writepos_R = (int16_t)(in_R * 32767.0f);
@@ -223,17 +229,12 @@ static inline void Delay_compute(float x)
         if ((writepos_L - delayline) >= PP_HALF || writepos_L < delayline)              writepos_L = delayline;
         if ((writepos_R - (delayline + PP_HALF)) >= PP_HALF || writepos_R < (delayline + PP_HALF)) writepos_R = delayline + PP_HALF;
 
-        float pan_width = 1.0f; // Default 100% hard stereo ping pong
-        if (delOffset > 4) {
-            pan_width = ((float)delOffset - 4.0f) / 6600.0f;
-            if (pan_width > 1.0f) pan_width = 1.0f;
-        }
+        // 100% hard stereo ping-pong separation (Zero cross-bleed)
+        out_L = dy_L;
+        out_R = dy_R;
 
-        out_L = dy_L * (0.5f + 0.5f * pan_width) + dy_R * (0.5f - 0.5f * pan_width);
-        out_R = dy_R * (0.5f + 0.5f * pan_width) + dy_L * (0.5f - 0.5f * pan_width);
-
-        Ldelay = tape_saturate(x + delay_wet * out_L);
-        Rdelay = tape_saturate(x + delay_wet * out_R);
+        Ldelay = x + delay_wet * out_L;
+        Rdelay = x + delay_wet * out_R;
 
     } else if (delay_mode == 2) { // MODE 2: ROLAND RHYTHMIC DUAL TAP (TAP)
         smoothed_shift += ((float)delay_shift - smoothed_shift) * 0.0005f;
@@ -241,13 +242,17 @@ static inline void Delay_compute(float x)
         float sample_L = get_interpolated_sample_PP_L(smoothed_shift);
         float sample_R = get_interpolated_sample_PP_R(smoothed_shift * 0.75f);
 
-        float dy_L = (1.0f - delay_coeff_a1) * sample_L + delay_coeff_a1 * old_dy_L;
+        float dy_L = 0.85f * sample_L + 0.15f * old_dy_L;
         old_dy_L = dy_L;
-        float dy_R = (1.0f - delay_coeff_a1) * sample_R + delay_coeff_a1 * old_dy_R;
+        float dy_R = 0.85f * sample_R + 0.15f * old_dy_R;
         old_dy_R = dy_R;
 
-        float in_L = tape_saturate(x + delay_fdb * dy_R);
-        float in_R = tape_saturate(x + delay_fdb * dy_L);
+        float in_L = x + delay_fdb * dy_R;
+        float in_R = x + delay_fdb * dy_L;
+        if (in_L > 1.0f)  in_L = 1.0f;
+        if (in_L < -1.0f) in_L = -1.0f;
+        if (in_R > 1.0f)  in_R = 1.0f;
+        if (in_R < -1.0f) in_R = -1.0f;
 
         *writepos_L = (int16_t)(in_L * 32767.0f);
         *writepos_R = (int16_t)(in_R * 32767.0f);
@@ -257,17 +262,11 @@ static inline void Delay_compute(float x)
         if ((writepos_L - delayline) >= PP_HALF || writepos_L < delayline)              writepos_L = delayline;
         if ((writepos_R - (delayline + PP_HALF)) >= PP_HALF || writepos_R < (delayline + PP_HALF)) writepos_R = delayline + PP_HALF;
 
-        float pan_width = 1.0f;
-        if (delOffset > 4) {
-            pan_width = ((float)delOffset - 4.0f) / 6600.0f;
-            if (pan_width > 1.0f) pan_width = 1.0f;
-        }
+        out_L = dy_L;
+        out_R = dy_R;
 
-        out_L = dy_L * (0.5f + 0.5f * pan_width) + dy_R * (0.5f - 0.5f * pan_width);
-        out_R = dy_R * (0.5f + 0.5f * pan_width) + dy_L * (0.5f - 0.5f * pan_width);
-
-        Ldelay = tape_saturate(x + delay_wet * out_L);
-        Rdelay = tape_saturate(x + delay_wet * out_R);
+        Ldelay = x + delay_wet * out_L;
+        Rdelay = x + delay_wet * out_R;
 
     } else { // MODES 3, 4, 5: SPACE ECHO (3 = SPACE 1, 4 = SPACE 2, 5 = SPACE 3)
         smoothed_shift += ((float)delay_shift - smoothed_shift) * 0.0005f;
