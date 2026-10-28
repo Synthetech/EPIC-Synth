@@ -1231,6 +1231,59 @@ void bpsynth_ui_encoder(unsigned encoder_idx, int delta) {
         }
         return;
     }
+
+    if (current_page == BPSYNTH_PAGE_ARP) {
+        if (arp_tab == 0) { /* 1.PATTERN TAB */
+            switch (encoder_idx) {
+                case 2: /* Knob 1 -> MODE */
+                    ArpMode_LCD = (uint8_t)clamp_val((int)ArpMode_LCD + delta, 0, 8);
+                    trigger_popup(POPUP_SLIDER, "ARP MODE", arp_mode_names[ArpMode_LCD], ArpMode_LCD * 15);
+                    break;
+                case 3: /* Knob 2 -> RATE */
+                    ArpNoteSize_LCD = (uint8_t)clamp_val((int)ArpNoteSize_LCD + delta, 0, 5);
+                    trigger_popup(POPUP_SLIDER, "ARP RATE", arp_notesize_names[ArpNoteSize_LCD], ArpNoteSize_LCD * 25);
+                    break;
+                case 4: /* Knob 3 -> OCTAVE */
+                    ArpOctPlus_LCD = (uint8_t)clamp_val((int)ArpOctPlus_LCD + delta, 0, 1);
+                    trigger_popup(POPUP_NONE, ArpOctPlus_LCD ? "OCTAVE: 2 OCT" : "OCTAVE: 1 OCT", "", ArpOctPlus_LCD);
+                    break;
+                case 5: { /* Knob 4 -> LATCH */
+                    uint8_t new_hold = (uint8_t)clamp_val((int)ArpHold_LCD + delta, 0, 1);
+                    if (new_hold != ArpHold_LCD) {
+                        ArpHold_LCD = new_hold;
+                        if (!ArpHold_LCD) arp_hold_off();
+                        trigger_popup(POPUP_NONE, ArpHold_LCD ? "LATCH: ON" : "LATCH: OFF", "", ArpHold_LCD);
+                    }
+                    break;
+                }
+            }
+        } else if (arp_tab == 1) { /* 2.SCALE TAB */
+            switch (encoder_idx) {
+                case 2: /* Knob 1 -> SCALE */
+                    seq_scale_idx = (uint8_t)clamp_val((int)seq_scale_idx + delta, 0, 8);
+                    trigger_popup(POPUP_SLIDER, "ARP SCALE", arp_scale_names[seq_scale_idx], seq_scale_idx * 15);
+                    break;
+                case 3: /* Knob 2 -> RATE */
+                    ArpNoteSize_LCD = (uint8_t)clamp_val((int)ArpNoteSize_LCD + delta, 0, 5);
+                    trigger_popup(POPUP_SLIDER, "ARP RATE", arp_notesize_names[ArpNoteSize_LCD], ArpNoteSize_LCD * 25);
+                    break;
+                case 4: /* Knob 3 -> OCTAVE */
+                    ArpOctPlus_LCD = (uint8_t)clamp_val((int)ArpOctPlus_LCD + delta, 0, 1);
+                    trigger_popup(POPUP_NONE, ArpOctPlus_LCD ? "OCTAVE: 2 OCT" : "OCTAVE: 1 OCT", "", ArpOctPlus_LCD);
+                    break;
+                case 5: { /* Knob 4 -> LATCH */
+                    uint8_t new_hold = (uint8_t)clamp_val((int)ArpHold_LCD + delta, 0, 1);
+                    if (new_hold != ArpHold_LCD) {
+                        ArpHold_LCD = new_hold;
+                        if (!ArpHold_LCD) arp_hold_off();
+                        trigger_popup(POPUP_NONE, ArpHold_LCD ? "LATCH: ON" : "LATCH: OFF", "", ArpHold_LCD);
+                    }
+                    break;
+                }
+            }
+        }
+        return;
+    }
 }
 
 static void draw_slider(unsigned x, unsigned y, unsigned w, unsigned h,
