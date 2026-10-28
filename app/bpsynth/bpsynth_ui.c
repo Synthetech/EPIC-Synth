@@ -5,6 +5,8 @@
 #include "audio_engine.h"
 #include "bpsynth_bridge.h"
 #include "gater.h"
+#include "arp.h"
+#include "seq.h"
 #include <string.h>
 #include <math.h>
 
@@ -47,6 +49,17 @@ static int env_tab = 0;
 static int lfo_tab = 0;
 static int lfo_subtab = 0;
 static int fx_tab = 0;
+static int arp_tab = 0;
+
+static const char *arp_mode_names[9] = {
+    "UP", "DOWN", "BOUNCE", "UP-QNT", "DOWN-QNT", "BNC-QNT", "UP-WALK", "DOWN-WALK", "BNC-WALK"
+};
+static const char *arp_notesize_names[6] = {
+    "1/1", "1/2", "1/4", "1/8", "1/16", "1/32"
+};
+static const char *arp_scale_names[9] = {
+    "OFF", "MAJ", "MIN", "PMJ", "PMN", "DOR", "PHR", "LYD", "MIX"
+};
 
 static const char *delay_mode_names[6] = {"SINGLE", "PING PONG", "DUAL TAP", "SPACE 1", "SPACE 2", "SPACE 3"};
 static const char *reverb_mode_names[6] = {"ROOM", "HALL", "PLATE", "SPRING", "SHIMMER", "SPACE"};
@@ -447,8 +460,12 @@ void bpsynth_ui_button(unsigned button_idx, int is_down) {
     }
 
     if (button_idx == 10) { /* ARP Button */
-        ArpSw_LCD = !ArpSw_LCD;
-        trigger_popup(POPUP_NONE, ArpSw_LCD ? "ARP: ON" : "ARP: OFF", "", ArpSw_LCD);
+        if (current_page == BPSYNTH_PAGE_ARP) {
+            arp_tab = (arp_tab + 1) % 2;
+        } else {
+            current_page = BPSYNTH_PAGE_ARP;
+            arp_tab = 0;
+        }
         return;
     }
 
@@ -619,6 +636,9 @@ void bpsynth_ui_encoder(unsigned encoder_idx, int delta) {
                 else if (lfo_tab == 1) trem_inv = new_inv;
                 else if (lfo_tab == 2) vibr_inv = new_inv;
             }
+        } else if (current_page == BPSYNTH_PAGE_ARP) {
+            ArpSw_LCD = (delta > 0) ? 1 : 0;
+            trigger_popup(POPUP_NONE, ArpSw_LCD ? "ARP: ON" : "ARP: OFF", "", ArpSw_LCD);
         } else if (current_page == BPSYNTH_PAGE_FX) {
             if (fx_tab == 0) {
                 DelaySw_LCD = (delta > 0) ? 1 : 0;
@@ -670,6 +690,13 @@ void bpsynth_ui_encoder(unsigned encoder_idx, int delta) {
             env_tab = clamp_val(env_tab + delta, 0, 2);
         } else if (current_page == BPSYNTH_PAGE_LFO) {
             lfo_tab = clamp_val(lfo_tab + delta, 0, 2);
+        } else if (current_page == BPSYNTH_PAGE_ARP) {
+            ArpTempo_LCD = clamp_val((int)ArpTempo_LCD + delta * 2, 0, 127);
+            uint16_t bpm = 40 + ((uint16_t)ArpTempo_LCD * 200) / 127;
+            char bpm_str[16];
+            int_to_str(bpm_str, bpm);
+            strcat(bpm_str, " BPM");
+            trigger_popup(POPUP_SLIDER, "ARP TEMPO", bpm_str, ArpTempo_LCD);
         } else if (current_page == BPSYNTH_PAGE_FX) {
             if (fx_tab == 0) {
                 DelayMix_LCD = clamp_val((int)DelayMix_LCD + delta * 2, 0, 127);
@@ -2092,6 +2119,166 @@ static void render_lfo_wave_graphic(unsigned cx, unsigned cy, unsigned w, unsign
 
 /* ---------------- FX GRAPHIC SCOPE RENDERERS ---------------- */
 
+static void midi_note_to_str(char *dest, uint8_t note) {
+    if (note == 0 || note > 127) {
+        strcpy(dest, "---");
+        return;
+    }
+    static const char *note_names[12] = {"C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"};
+    int semi = note % 12;
+    int oct  = ((int)note / 12) - 1;
+    strcpy(dest, note_names[semi]);
+    char oct_str[4];
+    int_to_str(oct_str, oct);
+    strcat(dest, oct_str);
+}
+
+static void render_arp_graphic(unsigned cx, unsigned cy, unsigned w, unsigned h) {
+    draw_fill(cx, cy, w, h, COL_BG);
+    draw_fill(cx, cy, w, 1, COL_BORDER);
+    draw_fill(cx, cy + h - 1, w, 1, COL_BORDER);
+
+    int floor_y = cy + h - 14;
+    int mid_y   = cy + 42;
+
+    /* Top Badges Header */
+    draw_text(cx + 6, cy + 4, "ARPEGGIATOR", 1, COL_ACCENT, COL_BG);
+
+    /* ON / OFF Status Badge */
+    if (ArpSw_LCD) {
+        draw_fill(cx + 80, cy + 3, 30, 11, COL_GREEN);
+        draw_text(cx + 84, cy + 4, "[ON]", 1, COL_BG, COL_GREEN);
+    } else {
+        draw_fill(cx + 80, cy + 3, 34, 11, COL_PANEL_HI);
+        draw_text(cx + 84, cy + 4, "[OFF]", 1, COL_DIM, COL_PANEL_HI);
+    }
+
+    /* Latch Badge */
+    if (ArpHold_LCD) {
+        draw_fill(cx + 120, cy + 3, 42, 11, COL_AMBER);
+        draw_text(cx + 124, cy + 4, "[LATCH]", 1, COL_BG, COL_AMBER);
+    }
+
+    /* Tempo & Division Badge */
+    char tempo_buf[24];
+    uint16_t bpm = 40 + ((uint16_t)ArpTempo_LCD * 200) / 127;
+    int_to_str(tempo_buf, bpm);
+    strcat(tempo_buf, "BPM ");
+    uint8_t safeNsz = (ArpNoteSize_LCD > 5) ? 5 : ArpNoteSize_LCD;
+    strcat(tempo_buf, arp_notesize_names[safeNsz]);
+    draw_text(cx + w - 74, cy + 4, tempo_buf, 1, COL_LAVENDER, COL_BG);
+
+    /* Background Rhythm Guideline */
+    draw_fill(cx + 8, mid_y, w - 16, 1, COL_PANEL);
+
+    uint8_t count = 0;
+    for (int i = 0; i < 22; i++) {
+        if (arpNotes[i] != 0) count++;
+        else break;
+    }
+
+    /* Graphic Display: Active Notes vs Pattern Preview */
+    if (count > 0) {
+        /* User is playing or chord is latched! */
+        int max_disp = (count > 8) ? 8 : count;
+        int step_w = (w - 24) / max_disp;
+        int cur_beat = playBeat % (max_disp > 0 ? max_disp : 1);
+
+        for (int i = 0; i < max_disp; i++) {
+            uint8_t n = arpNotes[i];
+            int bx = cx + 12 + i * step_w;
+
+            /* Calculate relative height on pitch ladder */
+            int min_p = arpNotes[0];
+            int max_p = arpNotes[count - 1];
+            if (ArpOctPlus_LCD) max_p += 12;
+            int range = max_p - min_p;
+            if (range <= 0) range = 12;
+            int rel_h = ((int)(n - min_p) * 28) / range;
+            if (rel_h > 28) rel_h = 28;
+            int ny = floor_y - 12 - rel_h;
+
+            bool is_active_step = (arp_curr_note == n) || (i == cur_beat);
+
+            if (is_active_step && ArpSw_LCD) {
+                /* Glowing active note pillar */
+                draw_fill(bx, ny - 2, step_w - 4, 14, COL_ACCENT);
+                draw_fill(bx - 1, ny - 3, step_w - 2, 2, COL_GREEN);
+                char n_name[8];
+                midi_note_to_str(n_name, n);
+                draw_text(bx + 1, ny, n_name, 1, COL_BG, COL_ACCENT);
+            } else {
+                /* Inactive note pill */
+                draw_fill(bx, ny, step_w - 4, 10, COL_PANEL_HI);
+                draw_fill(bx, ny, step_w - 4, 1, COL_BORDER);
+                char n_name[8];
+                midi_note_to_str(n_name, n);
+                draw_text(bx + 1, ny + 1, n_name, 1, COL_DIM, COL_PANEL_HI);
+            }
+
+            /* Step connection line to next node */
+            if (i < max_disp - 1) {
+                uint8_t next_n = arpNotes[i + 1];
+                int next_h = ((int)(next_n - min_p) * 28) / range;
+                int next_y = floor_y - 12 - next_h;
+                int nx = cx + 12 + (i + 1) * step_w;
+                draw_fill(bx + step_w - 4, ny + 4, nx - (bx + step_w - 4), 1, COL_BORDER);
+            }
+        }
+    } else {
+        /* Standby / Mode Pattern Geometry Preview */
+        uint32_t now = HAL_GetTick();
+        int anim_tick = (now / 180) % 8;
+        int step_w = (w - 24) / 8;
+
+        for (int i = 0; i < 8; i++) {
+            int bx = cx + 12 + i * step_w;
+            int step_val = 0;
+
+            /* Compute preview height per ArpMode */
+            if (ArpMode_LCD == 0 || ArpMode_LCD == 3 || ArpMode_LCD == 6) {
+                step_val = i; /* UP */
+            } else if (ArpMode_LCD == 1 || ArpMode_LCD == 4 || ArpMode_LCD == 7) {
+                step_val = 7 - i; /* DOWN */
+            } else {
+                step_val = (i < 4) ? (i * 2) : (7 - (i - 4) * 2); /* BOUNCE */
+            }
+
+            int bar_h = 4 + step_val * 3;
+            int by = floor_y - 6 - bar_h;
+            bool is_anim = (i == anim_tick) && ArpSw_LCD;
+
+            if (is_anim) {
+                draw_fill(bx, by, step_w - 4, bar_h, COL_ACCENT);
+                draw_fill(bx, by - 3, step_w - 4, 2, COL_GREEN);
+            } else {
+                draw_fill(bx, by, step_w - 4, bar_h, COL_PANEL_HI);
+                draw_fill(bx, by, step_w - 4, 1, COL_BORDER);
+            }
+        }
+
+        draw_text(cx + 38, floor_y - 18, "[PLAY KEYS TO ARPEGGIATE]", 1, COL_DIM, COL_BG);
+    }
+
+    /* Sub-bar Detail */
+    char sub_desc[48];
+    uint8_t safeMde = (ArpMode_LCD > 8) ? 8 : ArpMode_LCD;
+    strcpy(sub_desc, "MODE: ");
+    strcat(sub_desc, arp_mode_names[safeMde]);
+    if (ArpOctPlus_LCD) {
+        strcat(sub_desc, " [2 OCT]");
+    } else {
+        strcat(sub_desc, " [1 OCT]");
+    }
+    if (safeMde >= 3 && safeMde <= 8) {
+        strcat(sub_desc, " [QNT: ");
+        uint8_t safeSc = (seq_scale_idx <= 8) ? seq_scale_idx : 0;
+        strcat(sub_desc, arp_scale_names[safeSc]);
+        strcat(sub_desc, "]");
+    }
+    draw_text(cx + 6, floor_y + 2, sub_desc, 1, COL_AMBER, COL_BG);
+}
+
 static void render_delay_graphic(unsigned cx, unsigned cy, unsigned w, unsigned h) {
     draw_fill(cx, cy, w, h, COL_BG);
     draw_fill(cx, cy, w, 1, COL_BORDER);
@@ -3331,6 +3518,56 @@ void bpsynth_ui_render(void (*fill_fn)(unsigned x, unsigned y, unsigned w, unsig
         }
 
         draw_text(8, 230, "TAP [FX] TO FLIP TABS   [HOME]: EXIT", 1, COL_ACCENT, COL_BG);
+        return;
+    }
+
+    if (current_page == BPSYNTH_PAGE_ARP) {
+        /* Tab Bar: 2 Tabs (1.PATTERN, 2.SCALE) */
+        draw_fill(10, 28, 220, 16, COL_PANEL);
+        draw_fill(10, 44, 220, 1, COL_BORDER);
+
+        const char *arptabs[] = {"1.PATTERN", "2.SCALE"};
+        for (int t = 0; t < 2; t++) {
+            unsigned tx = 14 + t * 90;
+            bool active = (arp_tab == t);
+            if (active) {
+                draw_fill(tx, 30, 84, 14, COL_ACCENT);
+                draw_text(tx + 6, 33, arptabs[t], 1, COL_BG, COL_ACCENT);
+            } else {
+                draw_text(tx + 6, 33, arptabs[t], 1, COL_DIM, COL_PANEL);
+            }
+            /* Active ON indicator dot */
+            if (ArpSw_LCD) {
+                draw_fill(tx + 76, 33, 3, 3, active ? COL_BG : COL_GREEN);
+            }
+        }
+
+        /* Hero Graphic Area */
+        render_arp_graphic(12, 50, 216, 75);
+
+        uint8_t safeMde = (ArpMode_LCD > 8) ? 8 : ArpMode_LCD;
+        uint8_t safeNsz = (ArpNoteSize_LCD > 5) ? 5 : ArpNoteSize_LCD;
+        uint8_t safeSc  = (seq_scale_idx <= 8) ? seq_scale_idx : 0;
+
+        if (arp_tab == 0) {
+            /* 1.PATTERN TAB */
+            draw_slider(6,   135, 54, 40, "MODE",   ArpMode_LCD,     0, 8, false, arp_mode_names[safeMde]);
+            draw_slider(65,  135, 54, 40, "RATE",   ArpNoteSize_LCD, 0, 5, false, arp_notesize_names[safeNsz]);
+            draw_slider(124, 135, 54, 40, "OCTAVE", ArpOctPlus_LCD,  0, 1, false, ArpOctPlus_LCD ? "2 OCT" : "1 OCT");
+            draw_slider(183, 135, 54, 40, "LATCH",  ArpHold_LCD,     0, 1, false, ArpHold_LCD ? "ON" : "OFF");
+            draw_text(8, 200, "SELECT: ON/OFF    ALGO: TEMPO (40-240 BPM)", 1, COL_DIM, COL_BG);
+            draw_text(8, 215, "K1:MODE  K2:RATE  K3:OCTAVE  K4:LATCH", 1, COL_DIM, COL_BG);
+        } else {
+            /* 2.SCALE TAB */
+            draw_slider(6,   135, 54, 40, "SCALE",  seq_scale_idx,   0, 8, false, arp_scale_names[safeSc]);
+            draw_slider(65,  135, 54, 40, "RATE",   ArpNoteSize_LCD, 0, 5, false, arp_notesize_names[safeNsz]);
+            draw_slider(124, 135, 54, 40, "OCTAVE", ArpOctPlus_LCD,  0, 1, false, ArpOctPlus_LCD ? "2 OCT" : "1 OCT");
+            draw_slider(183, 135, 54, 40, "LATCH",  ArpHold_LCD,     0, 1, false, ArpHold_LCD ? "ON" : "OFF");
+            draw_text(8, 200, "SELECT: ON/OFF    ALGO: TEMPO (40-240 BPM)", 1, COL_DIM, COL_BG);
+            draw_text(8, 215, "K1:SCALE  K2:RATE  K3:OCTAVE  K4:LATCH", 1, COL_DIM, COL_BG);
+        }
+
+        draw_text(8, 230, "TAP [ARP] TO FLIP TABS   [HOME]: EXIT", 1, COL_ACCENT, COL_BG);
         return;
     }
 }
