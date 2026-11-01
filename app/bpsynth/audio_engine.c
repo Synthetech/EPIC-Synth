@@ -401,6 +401,10 @@ typedef struct {
     float samp2;
     float qz;
     float last_out;
+    float samp1_R;
+    float samp2_R;
+    float qz_R;
+    float last_out_R;
 } DSPfilter;
 
 typedef struct {
@@ -462,58 +466,74 @@ static inline void SetFilterRamp(DSPfilter* filter, float val, float feedback, f
     filter->r_step = (target_q - filter->r_smooth) * inv_frames;
 }
 
-static inline float calcFilterSample(DSPfilter* filter, float in, float flt_mod) {
+static inline void calcFilterSampleStereo(DSPfilter* filter, float in_L, float in_R, float flt_mod, float* out_L, float* out_R) {
     if (flt_type == 0) {
-        return in;
+        *out_L = in_L;
+        *out_R = in_R;
+        return;
     }
 
-    // Linear delta ramp interpolation per sample (100% zipper-free sweeps at 0% CPU overhead)
     filter->g_smooth += filter->g_step;
     filter->r_smooth += filter->r_step;
 
     if (flt_type >= 3) {
-        // Fast 2-pole SVF (LowPassLT = 3, HighPassLT = 4)
         float g = filter->g_smooth * flt_mod;
         if (g > 3.2f) g = 3.2f;
         if (g < 0.0005f) g = 0.0005f;
         float r = (filter->f >= 0.4499f) ? 1.0f : filter->r_smooth;
-        if (r < 0.015f) r = 0.015f; // Allows full singing resonance whistle without instability
+        if (r < 0.015f) r = 0.015f;
 
         const float k = 2.0f * r;
         const float denom_svf = 1.0f + g * (g + k);
         const float a1 = (denom_svf > 0.0001f) ? (1.0f / denom_svf) : 1.0f;
         const float a2 = g * a1;
 
-        float v1 = a1 * filter->samp1 + a2 * (in - filter->samp2);
-        float v2 = filter->samp2 + g * v1;
-
-        float out = in;
+        // Left Channel
+        float v1_L = a1 * filter->samp1 + a2 * (in_L - filter->samp2);
+        float v2_L = filter->samp2 + g * v1_L;
+        float o_L = in_L;
         if (flt_type == 3) {
-            // LowPassLT: smooth analog saturation on internal state variables provides
-            // warm, rounded filtering without harsh discontinuities or buzzing
-            v1 = fastTanh(v1);
-            v2 = fastTanh(v2);
-            out = v2;
+            v1_L = fastTanh(v1_L);
+            v2_L = fastTanh(v2_L);
+            o_L = v2_L;
         } else if (flt_type == 4) {
-            // HighPassLT: strictly linear state subtraction guarantees clean low-frequency cancellation to silence
-            out = in - k * v1 - v2;
+            o_L = in_L - k * v1_L - v2_L;
         }
-
-        filter->samp1 = 2.0f * v1 - filter->samp1;
-        filter->samp2 = 2.0f * v2 - filter->samp2;
-
+        filter->samp1 = 2.0f * v1_L - filter->samp1;
+        filter->samp2 = 2.0f * v2_L - filter->samp2;
         if (isnan(filter->samp1) || isinf(filter->samp1)) filter->samp1 = 0.0f;
         if (isnan(filter->samp2) || isinf(filter->samp2)) filter->samp2 = 0.0f;
-
-        // Kill subnormal denormal floats
         if (fabsf(filter->samp1) < 1e-15f) filter->samp1 = 0.0f;
         if (fabsf(filter->samp2) < 1e-15f) filter->samp2 = 0.0f;
+        if (isnan(o_L) || isinf(o_L)) o_L = 0.0f;
+        if (o_L > 1.0f) o_L = 1.0f;
+        if (o_L < -1.0f) o_L = -1.0f;
+        filter->last_out = o_L;
+        *out_L = o_L;
 
-        if (isnan(out) || isinf(out)) out = 0.0f;
-        if (out > 1.0f) out = 1.0f;
-        if (out < -1.0f) out = -1.0f;
-        filter->last_out = out;
-        return out;
+        // Right Channel
+        float v1_R = a1 * filter->samp1_R + a2 * (in_R - filter->samp2_R);
+        float v2_R = filter->samp2_R + g * v1_R;
+        float o_R = in_R;
+        if (flt_type == 3) {
+            v1_R = fastTanh(v1_R);
+            v2_R = fastTanh(v2_R);
+            o_R = v2_R;
+        } else if (flt_type == 4) {
+            o_R = in_R - k * v1_R - v2_R;
+        }
+        filter->samp1_R = 2.0f * v1_R - filter->samp1_R;
+        filter->samp2_R = 2.0f * v2_R - filter->samp2_R;
+        if (isnan(filter->samp1_R) || isinf(filter->samp1_R)) filter->samp1_R = 0.0f;
+        if (isnan(filter->samp2_R) || isinf(filter->samp2_R)) filter->samp2_R = 0.0f;
+        if (fabsf(filter->samp1_R) < 1e-15f) filter->samp1_R = 0.0f;
+        if (fabsf(filter->samp2_R) < 1e-15f) filter->samp2_R = 0.0f;
+        if (isnan(o_R) || isinf(o_R)) o_R = 0.0f;
+        if (o_R > 1.0f) o_R = 1.0f;
+        if (o_R < -1.0f) o_R = -1.0f;
+        filter->last_out_R = o_R;
+        *out_R = o_R;
+        return;
     }
 
     // Heavy non-linear analog ladder filter (LowPass = 1, HighPass = 2)
@@ -524,64 +544,117 @@ static inline float calcFilterSample(DSPfilter* filter, float in, float flt_mod)
     if (r < 0.015f) r = 0.015f;
 
     const float ff = f * f;
-    const float x = procClip(in * 0.8f);
-
-    float ih = 0.5f * (x + filter->qz);
-    filter->qz = x;
-
     const float scale = 0.5f;
-    const float t0 = tanhXdX(scale * (ih - 2.0f * r * filter->samp1 - filter->samp2));
-    const float t1 = tanhXdX(scale * (filter->samp1));
 
-    float denom = 1.0f + f * t0 * 2.0f * r;
-    if (denom < 0.0001f) denom = 0.0001f;
-    const float d0 = 1.0f / denom;
+    // --- LEFT CHANNEL ---
+    const float x_L = procClip(in_L * 0.8f);
+    float ih_L = 0.5f * (x_L + filter->qz);
+    filter->qz = x_L;
 
-    const float samp1 = filter->samp1;
-    const float samp2 = filter->samp2;
-    const float f1 = ff * d0 * t0 * t1;
-    float denom_y1 = f1 + 1.0f;
-    if (denom_y1 < 0.0001f) denom_y1 = 0.0001f;
-    float y1 = (f1 * x + samp2 + f * d0 * t1 * samp1) / denom_y1;
+    const float t0_L = tanhXdX(scale * (ih_L - 2.0f * r * filter->samp1 - filter->samp2));
+    const float t1_L = tanhXdX(scale * (filter->samp1));
 
-    const float xx = t0 * (x - y1);
-    const float y0 = (samp1 + f * xx) * d0;
+    float denom_L = 1.0f + f * t0_L * 2.0f * r;
+    if (denom_L < 0.0001f) denom_L = 0.0001f;
+    const float d0_L = 1.0f / denom_L;
 
-    filter->samp1 = samp1 + 2.0f * f * (xx - t0 * 2.0f * r * y0);
-    filter->samp2 = samp2 + 2.0f * f * t1 * y0;
+    const float samp1_L = filter->samp1;
+    const float samp2_L = filter->samp2;
+    const float f1_L = ff * d0_L * t0_L * t1_L;
+    float denom_y1_L = f1_L + 1.0f;
+    if (denom_y1_L < 0.0001f) denom_y1_L = 0.0001f;
+    float y1_L = (f1_L * x_L + samp2_L + f * d0_L * t1_L * samp1_L) / denom_y1_L;
+
+    const float xx_L = t0_L * (x_L - y1_L);
+    const float y0_L = (samp1_L + f * xx_L) * d0_L;
+
+    filter->samp1 = samp1_L + 2.0f * f * (xx_L - t0_L * 2.0f * r * y0_L);
+    filter->samp2 = samp2_L + 2.0f * f * t1_L * y0_L;
 
     if (isnan(filter->samp1) || isinf(filter->samp1)) filter->samp1 = 0.0f;
     if (isnan(filter->samp2) || isinf(filter->samp2)) filter->samp2 = 0.0f;
     if (isnan(filter->qz)    || isinf(filter->qz))    filter->qz = 0.0f;
 
-    if (filter->samp1 > 2.0f || filter->samp1 < -2.0f) {
-        filter->samp1 = fastTanh(filter->samp1 * 0.5f) * 2.0f;
-    }
-    if (filter->samp2 > 2.0f || filter->samp2 < -2.0f) {
-        filter->samp2 = fastTanh(filter->samp2 * 0.5f) * 2.0f;
-    }
+    if (filter->samp1 > 2.0f || filter->samp1 < -2.0f) filter->samp1 = fastTanh(filter->samp1 * 0.5f) * 2.0f;
+    if (filter->samp2 > 2.0f || filter->samp2 < -2.0f) filter->samp2 = fastTanh(filter->samp2 * 0.5f) * 2.0f;
 
-    // Kill subnormal denormal floats
     if (fabsf(filter->samp1) < 1e-15f) filter->samp1 = 0.0f;
     if (fabsf(filter->samp2) < 1e-15f) filter->samp2 = 0.0f;
-    if (fabsf(filter->qz) < 1e-15f) filter->qz = 0.0f;
+    if (fabsf(filter->qz) < 1e-15f)    filter->qz = 0.0f;
 
-    float out = 0.0f;
+    float o_L = 0.0f;
     if (flt_type == 1) {
-        out = fastTanh(y1); // LowPass
+        o_L = fastTanh(y1_L);
     } else if (flt_type == 2) {
-        const float ugb = 2.0f * r * y0;
-        const float h = x - ugb - y1;
-        out = fastTanh(h * 0.95f); // HighPass: warm analog soft-clip matching original FLTR_GAIN
+        const float ugb = 2.0f * r * y0_L;
+        const float h = x_L - ugb - y1_L;
+        o_L = fastTanh(h * 0.95f);
     } else {
-        out = in;
+        o_L = in_L;
     }
+    if (isnan(o_L) || isinf(o_L)) o_L = 0.0f;
+    if (o_L > 1.0f) o_L = 1.0f;
+    if (o_L < -1.0f) o_L = -1.0f;
+    filter->last_out = o_L;
+    *out_L = o_L;
 
-    if (isnan(out) || isinf(out)) out = 0.0f;
-    if (out > 1.0f) out = 1.0f;
-    if (out < -1.0f) out = -1.0f;
-    filter->last_out = out;
-    return out;
+    // --- RIGHT CHANNEL ---
+    const float x_R = procClip(in_R * 0.8f);
+    float ih_R = 0.5f * (x_R + filter->qz_R);
+    filter->qz_R = x_R;
+
+    const float t0_R = tanhXdX(scale * (ih_R - 2.0f * r * filter->samp1_R - filter->samp2_R));
+    const float t1_R = tanhXdX(scale * (filter->samp1_R));
+
+    float denom_R = 1.0f + f * t0_R * 2.0f * r;
+    if (denom_R < 0.0001f) denom_R = 0.0001f;
+    const float d0_R = 1.0f / denom_R;
+
+    const float samp1_R = filter->samp1_R;
+    const float samp2_R = filter->samp2_R;
+    const float f1_R = ff * d0_R * t0_R * t1_R;
+    float denom_y1_R = f1_R + 1.0f;
+    if (denom_y1_R < 0.0001f) denom_y1_R = 0.0001f;
+    float y1_R = (f1_R * x_R + samp2_R + f * d0_R * t1_R * samp1_R) / denom_y1_R;
+
+    const float xx_R = t0_R * (x_R - y1_R);
+    const float y0_R = (samp1_R + f * xx_R) * d0_R;
+
+    filter->samp1_R = samp1_R + 2.0f * f * (xx_R - t0_R * 2.0f * r * y0_R);
+    filter->samp2_R = samp2_R + 2.0f * f * t1_R * y0_R;
+
+    if (isnan(filter->samp1_R) || isinf(filter->samp1_R)) filter->samp1_R = 0.0f;
+    if (isnan(filter->samp2_R) || isinf(filter->samp2_R)) filter->samp2_R = 0.0f;
+    if (isnan(filter->qz_R)    || isinf(filter->qz_R))    filter->qz_R = 0.0f;
+
+    if (filter->samp1_R > 2.0f || filter->samp1_R < -2.0f) filter->samp1_R = fastTanh(filter->samp1_R * 0.5f) * 2.0f;
+    if (filter->samp2_R > 2.0f || filter->samp2_R < -2.0f) filter->samp2_R = fastTanh(filter->samp2_R * 0.5f) * 2.0f;
+
+    if (fabsf(filter->samp1_R) < 1e-15f) filter->samp1_R = 0.0f;
+    if (fabsf(filter->samp2_R) < 1e-15f) filter->samp2_R = 0.0f;
+    if (fabsf(filter->qz_R) < 1e-15f)    filter->qz_R = 0.0f;
+
+    float o_R = 0.0f;
+    if (flt_type == 1) {
+        o_R = fastTanh(y1_R);
+    } else if (flt_type == 2) {
+        const float ugb = 2.0f * r * y0_R;
+        const float h = x_R - ugb - y1_R;
+        o_R = fastTanh(h * 0.95f);
+    } else {
+        o_R = in_R;
+    }
+    if (isnan(o_R) || isinf(o_R)) o_R = 0.0f;
+    if (o_R > 1.0f) o_R = 1.0f;
+    if (o_R < -1.0f) o_R = -1.0f;
+    filter->last_out_R = o_R;
+    *out_R = o_R;
+}
+
+static inline float calcFilterSample(DSPfilter* filter, float in, float flt_mod) {
+    float out_L, out_R;
+    calcFilterSampleStereo(filter, in, in, flt_mod, &out_L, &out_R);
+    return out_L;
 }
 
 /* Phase 2: Pre-Filter Saturation & Dual Multi-Mode Filters */
@@ -610,9 +683,11 @@ static inline float apply_pre_filter_drive(float in, int curve, float amount) {
     }
 }
 
-static inline float calcFilter2Sample(DSPfilter* filter, float in, float flt_mod) {
+static inline void calcFilter2SampleStereo(DSPfilter* filter, float in_L, float in_R, float flt_mod, float* out_L, float* out_R) {
     if (flt2_type == 0) {
-        return in; // Bypassed
+        *out_L = in_L;
+        *out_R = in_R;
+        return;
     }
 
     filter->g_smooth += filter->g_step;
@@ -629,43 +704,57 @@ static inline float calcFilter2Sample(DSPfilter* filter, float in, float flt_mod
     const float a1 = (denom_svf > 0.0001f) ? (1.0f / denom_svf) : 1.0f;
     const float a2 = g * a1;
 
-    float v1 = a1 * filter->samp1 + a2 * (in - filter->samp2);
-    float v2 = filter->samp2 + g * v1;
-
-    float out = in;
+    // Left Channel
+    float v1_L = a1 * filter->samp1 + a2 * (in_L - filter->samp2);
+    float v2_L = filter->samp2 + g * v1_L;
+    float o_L = in_L;
     switch (flt2_type) {
-        case 1: // LP 12
-            v1 = fastTanh(v1);
-            v2 = fastTanh(v2);
-            out = v2;
-            break;
-        case 2: // HP 12
-            out = in - k * v1 - v2;
-            break;
-        case 3: // BP 12
-            out = v1;
-            break;
-        case 4: // NOTCH
-            out = in - k * v1;
-            break;
-        default:
-            out = in;
-            break;
+        case 1: v1_L = fastTanh(v1_L); v2_L = fastTanh(v2_L); o_L = v2_L; break;
+        case 2: o_L = in_L - k * v1_L - v2_L; break;
+        case 3: o_L = v1_L; break;
+        case 4: o_L = in_L - k * v1_L; break;
+        default: o_L = in_L; break;
     }
-
-    filter->samp1 = 2.0f * v1 - filter->samp1;
-    filter->samp2 = 2.0f * v2 - filter->samp2;
-
+    filter->samp1 = 2.0f * v1_L - filter->samp1;
+    filter->samp2 = 2.0f * v2_L - filter->samp2;
     if (isnan(filter->samp1) || isinf(filter->samp1)) filter->samp1 = 0.0f;
     if (isnan(filter->samp2) || isinf(filter->samp2)) filter->samp2 = 0.0f;
     if (fabsf(filter->samp1) < 1e-15f) filter->samp1 = 0.0f;
     if (fabsf(filter->samp2) < 1e-15f) filter->samp2 = 0.0f;
+    if (isnan(o_L) || isinf(o_L)) o_L = 0.0f;
+    if (o_L > 1.0f) o_L = 1.0f;
+    if (o_L < -1.0f) o_L = -1.0f;
+    filter->last_out = o_L;
+    *out_L = o_L;
 
-    if (isnan(out) || isinf(out)) out = 0.0f;
-    if (out > 1.0f) out = 1.0f;
-    if (out < -1.0f) out = -1.0f;
-    filter->last_out = out;
-    return out;
+    // Right Channel
+    float v1_R = a1 * filter->samp1_R + a2 * (in_R - filter->samp2_R);
+    float v2_R = filter->samp2_R + g * v1_R;
+    float o_R = in_R;
+    switch (flt2_type) {
+        case 1: v1_R = fastTanh(v1_R); v2_R = fastTanh(v2_R); o_R = v2_R; break;
+        case 2: o_R = in_R - k * v1_R - v2_R; break;
+        case 3: o_R = v1_R; break;
+        case 4: o_R = in_R - k * v1_R; break;
+        default: o_R = in_R; break;
+    }
+    filter->samp1_R = 2.0f * v1_R - filter->samp1_R;
+    filter->samp2_R = 2.0f * v2_R - filter->samp2_R;
+    if (isnan(filter->samp1_R) || isinf(filter->samp1_R)) filter->samp1_R = 0.0f;
+    if (isnan(filter->samp2_R) || isinf(filter->samp2_R)) filter->samp2_R = 0.0f;
+    if (fabsf(filter->samp1_R) < 1e-15f) filter->samp1_R = 0.0f;
+    if (fabsf(filter->samp2_R) < 1e-15f) filter->samp2_R = 0.0f;
+    if (isnan(o_R) || isinf(o_R)) o_R = 0.0f;
+    if (o_R > 1.0f) o_R = 1.0f;
+    if (o_R < -1.0f) o_R = -1.0f;
+    filter->last_out_R = o_R;
+    *out_R = o_R;
+}
+
+static inline float calcFilter2Sample(DSPfilter* filter, float in, float flt_mod) {
+    float out_L, out_R;
+    calcFilter2SampleStereo(filter, in, in, flt_mod, &out_L, &out_R);
+    return out_L;
 }
 
 static uint32_t noise_rng_seed = 0x98765432;
@@ -867,6 +956,7 @@ typedef struct {
     float super_dt[5];
     float super_inv_dt[5];
     DCBlock_t super_dcblock;
+    DCBlock_t super_dcblock_R;
     // 4-OP FM (4 operators per voice)
     float fm_phase[4];
     float fm_phase_inc[4];
@@ -1274,6 +1364,10 @@ static void audio_note_on_internal(uint8_t note, uint8_t velocity, bool is_seq) 
         v->vcf.samp2 = 0.0f;
         v->vcf.qz = 0.0f;
         v->vcf.last_out = 0.0f;
+        v->vcf.samp1_R = 0.0f;
+        v->vcf.samp2_R = 0.0f;
+        v->vcf.qz_R = 0.0f;
+        v->vcf.last_out_R = 0.0f;
 
         v->vcf2.g_smooth = v->vcf2.g;
         v->vcf2.g_step = 0.0f;
@@ -1283,6 +1377,10 @@ static void audio_note_on_internal(uint8_t note, uint8_t velocity, bool is_seq) 
         v->vcf2.samp2 = 0.0f;
         v->vcf2.qz = 0.0f;
         v->vcf2.last_out = 0.0f;
+        v->vcf2.samp1_R = 0.0f;
+        v->vcf2.samp2_R = 0.0f;
+        v->vcf2.qz_R = 0.0f;
+        v->vcf2.last_out_R = 0.0f;
         v->phase  = 0.0f;
         v->phase2 = 0.0f;
         v->phase3 = 0.0f;
@@ -1308,11 +1406,15 @@ static void audio_note_on_internal(uint8_t note, uint8_t velocity, bool is_seq) 
         if (engineMode == 0) {
             int n_oscs = (super_wave == 1) ? 4 : 5;
             float phase_step = (super_wave == 1) ? 0.25f : 0.2f;
+            float w = (float)super_stereo_width * (1.0f / 127.0f);
             for (int k = 0; k < n_oscs; k++) {
-                v->super_phase[k] = (float)k * phase_step;
+                v->super_phase[k] = (float)k * phase_step * (0.25f + 0.75f * w);
+                if (v->super_phase[k] >= 1.0f) v->super_phase[k] -= 1.0f;
             }
             v->super_dcblock.x1 = 0.0f;
             v->super_dcblock.y1 = 0.0f;
+            v->super_dcblock_R.x1 = 0.0f;
+            v->super_dcblock_R.y1 = 0.0f;
         } else if (engineMode == 2 || engineMode == 4) {
             for (int k = 0; k < 4; k++) {
                 v->fm_phase[k] = 0.0f;
@@ -2116,7 +2218,8 @@ void fill_audio_half(uint16_t* ptr, uint16_t samples) {
     bool any_active = false;
 
     for (uint16_t i = 0; i < samples; i += 2) {
-        float mix = 0.0f;
+        float mix_L = 0.0f;
+        float mix_R = 0.0f;
 
         // Advance global LFOs at audio sample rate
         float vibr_raw = compute_lfo_sample(vibr_wave, vibr_lfo_phase, &vibr_snh_state, &vibr_snh_val, &vibr_rng_seed);
@@ -2162,6 +2265,8 @@ void fill_audio_half(uint16_t* ptr, uint16_t samples) {
 
             if (env_val > 0.0001f) {
                 float osc_out = 0.0f;
+                float osc_out_L = 0.0f;
+                float osc_out_R = 0.0f;
                 float y1 = 0.0f;
                 float y2 = 0.0f;
                 float y3 = 0.0f;
@@ -2214,20 +2319,36 @@ void fill_audio_half(uint16_t* ptr, uint16_t samples) {
                         }
                     }
                 } else if (engineMode == 0) {
-                    // --- SUPER OSC: 4 oscillators for Pulse, 5 for Saw/Waveshaper (Fast 2-point PolyBLEP) ---
-                    float super_sum = 0.0f;
+                    // --- SUPER OSC: 4 oscillators for Pulse, 5 for Saw/Waveshaper (Stereo Pan & Phase Spreading) ---
+                    float w = (float)super_stereo_width * (1.0f / 127.0f);
+                    float super_sum_L = 0.0f;
+                    float super_sum_R = 0.0f;
+
                     if (super_wave == 1) {
+                        // 4 Oscillators for Pulse
+                        // k=1: Center, k=0: Left, k=2: Right, k=3: Far Right
+                        float pL[4] = { 0.5f + 0.45f * w, 0.5f, 0.5f - 0.35f * w, 0.5f - 0.45f * w };
+                        float pR[4] = { 0.5f - 0.45f * w, 0.5f, 0.5f + 0.35f * w, 0.5f + 0.45f * w };
                         for (int k = 0; k < 4; k++) {
-                            super_sum += render_osc_fast(1, voices[v].super_phase[k], voices[v].super_dt[k], voices[v].super_inv_dt[k], current_duty, &noise_rng_seed);
+                            float s = render_osc_fast(1, voices[v].super_phase[k], voices[v].super_dt[k], voices[v].super_inv_dt[k], current_duty, &noise_rng_seed);
+                            super_sum_L += s * pL[k];
+                            super_sum_R += s * pR[k];
                         }
                     } else {
+                        // 5 Oscillators for Saw / WaveShaper
+                        // k=2: Center (0.0f), k=1: Soft Left (-0.015f), k=3: Soft Right (+0.015f), k=0: Hard Left (-0.035f), k=4: Hard Right (+0.035f)
+                        float pL[5] = { 0.5f + 0.48f * w, 0.5f + 0.30f * w, 0.5f, 0.5f - 0.30f * w, 0.5f - 0.48f * w };
+                        float pR[5] = { 0.5f - 0.48f * w, 0.5f - 0.30f * w, 0.5f, 0.5f + 0.30f * w, 0.5f + 0.48f * w };
                         for (int k = 0; k < 5; k++) {
-                            super_sum += render_osc_fast(super_wave, voices[v].super_phase[k], voices[v].super_dt[k], voices[v].super_inv_dt[k], current_duty, &noise_rng_seed);
+                            float s = render_osc_fast(super_wave, voices[v].super_phase[k], voices[v].super_dt[k], voices[v].super_inv_dt[k], current_duty, &noise_rng_seed);
+                            super_sum_L += s * pL[k];
+                            super_sum_R += s * pR[k];
                         }
                     }
-                    y1 = super_sum;
-                    osc_out = 0.5f * super_sum;
-                    osc_out = process_DCBlock(&voices[v].super_dcblock, osc_out);
+                    y1 = 0.5f * (super_sum_L + super_sum_R);
+                    osc_out = y1;
+                    osc_out_L = process_DCBlock(&voices[v].super_dcblock, 0.5f * super_sum_L);
+                    osc_out_R = process_DCBlock(&voices[v].super_dcblock_R, 0.5f * super_sum_R);
 
                 } else if (engineMode == 2 || engineMode == 4) {
                     // --- 4-OP FM ---
@@ -2319,6 +2440,11 @@ void fill_audio_half(uint16_t* ptr, uint16_t samples) {
                 float trem_gain = 1.0f + voice_trem;
                 if (trem_gain < 0.0f) trem_gain = 0.0f;
 
+                if (engineMode != 0) {
+                    osc_out_L = osc_out;
+                    osc_out_R = osc_out;
+                }
+
                 // Filter Modulation: combine LFO and audio-rate Filter FM (MiniFreak style)
                 float total_flt_oct = 0.0f;
                 if (flt_lfo_depth > 0) {
@@ -2341,35 +2467,41 @@ void fill_audio_half(uint16_t* ptr, uint16_t samples) {
 
                 float voice_flt_mod = (total_flt_oct != 0.0f) ? fast_exp2_lfo(total_flt_oct) : 1.0f;
 
-                float driven_osc;
+                float driven_L, driven_R;
                 if (drive_curve == 4 && drive_amt > 0) {
-                    // Moog Headphone Out -> External In Feedback Loop:
-                    // Injects post-ladder filter output back into filter input through non-linear soft saturation
+                    // Moog Headphone Out -> External In Feedback Loop (Stereo):
                     float fb_amt = (float)drive_amt * (1.0f / 127.0f);
                     float fb_gain = 1.0f + fb_amt * 3.5f;
-                    float fb_sig = fastTanh(voices[v].vcf.last_out * fb_gain) * fb_amt * 1.25f;
-                    driven_osc = osc_out + fb_sig;
+                    driven_L = osc_out_L + fastTanh(voices[v].vcf.last_out * fb_gain) * fb_amt * 1.25f;
+                    driven_R = osc_out_R + fastTanh(voices[v].vcf.last_out_R * fb_gain) * fb_amt * 1.25f;
                 } else {
-                    driven_osc = apply_pre_filter_drive(osc_out, drive_curve, (float)drive_amt);
+                    driven_L = apply_pre_filter_drive(osc_out_L, drive_curve, (float)drive_amt);
+                    driven_R = apply_pre_filter_drive(osc_out_R, drive_curve, (float)drive_amt);
                 }
 
                 if (flt2_type == 0) {
-                    osc_out = calcFilterSample(&voices[v].vcf, driven_osc, voice_flt_mod);
+                    calcFilterSampleStereo(&voices[v].vcf, driven_L, driven_R, voice_flt_mod, &osc_out_L, &osc_out_R);
                 } else if (flt_routing == 0) {
-                    float f1_out = calcFilterSample(&voices[v].vcf, driven_osc, voice_flt_mod);
-                    osc_out = calcFilter2Sample(&voices[v].vcf2, f1_out, voice_flt_mod);
+                    float f1_L, f1_R;
+                    calcFilterSampleStereo(&voices[v].vcf, driven_L, driven_R, voice_flt_mod, &f1_L, &f1_R);
+                    calcFilter2SampleStereo(&voices[v].vcf2, f1_L, f1_R, voice_flt_mod, &osc_out_L, &osc_out_R);
                 } else {
-                    float f1_out = calcFilterSample(&voices[v].vcf, driven_osc, voice_flt_mod);
-                    float f2_out = calcFilter2Sample(&voices[v].vcf2, driven_osc, voice_flt_mod);
-                    osc_out = 0.5f * (f1_out + f2_out);
+                    float f1_L, f1_R, f2_L, f2_R;
+                    calcFilterSampleStereo(&voices[v].vcf, driven_L, driven_R, voice_flt_mod, &f1_L, &f1_R);
+                    calcFilter2SampleStereo(&voices[v].vcf2, driven_L, driven_R, voice_flt_mod, &f2_L, &f2_R);
+                    osc_out_L = 0.5f * (f1_L + f2_L);
+                    osc_out_R = 0.5f * (f1_R + f2_R);
                 }
 
                 if (drive_curve == 4 && drive_amt > 0) {
-                    // Post-filter headphone amplifier output stage saturation
                     float out_drive = 1.0f + ((float)drive_amt * (1.0f / 127.0f)) * 0.85f;
-                    osc_out = fastTanh(osc_out * out_drive);
+                    osc_out_L = fastTanh(osc_out_L * out_drive);
+                    osc_out_R = fastTanh(osc_out_R * out_drive);
                 }
-                mix += osc_out * env_val * voices[v].velocity_scale * trem_gain;
+
+                float v_gain = env_val * voices[v].velocity_scale * trem_gain;
+                mix_L += osc_out_L * v_gain;
+                mix_R += osc_out_R * v_gain;
 
                 if (engineMode == 0) {
                     if (super_wave == 1) {
@@ -2458,16 +2590,18 @@ void fill_audio_half(uint16_t* ptr, uint16_t samples) {
             }
         }
 
-        mix *= 4500.0f * master_vol;
+        mix_L *= 4500.0f * master_vol;
+        mix_R *= 4500.0f * master_vol;
 
-        float sig = mix * (1.0f / 32767.0f);
+        float sig_L = mix_L * (1.0f / 32767.0f);
+        float sig_R = mix_R * (1.0f / 32767.0f);
 
-        // Pre-gater DC blocking: removes any DC bias from oscillators and non-linear filter saturation
-        // so chopping the signal doesn't produce DC-step "vinyl record" pops/crackles
-        static DCBlock_t gater_pre_dcblock = {0.0f, 0.0f};
-        sig = process_DCBlock(&gater_pre_dcblock, sig);
+        static DCBlock_t gater_pre_dcblock_L = {0.0f, 0.0f};
+        static DCBlock_t gater_pre_dcblock_R = {0.0f, 0.0f};
+        sig_L = process_DCBlock(&gater_pre_dcblock_L, sig_L);
+        sig_R = process_DCBlock(&gater_pre_dcblock_R, sig_R);
 
-        // --- Trance Gater Volume Slicing ---
+        // --- Trance Gater Volume Slicing (Stereo) ---
         if (gaterSw_LCD) {
             if (!midiClock) {
                 gater_phase += gater_phase_inc;
@@ -2479,32 +2613,32 @@ void fill_audio_half(uint16_t* ptr, uint16_t samples) {
                 }
             }
             gater_current_vol += gater_slew_coef * (target_gater_vol - gater_current_vol);
-            sig *= gater_current_vol;
+            sig_L *= gater_current_vol;
+            sig_R *= gater_current_vol;
 
-            // Post-gater DC blocking: removes any sub-audible low-frequency modulation thump
-            static DCBlock_t gater_post_dcblock = {0.0f, 0.0f};
-            sig = process_DCBlock(&gater_post_dcblock, sig);
+            static DCBlock_t gater_post_dcblock_L = {0.0f, 0.0f};
+            static DCBlock_t gater_post_dcblock_R = {0.0f, 0.0f};
+            sig_L = process_DCBlock(&gater_post_dcblock_L, sig_L);
+            sig_R = process_DCBlock(&gater_post_dcblock_R, sig_R);
         }
 
-        // Ring Modulator FX (Mono)
+        // Ring Modulator FX
         if (ringmodON) {
-            sig = RingMod_compute(sig);
+            sig_L = RingMod_compute(sig_L);
+            sig_R = RingMod_compute(sig_R);
         }
 
-        // 1. Phaser FX (Mono)
+        // 1. Phaser FX
         if (phaserON) {
-            sig = Phaser_compute(sig);
+            sig_L = Phaser_compute(sig_L);
+            sig_R = Phaser_compute(sig_R);
         }
 
-        // 2. Delay FX (Mono in -> Stereo out)
-        float sig_L, sig_R;
+        // 2. Delay FX
         if (delayON) {
-            Delay_compute(sig);
+            Delay_compute(0.5f * (sig_L + sig_R));
             sig_L = Ldelay;
             sig_R = Rdelay;
-        } else {
-            sig_L = sig;
-            sig_R = sig;
         }
 
         // 3. Chorus FX (Stereo in -> Stereo out)
@@ -2591,6 +2725,10 @@ void audio_engine_init(void) {
         voices[i].vcf.samp2 = 0.0f;
         voices[i].vcf.qz = 0.0f;
         voices[i].vcf.last_out = 0.0f;
+        voices[i].vcf.samp1_R = 0.0f;
+        voices[i].vcf.samp2_R = 0.0f;
+        voices[i].vcf.qz_R = 0.0f;
+        voices[i].vcf.last_out_R = 0.0f;
         voices[i].vcf.g = 0.1f;
         voices[i].vcf.g_smooth = 0.1f;
         voices[i].vcf.g_step = 0.0f;
@@ -2602,6 +2740,10 @@ void audio_engine_init(void) {
         voices[i].vcf2.samp2 = 0.0f;
         voices[i].vcf2.qz = 0.0f;
         voices[i].vcf2.last_out = 0.0f;
+        voices[i].vcf2.samp1_R = 0.0f;
+        voices[i].vcf2.samp2_R = 0.0f;
+        voices[i].vcf2.qz_R = 0.0f;
+        voices[i].vcf2.last_out_R = 0.0f;
         voices[i].vcf2.g = 0.1f;
         voices[i].vcf2.g_smooth = 0.1f;
         voices[i].vcf2.g_step = 0.0f;
@@ -2623,6 +2765,8 @@ void audio_engine_init(void) {
         }
         voices[i].super_dcblock.x1 = 0.0f;
         voices[i].super_dcblock.y1 = 0.0f;
+        voices[i].super_dcblock_R.x1 = 0.0f;
+        voices[i].super_dcblock_R.y1 = 0.0f;
     }
 
     mono_note_stack_size = 0;

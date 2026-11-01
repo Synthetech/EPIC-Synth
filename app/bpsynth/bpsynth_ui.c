@@ -951,10 +951,14 @@ void bpsynth_ui_encoder(unsigned encoder_idx, int delta) {
                         break;
                     case 3:
                         super_spread = clamp_val(super_spread + delta * 2, 0, 127);
-                        trigger_popup(POPUP_SPREAD, "SUPER SPREAD", "WIDTH", super_spread);
+                        trigger_popup(POPUP_DETUNE, "SUPER DETUNE", "DETUNE", super_spread);
                         break;
                     case 4:
                         portamento = clamp_val(portamento + delta * 2, 0, 127);
+                        break;
+                    case 5:
+                        super_stereo_width = clamp_val(super_stereo_width + delta * 2, 0, 127);
+                        trigger_popup(POPUP_SPREAD, "STEREO WIDTH", "SPREAD", super_stereo_width);
                         break;
                 }
             } else if (engine_tab == 1) {
@@ -3401,9 +3405,9 @@ void bpsynth_ui_render(void (*fill_fn)(unsigned x, unsigned y, unsigned w, unsig
             } else if (engineMode == 0) { /* SUPER OSC */
                 if (engine_tab == 0) {
                     draw_slider(6,   55, 54, 40, "WAVE", super_wave, 0, 2, false, get_super_wave_name(super_wave));
-                    draw_slider(65,  55, 54, 40, "SPREAD", super_spread, 0, 127, false, 0);
+                    draw_slider(65,  55, 54, 40, "DETUNE", super_spread, 0, 127, false, 0);
                     draw_slider(124, 55, 54, 40, "GLIDE", portamento, 0, 127, false, 0);
-                    draw_slider(183, 55, 54, 40, "---", 0, 0, 0, true, "UNUSED");
+                    draw_slider(183, 55, 54, 40, "WIDTH", super_stereo_width, 0, 127, false, 0);
                 } else if (engine_tab == 1) {
                     bool has_p = false, has_w = false;
                     get_engine_pwm_targets(&has_p, &has_w);

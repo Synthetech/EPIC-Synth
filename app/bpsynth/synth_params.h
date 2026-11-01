@@ -56,7 +56,8 @@ extern int fm_feedback;
 extern int fm_ratio;
 
 extern int super_wave;
-extern int super_spread;
+extern int super_spread;        // Detune amount (0..127)
+extern int super_stereo_width; // Stereo Pan & Phase Spreading (0..127)
 
 extern int mono_sync;
 extern int mono_wave1;
@@ -417,13 +418,14 @@ typedef struct {
     uint8_t  mono_osc3_level; // In Mono: 3rd VCO level
     uint8_t  flt_fm_amt;      // 0..127 Filter FM depth
     uint8_t  flt_fm_src;      // 0=Osc 1, 1=Osc 2, 2=Sub/Osc 3, 3=Noise
+    uint8_t  super_stereo_width; // 0..127 Super Osc stereo pan/phase width
 
     /* Phase 4: Expressive Sequencer & Gater Expansion (64 bytes) */
     uint8_t  seq_velocities[32]; // 32 steps per-step accent velocity
     uint8_t  gater_lengths[32];  // 32 steps per-step gate length
 
     /* Remaining headroom padding to reach exactly 512 bytes */
-    uint8_t  reserved_expansion[264];
+    uint8_t  reserved_expansion[263];
 } SynthPreset;
 #pragma pack(pop)
 

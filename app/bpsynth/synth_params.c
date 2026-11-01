@@ -52,7 +52,8 @@ int fm_feedback = 0;
 int fm_ratio = 0;
 
 int super_wave = 0;
-int super_spread = 64;
+int super_spread = 64;        // Detune amount (0..127)
+int super_stereo_width = 96;  // Stereo Pan & Phase Spreading (0..127)
 
 int mono_sync = 0;
 int mono_wave1 = 0;
@@ -466,6 +467,7 @@ void preset_serialize_from_engine(SynthPreset* p, const char* name, uint8_t cate
     p->drive_curve   = (uint8_t)drive_curve;
     p->flt_fm_amt    = (uint8_t)flt_fm_amt;
     p->flt_fm_src    = (uint8_t)flt_fm_src;
+    p->super_stereo_width = (uint8_t)super_stereo_width;
 
     /* Phase 3: Classic Mode Oscillator Enhancements */
     p->classic_playMode = (uint8_t)classic_playMode;
@@ -662,6 +664,7 @@ void preset_apply_to_engine(const SynthPreset* p) {
     drive_curve   = (p->drive_curve <= 4) ? p->drive_curve : 0;
     flt_fm_amt    = (p->flt_fm_amt <= 127) ? p->flt_fm_amt : 0;
     flt_fm_src    = (p->flt_fm_src <= 3) ? p->flt_fm_src : 0;
+    super_stereo_width = (p->super_stereo_width <= 127) ? p->super_stereo_width : 96;
 
     /* Phase 3: Classic Mode Oscillator Enhancements */
     classic_playMode = (p->classic_playMode <= 1) ? p->classic_playMode : ((p->engineMode == 3) ? 1 : 0);
