@@ -438,13 +438,7 @@ void preset_serialize_from_engine(SynthPreset* p, const char* name, uint8_t cate
     p->drive_amt     = (uint8_t)drive_amt;
     p->drive_curve   = (uint8_t)drive_curve;
 
-    // Effects: ensure active mix saves switch ON
-    if (DelayMix_LCD > 0) DelaySw_LCD = 1;
-    if (ReverbMix_LCD > 0) ReverbSw_LCD = 1;
-    if (ChorusMix_LCD > 0) ChorusSw_LCD = 1;
-    if (PhaserMix_LCD > 0) PhaserSw_LCD = 1;
-    if (RingModMix_LCD > 0) RingModSw_LCD = 1;
-
+    // Effects
     p->DelaySw_LCD    = DelaySw_LCD;
     p->DelayMode_LCD  = DelayMode_LCD;
     p->DelayTime_LCD  = DelayTime_LCD;
@@ -616,7 +610,6 @@ void preset_apply_to_engine(const SynthPreset* p) {
     DelayTime_LCD  = p->DelayTime_LCD;
     DelayFb_LCD    = p->DelayFb_LCD;
     DelayMix_LCD   = p->DelayMix_LCD;
-    if (DelayMix_LCD > 0) DelaySw_LCD = 1;
     DelayXpand_LCD = p->DelayXpand_LCD;
     DelayWow_LCD   = p->DelayWow_LCD;
 
@@ -637,7 +630,6 @@ void preset_apply_to_engine(const SynthPreset* p) {
     ReverbDecay_LCD= p->ReverbDecay_LCD;
     ReverbDamp_LCD = p->ReverbDamp_LCD;
     ReverbMix_LCD  = p->ReverbMix_LCD;
-    if (ReverbMix_LCD > 0) ReverbSw_LCD = 1;
 
     RingModSw_LCD  = p->RingModSw_LCD;
     RingModFreq_LCD= p->RingModFreq_LCD;
@@ -1210,9 +1202,4 @@ void sanitize_synth_state(void) {
     }
 
     // 3. FX combinations: ensure active mix automatically enables the effect switch
-    if (DelayMix_LCD > 0) DelaySw_LCD = 1;
-    if (ReverbMix_LCD > 0) ReverbSw_LCD = 1;
-    if (ChorusMix_LCD > 0) ChorusSw_LCD = 1;
-    if (PhaserMix_LCD > 0) PhaserSw_LCD = 1;
-    if (RingModMix_LCD > 0) RingModSw_LCD = 1;
 }
