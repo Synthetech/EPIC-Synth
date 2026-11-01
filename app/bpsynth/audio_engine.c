@@ -700,13 +700,20 @@ static inline float PolyBlepSawDown_Fast(float p, float dt, float inv_dt) {
 }
 
 static inline float PolyBlepPulse_Fast(float p, float dt, float inv_dt, float duty) {
-    float p2 = p - duty;
+    float eff_duty = duty;
+    float min_d = 2.0f * dt;
+    if (min_d > 0.45f) min_d = 0.45f;
+    if (eff_duty < min_d) eff_duty = min_d;
+    if (eff_duty > (1.0f - min_d)) eff_duty = 1.0f - min_d;
+
+    float p2 = p - eff_duty;
     p2 += (p2 < 0.0f) ? 1.0f : 0.0f;
 
     float corr1 = polyblep_sub(p, dt, inv_dt);
     float corr2 = polyblep_sub(p2, dt, inv_dt);
 
-    float naive = (p < duty) ? 1.0f : -1.0f;
+    // DC-compensated naive pulse: mean is strictly 0.0 for any duty cycle
+    float naive = (p < eff_duty) ? (2.0f * (1.0f - eff_duty)) : (-2.0f * eff_duty);
 
     // Correct signs: +corr1 for upward jump at 0, -corr2 for downward jump at duty
     return naive + corr1 - corr2;
@@ -758,14 +765,22 @@ static inline float PolyBlepSaw_HQ(float p, float dt, float inv_dt) {
 }
 
 static inline float PolyBlepPulse_HQ(float p, float dt, float inv_dt, float duty) {
-    float p2 = p - duty;
+    float eff_duty = duty;
+    float min_d = 2.0f * dt;
+    if (min_d > 0.45f) min_d = 0.45f;
+    if (eff_duty < min_d) eff_duty = min_d;
+    if (eff_duty > (1.0f - min_d)) eff_duty = 1.0f - min_d;
+
+    float p2 = p - eff_duty;
     if (p2 < 0.0f) p2 += 1.0f;
     else if (p2 >= 1.0f) p2 -= 1.0f;
 
     float corr1 = polyblep4(p, dt, inv_dt);
     float corr2 = polyblep4(p2, dt, inv_dt);
 
-    float naive = (p < duty) ? 1.0f : -1.0f;
+    // DC-compensated naive pulse: mean is strictly 0.0 for any duty cycle
+    float naive = (p < eff_duty) ? (2.0f * (1.0f - eff_duty)) : (-2.0f * eff_duty);
+
     return naive + corr1 - corr2;
 }
 
@@ -1622,25 +1637,25 @@ void fill_audio_half(uint16_t* ptr, uint16_t samples) {
     // Frames per call = 1000/2 = 500. Call rate = 44100/500 = 88.2 Hz.
     float current_duty;
     if (pwm_wav > 0) {
-        // Manual mode: pwm_wav 1..127 maps directly to duty 0.01..0.99
-        current_duty = 0.01f + ((float)(pwm_wav - 1) / 126.0f) * 0.98f;
+        // Manual mode: pwm_wav 1..127 maps smoothly to safe musical range 0.05..0.95
+        current_duty = 0.05f + ((float)(pwm_wav - 1) / 126.0f) * 0.90f;
     } else if (pwm_depth > 0) {
-        // LFO mode: fscale log curve 0..2 Hz so low end has plenty of slow sweep
+        // LFO mode: fscale log curve 0..2 Hz with safe depth preventing pulse collapse
         float lfo_rate = fscale(0.0f, 127.0f, 0.0f, 2.0f, (float)pwm_rate, -3.0f);
         float lfo_inc = lfo_rate / PWM_BLOCK_RATE;
         pwm_lfo_phase += lfo_inc;
         if (pwm_lfo_phase >= 1.0f) pwm_lfo_phase -= 1.0f;
-        float lfo_depth = ((float)pwm_depth / 127.0f) * 0.49f;
+        float lfo_depth = ((float)pwm_depth / 127.0f) * 0.44f;
         current_duty = 0.5f + sinf(pwm_lfo_phase * 6.28318530f) * lfo_depth;
-        if (current_duty < 0.01f) current_duty = 0.01f;
-        if (current_duty > 0.99f) current_duty = 0.99f;
+        if (current_duty < 0.05f) current_duty = 0.05f;
+        if (current_duty > 0.95f) current_duty = 0.95f;
     } else {
-        // EG mode (depth=0): filter flt_env drives duty 0.5..0.99
-        float eg_depth = 0.49f * ((float)flt_eg_depth / 127.0f);
+        // EG mode (depth=0): filter flt_env drives duty 0.5..0.95
+        float eg_depth = 0.44f * ((float)flt_eg_depth / 127.0f);
         float eg_val = (voices[0].active) ? voices[0].flt_env.value : 0.0f;
         current_duty = 0.5f + eg_val * eg_depth;
-        if (current_duty < 0.01f) current_duty = 0.01f;
-        if (current_duty > 0.99f) current_duty = 0.99f;
+        if (current_duty < 0.05f) current_duty = 0.05f;
+        if (current_duty > 0.95f) current_duty = 0.95f;
     }
 
     // --- Precompute Pitch & Detune Ratios (block-rate, ~88 Hz) ---
