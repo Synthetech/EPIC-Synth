@@ -712,8 +712,7 @@ static inline float PolyBlepPulse_Fast(float p, float dt, float inv_dt, float du
     float corr1 = polyblep_sub(p, dt, inv_dt);
     float corr2 = polyblep_sub(p2, dt, inv_dt);
 
-    // DC-compensated naive pulse: mean is strictly 0.0 for any duty cycle
-    float naive = (p < eff_duty) ? (2.0f * (1.0f - eff_duty)) : (-2.0f * eff_duty);
+    float naive = (p < eff_duty) ? 1.0f : -1.0f;
 
     // Correct signs: +corr1 for upward jump at 0, -corr2 for downward jump at duty
     return naive + corr1 - corr2;
@@ -778,8 +777,7 @@ static inline float PolyBlepPulse_HQ(float p, float dt, float inv_dt, float duty
     float corr1 = polyblep4(p, dt, inv_dt);
     float corr2 = polyblep4(p2, dt, inv_dt);
 
-    // DC-compensated naive pulse: mean is strictly 0.0 for any duty cycle
-    float naive = (p < eff_duty) ? (2.0f * (1.0f - eff_duty)) : (-2.0f * eff_duty);
+    float naive = (p < eff_duty) ? 1.0f : -1.0f;
 
     return naive + corr1 - corr2;
 }
@@ -1103,14 +1101,16 @@ static void audio_note_on_internal(uint8_t note, uint8_t velocity, bool is_seq) 
             if (mono_sync == 1) {
                 freq1 = base_start_freq * powf(2.0f, one2one_1);
             } else {
-                float det1 = 1.0f + ((float)mono_detune / 127.0f) * 0.03f;
+                float det_cents = ((float)mono_detune / 127.0f) * 35.0f;
+                float det1 = powf(2.0f, det_cents / 2400.0f);
                 freq1 = base_start_freq * powf(2.0f, one2one_1) * det1;
             }
         } else {
             if (mono_sync == 1) {
                 freq1 = base_start_freq * powf(2.0f, (float)poly2_off1 / 12.0f);
             } else {
-                float det1 = 1.0f + ((float)poly2_detune / 127.0f) * 0.03f;
+                float det_cents = ((float)poly2_detune / 127.0f) * 35.0f;
+                float det1 = powf(2.0f, det_cents / 2400.0f);
                 freq1 = base_start_freq * powf(2.0f, (float)poly2_off1 / 12.0f) * det1;
             }
         }
@@ -1129,7 +1129,8 @@ static void audio_note_on_internal(uint8_t note, uint8_t velocity, bool is_seq) 
             if (mono_sync == 1) {
                 freq2 = base_start_freq * powf(2.0f, (float)poly2_off2 / 12.0f);
             } else {
-                float det2 = 1.0f - ((float)poly2_detune / 127.0f) * 0.03f;
+                float det_cents = ((float)poly2_detune / 127.0f) * 35.0f;
+                float det2 = powf(2.0f, -det_cents / 2400.0f);
                 freq2 = base_start_freq * powf(2.0f, (float)poly2_off2 / 12.0f) * det2;
             }
             if (freq2 < 20.0f) freq2 = 20.0f;
@@ -1152,7 +1153,8 @@ static void audio_note_on_internal(uint8_t note, uint8_t velocity, bool is_seq) 
             if (mono_sync == 1) {
                 freq2 = base_start_freq * powf(2.0f, one2one_2);
             } else {
-                float det2 = 1.0f - ((float)mono_detune / 127.0f) * 0.03f;
+                float det_cents = ((float)mono_detune / 127.0f) * 35.0f;
+                float det2 = powf(2.0f, -det_cents / 2400.0f);
                 freq2 = base_start_freq * powf(2.0f, one2one_2) * det2;
             }
             if (freq2 < 20.0f) freq2 = 20.0f;
@@ -1671,9 +1673,10 @@ void fill_audio_half(uint16_t* ptr, uint16_t samples) {
 
     if (engineMode == 1) {
         if (classic_playMode == 0) {
-            // CLASSIC POLY: Semitone tuning with symmetric linear detune
-            float det1 = 1.0f + ((float)poly2_detune / 127.0f) * 0.03f;
-            float det2 = 1.0f - ((float)poly2_detune / 127.0f) * 0.03f;
+            // CLASSIC POLY: Semitone tuning with musical cents detune (35 cents total spread)
+            float det_cents = ((float)poly2_detune / 127.0f) * 35.0f;
+            float det1 = powf(2.0f, det_cents / 2400.0f);
+            float det2 = powf(2.0f, -det_cents / 2400.0f);
             if (mono_sync == 1) {
                 osc1_pitch_ratio = powf(2.0f, (float)poly2_off1 / 12.0f);
                 osc2_pitch_ratio = powf(2.0f, (float)poly2_off2 / 12.0f);
@@ -1682,15 +1685,16 @@ void fill_audio_half(uint16_t* ptr, uint16_t samples) {
                 osc2_pitch_ratio = powf(2.0f, (float)poly2_off2 / 12.0f) * det2;
             }
         } else {
-            // CLASSIC MONO: Semitone tuning with symmetric linear detune
+            // CLASSIC MONO: Semitone tuning with musical cents detune (35 cents total spread)
             float one2one_1 = (float)mono_tune1 / 12.0f;
             float one2one_2 = (float)mono_tune2 / 12.0f;
             if (mono_sync == 1) {
                 osc1_pitch_ratio = powf(2.0f, one2one_1);
                 osc2_pitch_ratio = powf(2.0f, one2one_2);
             } else {
-                float det1 = 1.0f + ((float)mono_detune / 127.0f) * 0.03f;
-                float det2 = 1.0f - ((float)mono_detune / 127.0f) * 0.03f;
+                float det_cents = ((float)mono_detune / 127.0f) * 35.0f;
+                float det1 = powf(2.0f, det_cents / 2400.0f);
+                float det2 = powf(2.0f, -det_cents / 2400.0f);
                 osc1_pitch_ratio = powf(2.0f, one2one_1) * det1;
                 osc2_pitch_ratio = powf(2.0f, one2one_2) * det2;
                 osc3_pitch_ratio = 1.0f;
