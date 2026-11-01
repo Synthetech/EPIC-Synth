@@ -479,8 +479,8 @@ static void get_engine_pwm_targets(bool *out_has_pulse, bool *out_has_wave) {
 
     if (engineMode == 1) { /* CLASSIC MODE */
         if (classic_playMode == 1) {
-            if (mono_wave1 == 1 || mono_wave2 == 1 || mono_osc3_wave == 1) has_pulse = true;
-            if (mono_wave1 == 2 || mono_wave2 == 2 || mono_osc3_wave == 2) has_wave = true;
+            if (mono_wave1 == 1 || mono_wave2 == 1 || mono_wave3 == 1) has_pulse = true;
+            if (mono_wave1 == 2 || mono_wave2 == 2 || mono_wave3 == 2) has_wave = true;
         } else {
             if (poly2_wave1 == 1 || poly2_wave2 == 1) has_pulse = true;
             if (poly2_wave1 == 2 || poly2_wave2 == 2) has_wave = true;
@@ -866,14 +866,14 @@ void bpsynth_ui_encoder(unsigned encoder_idx, int delta) {
                         if (classic_playMode == 0) {
                             poly2_off1 = clamp_val(poly2_off1 + delta, -24, 24);
                         } else {
-                            mono_tune1 = clamp_val(mono_tune1 + delta, -24, 24);
+                            mono_tune1 = clamp_val(mono_tune1 + delta, -63, 63);
                         }
                         break;
                     case 3:
                         if (classic_playMode == 0) {
                             poly2_off2 = clamp_val(poly2_off2 + delta, -24, 24);
                         } else {
-                            mono_tune2 = clamp_val(mono_tune2 + delta, -24, 24);
+                            mono_tune2 = clamp_val(mono_tune2 + delta, -63, 63);
                         }
                         break;
                     case 4:
@@ -891,23 +891,22 @@ void bpsynth_ui_encoder(unsigned encoder_idx, int delta) {
                         if (classic_playMode == 0) {
                             sub_vol = clamp_val((int)sub_vol + delta * 2, 0, 127);
                         } else {
-                            mono_osc3_wave = clamp_val(mono_osc3_wave + delta, 0, 3);
-                            mono_wave3 = mono_osc3_wave;
-                            trigger_popup(POPUP_WAVE, "OSC 3 WAVE", get_wave_name(mono_osc3_wave), mono_osc3_wave);
+                            mono_wave3 = clamp_val(mono_wave3 + delta, 0, 3);
+                            trigger_popup(POPUP_WAVE, "OSC 3 WAVE", get_wave_name(mono_wave3), mono_wave3);
                         }
                         break;
                     case 3:
                         if (classic_playMode == 0) {
                             sub_wave = clamp_val(sub_wave + delta, 0, 1);
                         } else {
-                            mono_osc3_tune = clamp_val(mono_osc3_tune + delta, -24, 24);
+                            mono_tune1 = clamp_val(mono_tune1 + delta, -63, 63);
                         }
                         break;
                     case 4:
                         if (classic_playMode == 0) {
                             sub_oct = clamp_val(sub_oct + delta, 0, 1);
                         } else {
-                            mono_osc3_level = clamp_val((int)mono_osc3_level + delta * 2, 0, 127);
+                            mono_tune2 = clamp_val(mono_tune2 + delta, -63, 63);
                         }
                         break;
                     case 5: /* Knob 4: Voice Mode Toggle (POLY <-> MONO): CW=MONO, CCW=POLY */
@@ -3361,10 +3360,13 @@ void bpsynth_ui_render(void (*fill_fn)(unsigned x, unsigned y, unsigned w, unsig
                     draw_slider(124, 55, 54, 40, "PW RAT", pwm_rate, 0, 127, no_pulse || manual || eg_follow, (manual || eg_follow) ? "OFF" : 0);
                     draw_mode_card(183, 55, 54, 40, "PW PHASE", pwm_phase_names[pwm_phase_mode % 5], (pwm_phase_mode > 0) ? COL_AMBER : COL_DIM);
                 } else if (engine_tab == 2) { /* 3.SYNC */
-                    int t1 = (classic_playMode == 0) ? poly2_off1 : mono_tune1;
-                    int t2 = (classic_playMode == 0) ? poly2_off2 : mono_tune2;
-                    draw_slider(6,   55, 54, 40, "OSC1 T", t1, -24, 24, false, 0);
-                    draw_slider(65,  55, 54, 40, "OSC2 T", t2, -24, 24, false, 0);
+                    if (classic_playMode == 0) {
+                        draw_slider(6,   55, 54, 40, "OSC1 T", poly2_off1, -24, 24, false, 0);
+                        draw_slider(65,  55, 54, 40, "OSC2 T", poly2_off2, -24, 24, false, 0);
+                    } else {
+                        draw_slider(6,   55, 54, 40, "OSC1 T", mono_tune1 + 63, 0, 126, false, 0);
+                        draw_slider(65,  55, 54, 40, "OSC2 T", mono_tune2 + 63, 0, 126, false, 0);
+                    }
                     draw_slider(124, 55, 54, 40, "SYNC", mono_sync, 0, 1, false, mono_sync ? "ON" : "OFF");
                     draw_slider(183, 55, 54, 40, "SYNC EG", mono_pdp + 63, 0, 126, !mono_sync, !mono_sync ? "OFF" : 0);
                 } else if (engine_tab == 3) { /* 4.SUB / VCO3 & VOICE MODE */
@@ -3374,9 +3376,9 @@ void bpsynth_ui_render(void (*fill_fn)(unsigned x, unsigned y, unsigned w, unsig
                         draw_mode_card(124, 55, 54, 40, "SUB OCT", sub_oct_names[sub_oct % 2], (sub_vol > 0) ? COL_CYAN : COL_DIM);
                         draw_mode_card(183, 55, 54, 40, "VOICE", "POLY (4)", COL_GREEN);
                     } else {
-                        draw_slider(6,   55, 54, 40, "OSC 3", mono_osc3_wave, 0, 3, false, get_wave_name(mono_osc3_wave));
-                        draw_slider(65,  55, 54, 40, "OSC3 T", mono_osc3_tune, -24, 24, false, 0);
-                        draw_slider(124, 55, 54, 40, "OSC3 LV", mono_osc3_level, 0, 127, false, 0);
+                        draw_slider(6,   55, 54, 40, "OSC 3", mono_wave3, 0, 3, false, get_wave_name(mono_wave3));
+                        draw_slider(65,  55, 54, 40, "OSC1 T", mono_tune1 + 63, 0, 126, false, 0);
+                        draw_slider(124, 55, 54, 40, "OSC2 T", mono_tune2 + 63, 0, 126, false, 0);
                         draw_mode_card(183, 55, 54, 40, "VOICE", "MONO (1)", COL_AMBER);
                     }
                 } else if (engine_tab == 4) { /* 5.MOD / DRIFT */

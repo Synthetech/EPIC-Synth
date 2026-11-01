@@ -1090,12 +1090,11 @@ static void audio_note_on_internal(uint8_t note, uint8_t velocity, bool is_seq) 
     float freq1 = base_start_freq;
     if (engineMode == 1) {
         if (classic_playMode == 1) {
-            float one2one_1 = (float)mono_tune1 / 12.0f;
+            float one2one_1 = (float)mono_tune1 / 63.0f;
             if (mono_sync == 1) {
                 freq1 = base_start_freq * powf(2.0f, one2one_1);
             } else {
-                float det_cents = ((float)mono_detune / 127.0f) * 35.0f;
-                float det1 = powf(2.0f, det_cents / 2400.0f);
+                float det1 = 1.0f + ((float)mono_detune / 127.0f) * 0.03f;
                 freq1 = base_start_freq * powf(2.0f, one2one_1) * det1;
             }
         } else {
@@ -1141,13 +1140,12 @@ static void audio_note_on_internal(uint8_t note, uint8_t velocity, bool is_seq) 
             }
         } else {
             // CLASSIC MONO:
-            float one2one_2 = (float)mono_tune2 / 12.0f;
+            float one2one_2 = (float)mono_tune2 / 63.0f;
             float freq2;
             if (mono_sync == 1) {
                 freq2 = base_start_freq * powf(2.0f, one2one_2);
             } else {
-                float det_cents = ((float)mono_detune / 127.0f) * 35.0f;
-                float det2 = powf(2.0f, -det_cents / 2400.0f);
+                float det2 = 1.0f - ((float)mono_detune / 127.0f) * 0.03f;
                 freq2 = base_start_freq * powf(2.0f, one2one_2) * det2;
             }
             if (freq2 < 20.0f) freq2 = 20.0f;
@@ -1156,7 +1154,8 @@ static void audio_note_on_internal(uint8_t note, uint8_t velocity, bool is_seq) 
             v->dt2 = v->phase_inc2;
             v->inv_dt2 = (v->dt2 > 0.00001f) ? (1.0f / v->dt2) : 1000.0f;
 
-            float freq3 = base_start_freq * powf(2.0f, (float)mono_osc3_tune / 12.0f);
+            // Oscillator 3 (base anchor)
+            float freq3 = base_start_freq;
             if (freq3 < 20.0f) freq3 = 20.0f;
             if (freq3 > 20000.0f) freq3 = 20000.0f;
             v->phase_inc3 = freq3 / 44100.0f;
@@ -1678,17 +1677,17 @@ void fill_audio_half(uint16_t* ptr, uint16_t samples) {
                 osc2_pitch_ratio = powf(2.0f, (float)poly2_off2 / 12.0f) * det2;
             }
         } else {
-            // CLASSIC MONO: Semitone tuning with musical cents detune (35 cents total spread)
-            float one2one_1 = (float)mono_tune1 / 12.0f;
-            float one2one_2 = (float)mono_tune2 / 12.0f;
+            // CLASSIC MONO: 3-Osc Stack / Sync (authentic 63 divisor & anchor)
+            float one2one_1 = (float)mono_tune1 / 63.0f;
+            osc1_pitch_ratio = powf(2.0f, one2one_1);
+
+            float one2one_2 = (float)mono_tune2 / 63.0f;
             if (mono_sync == 1) {
-                osc1_pitch_ratio = powf(2.0f, one2one_1);
                 osc2_pitch_ratio = powf(2.0f, one2one_2);
             } else {
-                float det_cents = ((float)mono_detune / 127.0f) * 35.0f;
-                float det1 = powf(2.0f, det_cents / 2400.0f);
-                float det2 = powf(2.0f, -det_cents / 2400.0f);
-                osc1_pitch_ratio = powf(2.0f, one2one_1) * det1;
+                float det1 = 1.0f + ((float)mono_detune / 127.0f) * 0.03f;
+                float det2 = 1.0f - ((float)mono_detune / 127.0f) * 0.03f;
+                osc1_pitch_ratio *= det1;
                 osc2_pitch_ratio = powf(2.0f, one2one_2) * det2;
                 osc3_pitch_ratio = 1.0f;
             }
@@ -1958,7 +1957,7 @@ void fill_audio_half(uint16_t* ptr, uint16_t samples) {
                     voices[v].dt_sub = voices[v].phase_inc_sub * pitch_bend_factor;
                     voices[v].inv_dt_sub = (voices[v].dt_sub > 0.00001f) ? (1.0f / voices[v].dt_sub) : 1000.0f;
                 } else {
-                    float freq3 = base_freq * powf(2.0f, (float)mono_osc3_tune / 12.0f) * pitch_mod;
+                    float freq3 = base_freq * osc3_pitch_ratio * pitch_mod;
                     if (freq3 < 20.0f) freq3 = 20.0f;
                     if (freq3 > 20000.0f) freq3 = 20000.0f;
                     voices[v].phase_inc3 = freq3 / SAMPLERATE;
@@ -2187,21 +2186,22 @@ void fill_audio_half(uint16_t* ptr, uint16_t samples) {
                         }
                     } else {
                         // --- CLASSIC MONO: 3-OSC Stack / HardSync (HQ 4-point PolyBLEP) ---
-                        y2 = render_osc_hq(mono_wave2, voices[v].phase2, voices[v].dt2, voices[v].inv_dt2, current_duty, &noise_rng_seed);
-                        y2 = process_DCBlock(&voices[v].osc2_dcblock, y2);
-
                         if (mono_sync == 1) {
-                            osc_out = y2;
+                            // HardSync ON: 2-Osc HardSync (Osc 1 is Master trigger, Osc 2 is Slave audio)
+                            float y2 = render_osc_hq(mono_wave2, voices[v].phase2, voices[v].dt2, voices[v].inv_dt2, current_duty, &noise_rng_seed);
+                            osc_out = process_DCBlock(&voices[v].osc2_dcblock, y2);
                         } else {
+                            // HardSync OFF: 3-Osc Stack (Osc 1 + Osc 2 + Osc 3)
                             float y1 = render_osc_hq(mono_wave1, voices[v].phase, voices[v].dt, voices[v].inv_dt, current_duty, &noise_rng_seed);
                             y1 = process_DCBlock(&voices[v].osc_dcblock, y1);
 
-                            int w3 = (mono_osc3_wave <= 3) ? mono_osc3_wave : mono_wave3;
-                            float y3 = render_osc_hq(w3, voices[v].phase3, voices[v].dt3, voices[v].inv_dt3, current_duty, &noise_rng_seed);
-                            y3 = process_DCBlock(&voices[v].osc3_dcblock, y3);
-                            float osc3_gain = (float)mono_osc3_level / 127.0f;
+                            float y2 = render_osc_hq(mono_wave2, voices[v].phase2, voices[v].dt2, voices[v].inv_dt2, current_duty, &noise_rng_seed);
+                            y2 = process_DCBlock(&voices[v].osc2_dcblock, y2);
 
-                            osc_out = 0.333333f * (y1 + y2 + y3 * osc3_gain);
+                            float y3 = render_osc_hq(mono_wave3, voices[v].phase3, voices[v].dt3, voices[v].inv_dt3, current_duty, &noise_rng_seed);
+                            y3 = process_DCBlock(&voices[v].osc3_dcblock, y3);
+
+                            osc_out = 0.333333f * (y1 + y2 + y3);
                         }
                     }
                 } else if (engineMode == 0) {
