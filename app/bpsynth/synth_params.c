@@ -532,7 +532,10 @@ void preset_serialize_from_engine(SynthPreset* p, const char* name, uint8_t cate
     p->gaterSw_LCD       = gaterSw_LCD;
     p->gaterPtn_LCD      = 0;
     p->gaterPattern_LCD  = customGaterPatterns[selectedGaterPatternIdx & 7];
-    p->gaterNoteSize_LCD = customGaterNoteSizes[selectedGaterPatternIdx & 7];
+    p->gaterNoteSize_LCD = (gaterNoteSize_LCD <= 5) ? gaterNoteSize_LCD : 3;
+    memcpy(p->seq_velocities, gater_step_vol, 32);
+    memcpy(p->gater_lengths, gater_step_len, 32);
+    p->seq_range = gater_active_steps;
 
     // Sequencer (Saved directly with each patch)
     for (int s = 0; s < 16; s++) {
@@ -729,7 +732,25 @@ void preset_apply_to_engine(const SynthPreset* p) {
     selectedGaterPatternIdx = 0;
     customGaterPatterns[0] = (p->gaterPattern_LCD != 0) ? p->gaterPattern_LCD : 0xAAAA;
     customGaterNoteSizes[0] = (p->gaterNoteSize_LCD <= 5) ? p->gaterNoteSize_LCD : 3;
-    gater_noteSize = customGaterNoteSizes[0];
+    gater_noteSize = (p->gaterNoteSize_LCD <= 5) ? p->gaterNoteSize_LCD : 3;
+    gaterNoteSize_LCD = gater_noteSize;
+    {
+        bool all_zero = true;
+        for (int i = 0; i < 32; i++) {
+            if (p->seq_velocities[i] != 0) { all_zero = false; break; }
+        }
+        if (all_zero) {
+            load_gater_template(0);
+        } else {
+            memcpy(gater_step_vol, p->seq_velocities, 32);
+            memcpy(gater_step_len, p->gater_lengths, 32);
+        }
+    }
+    if (p->seq_range >= 1 && p->seq_range <= 32) {
+        gater_active_steps = p->seq_range;
+    } else {
+        gater_active_steps = 16;
+    }
     static const uint16_t seq_sizes_ms[6] = {1000, 500, 250, 125, 62, 31};
     gater_noteLength = seq_sizes_ms[gater_noteSize];
 

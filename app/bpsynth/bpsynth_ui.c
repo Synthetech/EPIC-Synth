@@ -8,6 +8,7 @@
 #include "arp.h"
 #include "seq.h"
 #include <string.h>
+#include <stdio.h>
 #include <math.h>
 
 extern int presetNum;
@@ -465,9 +466,13 @@ void bpsynth_ui_button(unsigned button_idx, int is_down) {
         return;
     }
 
-    if (button_idx == 11) { /* SEQ / GATER Button */
-        gaterSw_LCD = !gaterSw_LCD;
-        trigger_popup(POPUP_NONE, gaterSw_LCD ? "GATER: ON" : "GATER: OFF", "", gaterSw_LCD);
+    if (button_idx == 11) { /* SEQ Button -> 32-Step Trance Gater */
+        if (current_page == BPSYNTH_PAGE_GATER) {
+            gater_tab = (gater_tab + 1) % 2;
+        } else {
+            current_page = BPSYNTH_PAGE_GATER;
+            gater_tab = 0;
+        }
         return;
     }
 }
@@ -639,6 +644,8 @@ void bpsynth_ui_encoder(unsigned encoder_idx, int delta) {
                 else if (lfo_tab == 1) trem_inv = new_inv;
                 else if (lfo_tab == 2) vibr_inv = new_inv;
             }
+        } else if (current_page == BPSYNTH_PAGE_GATER) {
+            gater_cursor = (uint8_t)clamp_val((int)gater_cursor + delta, 0, 31);
         } else if (current_page == BPSYNTH_PAGE_ARP) {
             ArpSw_LCD = (delta > 0) ? 1 : 0;
             trigger_popup(POPUP_NONE, ArpSw_LCD ? "ARP: ON" : "ARP: OFF", "", ArpSw_LCD);
@@ -693,6 +700,9 @@ void bpsynth_ui_encoder(unsigned encoder_idx, int delta) {
             env_tab = clamp_val(env_tab + delta, 0, 2);
         } else if (current_page == BPSYNTH_PAGE_LFO) {
             lfo_tab = clamp_val(lfo_tab + delta, 0, 2);
+        } else if (current_page == BPSYNTH_PAGE_GATER) {
+            gaterSw_LCD = (delta > 0) ? 1 : 0;
+            trigger_popup(POPUP_NONE, gaterSw_LCD ? "GATER: ON" : "GATER: OFF", "", gaterSw_LCD);
         } else if (current_page == BPSYNTH_PAGE_ARP) {
             ArpTempo_LCD = clamp_val((int)ArpTempo_LCD + delta * 2, 0, 127);
             uint16_t bpm = 40 + ((uint16_t)ArpTempo_LCD * 200) / 127;
@@ -1321,6 +1331,72 @@ void bpsynth_ui_encoder(unsigned encoder_idx, int delta) {
                         if (!ArpHold_LCD) arp_hold_off();
                         trigger_popup(POPUP_NONE, ArpHold_LCD ? "LATCH: ON" : "LATCH: OFF", "", ArpHold_LCD);
                     }
+                    break;
+                }
+            }
+        }
+        return;
+    }
+
+    if (current_page == BPSYNTH_PAGE_GATER) {
+        if (gater_tab == 0) { /* 1.PATTERN TAB */
+            switch (encoder_idx) {
+                case 2: { /* Knob 1 -> STEP VOL */
+                    uint8_t cur = gater_step_vol[gater_cursor & 31];
+                    cur = (uint8_t)clamp_val((int)cur + delta, 0, 3);
+                    gater_step_vol[gater_cursor & 31] = cur;
+                    static const char *vol_names[] = {"OFF", "GHOST", "NORM", "ACCENT"};
+                    trigger_popup(POPUP_SLIDER, "STEP VOL", vol_names[cur], cur * 42);
+                    break;
+                }
+                case 3: { /* Knob 2 -> GATE LEN */
+                    uint8_t cur = gater_step_len[gater_cursor & 31];
+                    cur = (uint8_t)clamp_val((int)cur + delta, 0, 3);
+                    gater_step_len[gater_cursor & 31] = cur;
+                    static const char *len_names[] = {"25% STAC", "50% NORM", "75% PULS", "100% TIE"};
+                    trigger_popup(POPUP_SLIDER, "GATE LEN", len_names[cur], cur * 42);
+                    break;
+                }
+                case 4: { /* Knob 3 -> RATE (default 1/8) */
+                    gaterNoteSize_LCD = (uint8_t)clamp_val((int)gaterNoteSize_LCD + delta, 0, 5);
+                    gater_noteSize = gaterNoteSize_LCD;
+                    trigger_popup(POPUP_SLIDER, "RATE", arp_notesize_names[gaterNoteSize_LCD], gaterNoteSize_LCD * 25);
+                    break;
+                }
+                case 5: { /* Knob 4 -> STEPS */
+                    gater_active_steps = (uint8_t)clamp_val((int)gater_active_steps + delta, 1, 32);
+                    char buf[16];
+                    snprintf(buf, sizeof(buf), "%d / 32", gater_active_steps);
+                    trigger_popup(POPUP_SLIDER, "STEPS", buf, (gater_active_steps * 127) / 32);
+                    break;
+                }
+            }
+        } else if (gater_tab == 1) { /* 2.TIMING TAB */
+            switch (encoder_idx) {
+                case 2: { /* Knob 1 -> TEMPO */
+                    ArpTempo_LCD = (uint8_t)clamp_val((int)ArpTempo_LCD + delta, 0, 127);
+                    uint16_t bpm = 40 + ((uint16_t)ArpTempo_LCD * 200) / 127;
+                    char buf[16];
+                    snprintf(buf, sizeof(buf), "%d BPM", bpm);
+                    trigger_popup(POPUP_SLIDER, "TEMPO", buf, ArpTempo_LCD);
+                    break;
+                }
+                case 3: { /* Knob 2 -> SLEW */
+                    gaterSlew_LCD = (uint8_t)clamp_val((int)gaterSlew_LCD + delta * 2, 0, 127);
+                    trigger_popup(POPUP_SLIDER, "SLEW", "", gaterSlew_LCD);
+                    break;
+                }
+                case 4: { /* Knob 3 -> DEPTH */
+                    gaterDepth_LCD = (uint8_t)clamp_val((int)gaterDepth_LCD + delta * 2, 0, 127);
+                    trigger_popup(POPUP_SLIDER, "DEPTH", "", gaterDepth_LCD);
+                    break;
+                }
+                case 5: { /* Knob 4 -> TEMPLATE */
+                    static uint8_t gater_preset_ptn = 0;
+                    gater_preset_ptn = (uint8_t)clamp_val((int)gater_preset_ptn + delta, 0, 7);
+                    load_gater_template(gater_preset_ptn);
+                    static const char* ptn_names[] = {"TRANCE 1", "TRANCE 2", "PUMP 4/4", "OFFBEAT", "POLY 3", "POLY 5", "STACCATO", "ALL ON"};
+                    trigger_popup(POPUP_SLIDER, "TEMPLATE", ptn_names[gater_preset_ptn], gater_preset_ptn * 18);
                     break;
                 }
             }
@@ -2858,6 +2934,61 @@ static void render_ringmod_graphic(unsigned cx, unsigned cy, unsigned w, unsigne
     draw_text(cx + 6, floor_y + 2, "BALANCED MODULATOR [CARRIER & SIDEBANDS]", 1, COL_DIM, COL_BG);
 }
 
+static void render_gater_grid(unsigned x, unsigned y, unsigned w, unsigned h) {
+    draw_fill(x, y, w, h, COL_BG);
+    draw_fill(x, y, w, 1, COL_BORDER);
+    draw_fill(x, y + h - 1, w, 1, COL_BORDER);
+
+    for (int step = 0; step < 32; step++) {
+        int row = step / 16;
+        int col = step % 16;
+        unsigned cx = x + 1 + col * 14;
+        unsigned cy = (row == 0) ? (y + 4) : (y + 39);
+
+        bool is_active = (step < gater_active_steps);
+        bool is_cursor = (step == gater_cursor);
+        bool is_playhead = (step == (gater_step & 31)) && (gaterSw_LCD > 0);
+
+        uint8_t vol_lvl = gater_step_vol[step & 31] & 3;
+        uint8_t len_lvl = gater_step_len[step & 31] & 3;
+
+        // Base cell
+        draw_fill(cx, cy, 13, 31, is_active ? COL_PANEL : COL_BG);
+        draw_fill(cx, cy, 13, 1, COL_BORDER);
+        draw_fill(cx, cy + 30, 13, 1, COL_BORDER);
+
+        if (is_active) {
+            static const unsigned v_heights[4] = {2, 9, 20, 28};
+            static const uint16_t v_colors[4] = {COL_DIM, COL_DIM, COL_ACCENT, COL_AMBER};
+            unsigned bh = v_heights[vol_lvl];
+            uint16_t col_bar = v_colors[vol_lvl];
+
+            static const unsigned g_widths[4] = {3, 6, 9, 13};
+            unsigned bw = g_widths[len_lvl];
+
+            draw_fill(cx + 1, cy + 30 - bh, bw, bh, col_bar);
+
+            // TIE bridge
+            if (len_lvl == 3 && col < 15 && (step + 1 < gater_active_steps)) {
+                draw_fill(cx + 12, cy + 30 - bh, 2, bh, col_bar);
+            }
+        }
+
+        // Selection Cursor Box
+        if (is_cursor) {
+            draw_fill(cx - 1, cy - 1, 15, 1, COL_TEXT);
+            draw_fill(cx - 1, cy + 31, 15, 1, COL_TEXT);
+            draw_fill(cx - 1, cy - 1, 1, 33, COL_TEXT);
+            draw_fill(cx + 13, cy - 1, 1, 33, COL_TEXT);
+        }
+
+        // Live Playhead Indicator
+        if (is_playhead) {
+            draw_fill(cx + 5, cy + 1, 3, 29, COL_GREEN);
+        }
+    }
+}
+
 void bpsynth_ui_render(void (*fill_fn)(unsigned x, unsigned y, unsigned w, unsigned h, uint16_t col),
                        void (*text_fn)(unsigned x, unsigned y, const char *s, unsigned scale, uint16_t col, uint16_t bg)) {
     draw_fill = fill_fn;
@@ -3880,6 +4011,85 @@ void bpsynth_ui_render(void (*fill_fn)(unsigned x, unsigned y, unsigned w, unsig
         }
 
         draw_text(8, 230, "TAP [ARP] TO FLIP TABS   [HOME]: EXIT", 1, COL_ACCENT, COL_BG);
+        return;
+    }
+
+    if (current_page == BPSYNTH_PAGE_GATER) {
+        /* Tab Bar: 2 Tabs (1.PATTERN, 2.TIMING) */
+        draw_fill(10, 28, 220, 16, COL_PANEL);
+        draw_fill(10, 44, 220, 1, COL_BORDER);
+
+        const char *gatertabs[] = {"1.PATTERN", "2.TIMING"};
+        for (int t = 0; t < 2; t++) {
+            unsigned tx = 14 + t * 90;
+            bool active = (gater_tab == t);
+            if (active) {
+                draw_fill(tx, 30, 84, 14, COL_ACCENT);
+                draw_text(tx + 6, 33, gatertabs[t], 1, COL_BG, COL_ACCENT);
+            } else {
+                draw_text(tx + 6, 33, gatertabs[t], 1, COL_DIM, COL_PANEL);
+            }
+            if (gaterSw_LCD) {
+                draw_fill(tx + 76, 33, 3, 3, active ? COL_BG : COL_GREEN);
+            }
+        }
+
+        static const char *vol_names[] = {"OFF", "GHOST", "NORM", "ACCENT"};
+        static const char *len_names[] = {"25% STAC", "50% NORM", "75% PULS", "100% TIE"};
+
+        if (gater_tab == 0) {
+            /* 1.PATTERN TAB: 32-Step Grid */
+            render_gater_grid(8, 48, 224, 76);
+
+            uint8_t cur_v = gater_step_vol[gater_cursor & 31] & 3;
+            uint8_t cur_l = gater_step_len[gater_cursor & 31] & 3;
+            uint8_t safeNsz = (gaterNoteSize_LCD <= 5) ? gaterNoteSize_LCD : 3;
+
+            char steps_buf[16];
+            snprintf(steps_buf, sizeof(steps_buf), "%d/32", gater_active_steps);
+
+            draw_slider(6,   130, 54, 40, "VOL",   cur_v,              0, 3, false, vol_names[cur_v]);
+            draw_slider(65,  130, 54, 40, "GATE",  cur_l,              0, 3, false, len_names[cur_l]);
+            draw_slider(124, 130, 54, 40, "RATE",  safeNsz,            0, 5, false, arp_notesize_names[safeNsz]);
+            draw_slider(183, 130, 54, 40, "STEPS", gater_active_steps, 1, 32, false, steps_buf);
+
+            char cur_info[40];
+            snprintf(cur_info, sizeof(cur_info), "STEP %02d: %s | %s", gater_cursor + 1, vol_names[cur_v], len_names[cur_l]);
+            draw_text(8, 178, cur_info, 1, COL_TEXT, COL_BG);
+
+            draw_text(8, 198, "SELECT: STEP (01-32)  ALGO: GATER ON/OFF", 1, COL_DIM, COL_BG);
+            draw_text(8, 212, "K1:VOL  K2:GATE  K3:RATE(1/8)  K4:STEPS", 1, COL_DIM, COL_BG);
+        } else {
+            /* 2.TIMING TAB */
+            draw_fill(12, 50, 216, 74, COL_PANEL);
+            draw_fill(12, 50, 216, 1, COL_BORDER);
+            draw_fill(12, 123, 216, 1, COL_BORDER);
+
+            uint16_t bpm = 40 + ((uint16_t)ArpTempo_LCD * 200) / 127;
+            char bpm_str[16];
+            snprintf(bpm_str, sizeof(bpm_str), "%d BPM", bpm);
+
+            draw_text(24, 62, "TRANCE GATER ENVELOPE", 1, COL_ACCENT, COL_PANEL);
+            char state_str[32];
+            snprintf(state_str, sizeof(state_str), "STATUS: %s | SLEW: %d | DEPTH: %d%%",
+                     gaterSw_LCD ? "RUNNING" : "BYPASSED", gaterSlew_LCD, (gaterDepth_LCD * 100) / 127);
+            draw_text(24, 82, state_str, 1, COL_TEXT, COL_PANEL);
+
+            // Mini visual representation of slew depth
+            unsigned sw_bar = (gaterDepth_LCD * 160) / 127;
+            draw_fill(24, 102, 160, 6, COL_BG);
+            draw_fill(24, 102, sw_bar, 6, gaterSw_LCD ? COL_GREEN : COL_DIM);
+
+            draw_slider(6,   130, 54, 40, "TEMPO", ArpTempo_LCD,   0, 127, false, bpm_str);
+            draw_slider(65,  130, 54, 40, "SLEW",  gaterSlew_LCD,  0, 127, false, NULL);
+            draw_slider(124, 130, 54, 40, "DEPTH", gaterDepth_LCD, 0, 127, false, NULL);
+            draw_slider(183, 130, 54, 40, "LOAD",  0,              0, 7,   false, "TEMPLATE");
+
+            draw_text(8, 198, "SELECT: STEP (01-32)  ALGO: GATER ON/OFF", 1, COL_DIM, COL_BG);
+            draw_text(8, 212, "K1:TEMPO  K2:SLEW  K3:DEPTH  K4:TEMPLATE", 1, COL_DIM, COL_BG);
+        }
+
+        draw_text(8, 230, "TAP [SEQ] TO FLIP TABS   [HOME]: EXIT", 1, COL_ACCENT, COL_BG);
         return;
     }
 }

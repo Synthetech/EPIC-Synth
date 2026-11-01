@@ -15,10 +15,17 @@ extern uint8_t gaterSw_LCD;
 extern uint8_t gaterPtn_LCD;
 extern uint8_t gaterDepth_LCD;
 extern uint8_t gaterSlew_LCD;
+extern uint8_t gaterNoteSize_LCD;
 
 // Gater DSP runtime variables
 extern float gater_current_vol;
 extern uint8_t gater_step;
+extern uint8_t gater_step_vol[32];
+extern uint8_t gater_step_len[32];
+extern uint8_t gater_active_steps;
+extern uint8_t gater_cursor;
+extern uint8_t gater_tab;
+void load_gater_template(uint8_t template_idx);
 extern uint16_t customGaterPatterns[8];
 extern uint8_t customGaterNoteSizes[8];
 extern uint8_t selectedGaterPatternIdx;

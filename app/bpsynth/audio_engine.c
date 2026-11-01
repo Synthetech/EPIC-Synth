@@ -1636,22 +1636,22 @@ void fill_audio_half(uint16_t* ptr, uint16_t samples) {
     if (gaterSw_LCD > 0) {
         if (midiClock) {
             static const uint8_t gater_midi_divs[6] = {96, 48, 24, 12, 6, 3};
-            uint8_t sz = (gater_noteSize > 5) ? 5 : gater_noteSize;
+            uint8_t sz = (gater_noteSize > 5) ? 3 : gater_noteSize;
             uint8_t div = gater_midi_divs[sz];
             if (gater_midiTicks >= div) {
                 gater_midiTicks = 0;
-                gater_tick();
+                gater_step++;
+                if (gater_step >= gater_active_steps) gater_step = 0;
             }
         } else {
             uint16_t bpm = 40 + ((uint16_t)ArpTempo_LCD * 200) / 127;
-            float samples_per_step = (5292.0f / (float)bpm) * (float)gater_noteLength;
+            static const float div_mults[6] = {4.0f, 2.0f, 1.0f, 0.5f, 0.25f, 0.125f}; // 1/1, 1/2, 1/4, 1/8, 1/16, 1/32
+            uint8_t sz = (gater_noteSize <= 5) ? gater_noteSize : 3;
+            float samples_per_step = (44100.0f * 60.0f / (float)bpm) * div_mults[sz];
             if (samples_per_step < 50.0f) samples_per_step = 50.0f;
             gater_phase_inc = 1.0f / samples_per_step;
         }
 
-        uint16_t pattern = customGaterPatterns[selectedGaterPatternIdx & 7];
-        bool step_on = (pattern & (1 << (15 - gater_step))) != 0;
-        target_gater_vol = step_on ? 1.0f : 0.0f;
         float slew_norm = (float)gaterSlew_LCD / 127.0f;
         gater_slew_coef = 0.025f * powf(0.08f, slew_norm);
     } else {
@@ -2607,14 +2607,35 @@ void fill_audio_half(uint16_t* ptr, uint16_t samples) {
                 gater_phase += gater_phase_inc;
                 if (gater_phase >= 1.0f) {
                     gater_phase -= 1.0f;
-                    gater_tick();
-                    uint16_t p = customGaterPatterns[selectedGaterPatternIdx & 7];
-                    target_gater_vol = (p & (1 << (15 - gater_step))) ? 1.0f : 0.0f;
+                    gater_step++;
+                    if (gater_step >= gater_active_steps) gater_step = 0;
                 }
             }
-            gater_current_vol += gater_slew_coef * (target_gater_vol - gater_current_vol);
-            sig_L *= gater_current_vol;
-            sig_R *= gater_current_vol;
+
+            uint8_t cur_vol_idx = gater_step_vol[gater_step & 31];
+            uint8_t cur_len_idx = gater_step_len[gater_step & 31];
+
+            static const float vol_tab[4] = {0.0f, 0.35f, 0.75f, 1.0f};
+            static const float len_tab[4] = {0.25f, 0.50f, 0.75f, 1.0f};
+
+            float target_vol = 0.0f;
+            if (cur_len_idx == 3) { // TIE: holds full cycle into next step
+                target_vol = vol_tab[cur_vol_idx & 3];
+            } else {
+                if (gater_phase < len_tab[cur_len_idx & 3]) {
+                    target_vol = vol_tab[cur_vol_idx & 3];
+                } else {
+                    target_vol = 0.0f;
+                }
+            }
+
+            gater_current_vol += gater_slew_coef * (target_vol - gater_current_vol);
+
+            float depth_norm = (float)gaterDepth_LCD * (1.0f / 127.0f);
+            float gater_mult = 1.0f - depth_norm * (1.0f - gater_current_vol);
+
+            sig_L *= gater_mult;
+            sig_R *= gater_mult;
 
             static DCBlock_t gater_post_dcblock_L = {0.0f, 0.0f};
             static DCBlock_t gater_post_dcblock_R = {0.0f, 0.0f};

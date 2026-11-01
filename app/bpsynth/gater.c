@@ -57,11 +57,59 @@ const StepRect gater_step_rects[16] = {
 uint8_t gaterSw_LCD = 0;
 uint8_t gaterPtn_LCD = 0;
 uint8_t gaterDepth_LCD = 127; // Default to full gate depth (total silence)
-uint8_t gaterSlew_LCD = 20;   // Default to snappy but click-free slew
+uint8_t gaterSlew_LCD = 20;
+uint8_t gaterNoteSize_LCD = 3;   // Default to snappy but click-free slew
 
 // DSP state
 float gater_current_vol = 1.0f;
 uint8_t gater_step = 0;
+uint8_t gater_step_vol[32] = {
+    3, 0, 2, 0, 3, 0, 2, 0, 3, 0, 2, 0, 3, 1, 2, 1,
+    3, 0, 2, 0, 3, 0, 2, 0, 3, 0, 2, 0, 3, 2, 1, 0
+};
+uint8_t gater_step_len[32] = {
+    1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
+    1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1
+};
+uint8_t gater_active_steps = 16;
+uint8_t gater_cursor = 0;
+uint8_t gater_tab = 0;
+
+void load_gater_template(uint8_t template_idx) {
+    static const uint8_t tmpl_vols[8][32] = {
+        /* 0: Trance 1 (Classic Driving 16ths) */
+        { 3, 0, 2, 0, 3, 0, 2, 0, 3, 0, 2, 0, 3, 1, 2, 1,  3, 0, 2, 0, 3, 0, 2, 0, 3, 0, 2, 0, 3, 2, 1, 0 },
+        /* 1: Trance 2 (Syncopated Accents) */
+        { 3, 0, 0, 2, 0, 3, 0, 0, 2, 0, 3, 0, 0, 2, 3, 0,  3, 0, 0, 2, 0, 3, 0, 0, 2, 0, 3, 0, 0, 2, 3, 0 },
+        /* 2: Pump 4/4 (Sidechain Ducking) */
+        { 0, 1, 2, 3, 0, 1, 2, 3, 0, 1, 2, 3, 0, 1, 2, 3,  0, 1, 2, 3, 0, 1, 2, 3, 0, 1, 2, 3, 0, 1, 2, 3 },
+        /* 3: Offbeat (Upbeat House/EDM) */
+        { 0, 3, 0, 3, 0, 3, 0, 3, 0, 3, 0, 3, 0, 3, 0, 3,  0, 3, 0, 3, 0, 3, 0, 3, 0, 3, 0, 3, 0, 3, 0, 3 },
+        /* 4: Poly 3 (3-Step Polyrhythm in 16) */
+        { 3, 2, 0, 3, 2, 0, 3, 2, 0, 3, 2, 0, 3, 2, 0, 1,  3, 2, 0, 3, 2, 0, 3, 2, 0, 3, 2, 0, 3, 2, 0, 1 },
+        /* 5: Poly 5 (5-Step Stride) */
+        { 3, 0, 2, 0, 1, 3, 0, 2, 0, 1, 3, 0, 2, 0, 1, 0,  3, 0, 2, 0, 1, 3, 0, 2, 0, 1, 3, 0, 2, 0, 1, 0 },
+        /* 6: Staccato (Rapid Chop) */
+        { 3, 1, 3, 1, 3, 1, 3, 1, 3, 1, 3, 1, 3, 1, 3, 1,  3, 1, 3, 1, 3, 1, 3, 1, 3, 1, 3, 1, 3, 1, 3, 1 },
+        /* 7: Straight 16 (Solid Accents) */
+        { 3, 2, 2, 2, 3, 2, 2, 2, 3, 2, 2, 2, 3, 2, 2, 2,  3, 2, 2, 2, 3, 2, 2, 2, 3, 2, 2, 2, 3, 2, 2, 2 }
+    };
+    static const uint8_t tmpl_lens[8][32] = {
+        { 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,  1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1 },
+        { 2, 1, 1, 2, 1, 2, 1, 1, 2, 1, 2, 1, 1, 2, 2, 1,  2, 1, 1, 2, 1, 2, 1, 1, 2, 1, 2, 1, 1, 2, 2, 1 },
+        { 0, 1, 2, 3, 0, 1, 2, 3, 0, 1, 2, 3, 0, 1, 2, 3,  0, 1, 2, 3, 0, 1, 2, 3, 0, 1, 2, 3, 0, 1, 2, 3 },
+        { 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,  1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1 },
+        { 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,  1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1 },
+        { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,  0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 },
+        { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,  0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 },
+        { 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,  1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1 }
+    };
+    uint8_t idx = template_idx & 7;
+    for (int i = 0; i < 32; i++) {
+        gater_step_vol[i] = tmpl_vols[idx][i];
+        gater_step_len[i] = tmpl_lens[idx][i];
+    }
+}
 uint16_t customGaterPatterns[8] = {
     0xAAAA, 0xAAAA, 0xAAAA, 0xAAAA, 0xAAAA, 0xAAAA, 0xAAAA, 0xAAAA
 };
