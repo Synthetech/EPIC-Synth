@@ -297,20 +297,20 @@ void preset_init_cache(void) {
         return;
     }
 
-    // Read 11 bytes header per preset (10 bytes name + 1 byte category)
-    uint8_t hdr[11];
+    // Read 14 bytes header per preset (13 bytes name + 1 byte category at index 13)
+    uint8_t hdr[14];
     for (int i = 0; i < TOTAL_PRESETS_PER_BANK; i++) {
         uint16_t addr = PRESET_EEPROM_BASE_ADDR + (PRESET_SIZE * i);
         __HAL_I2C_CLEAR_FLAG(eeprom_h2c, I2C_FLAG_AF | I2C_FLAG_BERR | I2C_FLAG_ARLO | I2C_FLAG_OVR);
-        if (HAL_I2C_Mem_Read(eeprom_h2c, eeprom_addr, addr, I2C_MEMADD_SIZE_16BIT, hdr, 11, 20) == HAL_OK) {
+        if (HAL_I2C_Mem_Read(eeprom_h2c, eeprom_addr, addr, I2C_MEMADD_SIZE_16BIT, hdr, 14, 20) == HAL_OK) {
             if (hdr[0] != 0xFF && hdr[0] != '\0') {
-                hdr[9] = '\0';
-                for (int c = 0; c < 9; c++) {
+                hdr[12] = '\0';
+                for (int c = 0; c < 12; c++) {
                     if (hdr[c] < 32 || hdr[c] > 126) hdr[c] = ' ';
                 }
                 strncpy(user_preset_names[i], (char*)hdr, 13);
-                user_preset_names[i][9] = '\0';
-                user_preset_categories[i] = (hdr[10] < CAT_COUNT) ? hdr[10] : CAT_INIT;
+                user_preset_names[i][12] = '\0';
+                user_preset_categories[i] = (hdr[13] < CAT_COUNT) ? hdr[13] : CAT_INIT;
             }
         }
     }

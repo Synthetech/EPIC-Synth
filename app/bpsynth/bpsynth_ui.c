@@ -171,7 +171,7 @@ static uint16_t get_category_color(uint8_t cat) {
         case CAT_PLUCK:   return 0x3dfd;     /* Sky Blue */
         case CAT_ARP:     return 0x36b3;     /* Mint Green */
         case CAT_GATER:   return 0xf273;     /* Hot Pink / Magenta */
-        case CAT_KEYS:    return 0xfde4;     /* Warm Yellow */
+        case CAT_KEYS:    return 0xffff;     /* Pure Crisp White */
         case CAT_FX:      return 0xa724;     /* Lime Green */
         default:          return COL_DIM;    /* Slate Grey */
     }
@@ -2937,10 +2937,10 @@ void bpsynth_ui_render(void (*fill_fn)(unsigned x, unsigned y, unsigned w, unsig
                 int_to_str(snum_s, slot + 1);
                 strcat(num_str, snum_s);
 
-                /* Clean name (up to 9 chars trimmed) */
-                char clean_name[12];
-                strncpy(clean_name, s_name, 9);
-                clean_name[9] = '\0';
+                /* Clean name (up to 12 chars trimmed) */
+                char clean_name[14];
+                strncpy(clean_name, s_name, 12);
+                clean_name[12] = '\0';
                 int nlen = (int)strlen(clean_name);
                 while (nlen > 0 && clean_name[nlen - 1] == ' ') {
                     clean_name[nlen - 1] = '\0';
@@ -2951,33 +2951,33 @@ void bpsynth_ui_render(void (*fill_fn)(unsigned x, unsigned y, unsigned w, unsig
                     /* Active row background: subtle card fill, NO outline lines striking through characters */
                     draw_fill(bx, by, 228, 16, COL_PANEL_HI);
 
-                    /* Highlight the P/U:# on the left with a solid accent block */
-                    draw_fill(bx + 2, by + 1, 44, 14, COL_ACCENT);
-                    draw_text_7x10(bx + 4, by + 3, num_str, COL_BG, COL_ACCENT);
+                    /* Highlight the P/U:# on the left with a compact accent block (ends at bx+42) */
+                    draw_fill(bx + 2, by + 1, 40, 14, COL_ACCENT);
+                    draw_text_7x10(bx + 3, by + 3, num_str, COL_BG, COL_ACCENT);
 
-                    /* Preset Name in Font11x18 without any strikethrough */
-                    draw_text_11x18(bx + 52, by - 1, clean_name, COL_TEXT, 0);
+                    /* Preset Name in Font11x18 starting at bx+46 (12 chars * 12px pitch = ends at bx+190) */
+                    draw_text_11x18(bx + 46, by - 1, clean_name, COL_TEXT, 0);
 
-                    /* Solid filled category pill */
-                    draw_fill(bx + 172, by + 2, 50, 12, cat_col);
-                    draw_text(bx + 184, by + 4, cat_abbreviations[cat_idx], 1, COL_BG, cat_col);
+                    /* Slim 28px Category Pill placed at X=196 (ends at bx+224, giving 6px gap from name) */
+                    draw_fill(bx + 196, by + 2, 28, 12, cat_col);
+                    draw_text(bx + 198, by + 4, cat_abbreviations[cat_idx], 1, COL_BG, cat_col);
                 } else {
                     /* Inactive row background */
                     draw_fill(bx, by, 228, 16, COL_PANEL);
 
                     /* Inactive P/U:# on the left */
-                    draw_text_7x10(bx + 4, by + 3, num_str, COL_DIM, COL_PANEL);
+                    draw_text_7x10(bx + 3, by + 3, num_str, COL_DIM, COL_PANEL);
 
-                    /* Preset Name in Font11x18 */
-                    draw_text_11x18(bx + 52, by - 1, clean_name, 0xd6ba, 0);
+                    /* Preset Name in Font11x18 starting at bx+46 */
+                    draw_text_11x18(bx + 46, by - 1, clean_name, 0xd6ba, 0);
 
-                    /* Outlined category pill */
-                    draw_fill(bx + 172, by + 2, 50, 12, COL_PANEL);
-                    draw_fill(bx + 172, by + 2, 50, 1, cat_col);
-                    draw_fill(bx + 172, by + 13, 50, 1, cat_col);
-                    draw_fill(bx + 172, by + 2, 1, 12, cat_col);
-                    draw_fill(bx + 221, by + 2, 1, 12, cat_col);
-                    draw_text(bx + 184, by + 4, cat_abbreviations[cat_idx], 1, cat_col, COL_PANEL);
+                    /* Slim 28px Outlined Category Pill placed at X=196 */
+                    draw_fill(bx + 196, by + 2, 28, 12, COL_PANEL);
+                    draw_fill(bx + 196, by + 2, 28, 1, cat_col);
+                    draw_fill(bx + 196, by + 13, 28, 1, cat_col);
+                    draw_fill(bx + 196, by + 2, 1, 12, cat_col);
+                    draw_fill(bx + 223, by + 2, 1, 12, cat_col);
+                    draw_text(bx + 198, by + 4, cat_abbreviations[cat_idx], 1, cat_col, COL_PANEL);
                 }
             }
 
