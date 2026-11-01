@@ -148,11 +148,14 @@ int flt_routing = 0;     // 0=Serial, 1=Parallel
 int flt_link = 0;        // 0=Off, 1=On
 int drive_amt = 0;       // 0=Clean (0..127)
 int drive_curve = 0;     // 0=Off, 1=Tanh, 2=Diode, 3=Sine, 4=Moog FB
+int flt_fm_amt = 0;       // 0..127 Filter FM depth
+int flt_fm_src = 0;       // 0=OSC 1, 1=OSC 2, 2=SUB, 3=NOISE
 
 const char* flt2_types[] = { "OFF", "LP 12", "HP 12", "BP 12", "NOTCH" };
 const char* flt_routings[] = { "SERIAL", "PARALLEL" };
 const char* flt_links[] = { "OFF", "LINKED" };
 const char* drive_curves[] = { "OFF", "TANH", "DIODE", "SINE", "MOOG FB" };
+const char* flt_fm_sources[] = { "OSC 1", "OSC 2", "SUB", "NOISE" };
 
 int flt_atk = 0;
 int flt_dec = 40;
@@ -461,6 +464,8 @@ void preset_serialize_from_engine(SynthPreset* p, const char* name, uint8_t cate
     p->flt_link      = (uint8_t)flt_link;
     p->drive_amt     = (uint8_t)drive_amt;
     p->drive_curve   = (uint8_t)drive_curve;
+    p->flt_fm_amt    = (uint8_t)flt_fm_amt;
+    p->flt_fm_src    = (uint8_t)flt_fm_src;
 
     /* Phase 3: Classic Mode Oscillator Enhancements */
     p->classic_playMode = (uint8_t)classic_playMode;
@@ -655,6 +660,8 @@ void preset_apply_to_engine(const SynthPreset* p) {
     flt_link      = (p->flt_link <= 1) ? p->flt_link : 0;
     drive_amt     = (p->drive_amt <= 127) ? p->drive_amt : 0;
     drive_curve   = (p->drive_curve <= 4) ? p->drive_curve : 0;
+    flt_fm_amt    = (p->flt_fm_amt <= 127) ? p->flt_fm_amt : 0;
+    flt_fm_src    = (p->flt_fm_src <= 3) ? p->flt_fm_src : 0;
 
     /* Phase 3: Classic Mode Oscillator Enhancements */
     classic_playMode = (p->classic_playMode <= 1) ? p->classic_playMode : ((p->engineMode == 3) ? 1 : 0);

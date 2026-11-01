@@ -82,6 +82,8 @@ static void init_default_user_presets(void) {
         p.flt_link = 0;
         p.drive_amt = 0;
         p.drive_curve = 0;
+        p.flt_fm_amt = 0;
+        p.flt_fm_src = 0;
         p.classic_playMode = (p.engineMode == 3) ? 1 : 0;
         p.sub_wave = 0;
         p.sub_oct = 0;

@@ -2162,7 +2162,10 @@ void fill_audio_half(uint16_t* ptr, uint16_t samples) {
 
             if (env_val > 0.0001f) {
                 float osc_out = 0.0f;
+                float y1 = 0.0f;
                 float y2 = 0.0f;
+                float y3 = 0.0f;
+                float sub_s = 0.0f;
 
                 if (engineMode == 1) {
                     if (classic_playMode == 0) {
@@ -2170,7 +2173,7 @@ void fill_audio_half(uint16_t* ptr, uint16_t samples) {
                         y2 = render_osc_fast(poly2_wave2, voices[v].phase2, voices[v].dt2, voices[v].inv_dt2, current_duty, &noise_rng_seed);
                         y2 = process_DCBlock(&voices[v].osc2_dcblock, y2);
 
-                        float y1 = render_osc_fast(poly2_wave1, voices[v].phase, voices[v].dt, voices[v].inv_dt, current_duty, &noise_rng_seed);
+                        y1 = render_osc_fast(poly2_wave1, voices[v].phase, voices[v].dt, voices[v].inv_dt, current_duty, &noise_rng_seed);
                         y1 = process_DCBlock(&voices[v].osc_dcblock, y1);
 
                         if (mono_sync == 1) {
@@ -2179,30 +2182,32 @@ void fill_audio_half(uint16_t* ptr, uint16_t samples) {
                             osc_out = 0.5f * (y1 + y2);
                         }
 
+                        if (sub_wave == 0) {
+                            sub_s = render_osc_fast(1, voices[v].phase_sub, voices[v].dt_sub, voices[v].inv_dt_sub, 0.5f, &noise_rng_seed);
+                        } else {
+                            sub_s = (voices[v].phase_sub < 0.5f) ? (4.0f * voices[v].phase_sub - 1.0f) : (3.0f - 4.0f * voices[v].phase_sub);
+                        }
                         if (sub_vol > 0) {
-                            float sub_s;
-                            if (sub_wave == 0) {
-                                sub_s = render_osc_fast(1, voices[v].phase_sub, voices[v].dt_sub, voices[v].inv_dt_sub, 0.5f, &noise_rng_seed);
-                            } else {
-                                sub_s = (voices[v].phase_sub < 0.5f) ? (4.0f * voices[v].phase_sub - 1.0f) : (3.0f - 4.0f * voices[v].phase_sub);
-                            }
                             osc_out += sub_s * (((float)sub_vol / 127.0f) * 0.5f);
                         }
                     } else {
                         // --- CLASSIC MONO: 3-OSC Stack / HardSync (HQ 4-point PolyBLEP) ---
                         if (mono_sync == 1) {
                             // HardSync ON: 2-Osc HardSync (Osc 1 is Master trigger, Osc 2 is Slave audio)
-                            float y2 = render_osc_hq(mono_wave2, voices[v].phase2, voices[v].dt2, voices[v].inv_dt2, current_duty, &noise_rng_seed);
-                            osc_out = process_DCBlock(&voices[v].osc2_dcblock, y2);
+                            y2 = render_osc_hq(mono_wave2, voices[v].phase2, voices[v].dt2, voices[v].inv_dt2, current_duty, &noise_rng_seed);
+                            y2 = process_DCBlock(&voices[v].osc2_dcblock, y2);
+                            y1 = render_osc_hq(mono_wave1, voices[v].phase, voices[v].dt, voices[v].inv_dt, current_duty, &noise_rng_seed);
+                            y1 = process_DCBlock(&voices[v].osc_dcblock, y1);
+                            osc_out = y2;
                         } else {
                             // HardSync OFF: 3-Osc Stack (Osc 1 + Osc 2 + Osc 3)
-                            float y1 = render_osc_hq(mono_wave1, voices[v].phase, voices[v].dt, voices[v].inv_dt, current_duty, &noise_rng_seed);
+                            y1 = render_osc_hq(mono_wave1, voices[v].phase, voices[v].dt, voices[v].inv_dt, current_duty, &noise_rng_seed);
                             y1 = process_DCBlock(&voices[v].osc_dcblock, y1);
 
-                            float y2 = render_osc_hq(mono_wave2, voices[v].phase2, voices[v].dt2, voices[v].inv_dt2, current_duty, &noise_rng_seed);
+                            y2 = render_osc_hq(mono_wave2, voices[v].phase2, voices[v].dt2, voices[v].inv_dt2, current_duty, &noise_rng_seed);
                             y2 = process_DCBlock(&voices[v].osc2_dcblock, y2);
 
-                            float y3 = render_osc_hq(mono_wave3, voices[v].phase3, voices[v].dt3, voices[v].inv_dt3, current_duty, &noise_rng_seed);
+                            y3 = render_osc_hq(mono_wave3, voices[v].phase3, voices[v].dt3, voices[v].inv_dt3, current_duty, &noise_rng_seed);
                             y3 = process_DCBlock(&voices[v].osc3_dcblock, y3);
 
                             osc_out = 0.333333f * (y1 + y2 + y3);
@@ -2220,6 +2225,7 @@ void fill_audio_half(uint16_t* ptr, uint16_t samples) {
                             super_sum += render_osc_fast(super_wave, voices[v].super_phase[k], voices[v].super_dt[k], voices[v].super_inv_dt[k], current_duty, &noise_rng_seed);
                         }
                     }
+                    y1 = super_sum;
                     osc_out = 0.5f * super_sum;
                     osc_out = process_DCBlock(&voices[v].super_dcblock, osc_out);
 
@@ -2293,6 +2299,7 @@ void fill_audio_half(uint16_t* ptr, uint16_t samples) {
                             y = fmSine(voices[v].fm_phase[0]);
                             break;
                     }
+                    y1 = y; // carrier for filter FM
                     osc_out = 0.40f * y;
                     osc_out = process_DCBlock(&voices[v].fm_dcblock, osc_out);
                 }
@@ -2312,10 +2319,27 @@ void fill_audio_half(uint16_t* ptr, uint16_t samples) {
                 float trem_gain = 1.0f + voice_trem;
                 if (trem_gain < 0.0f) trem_gain = 0.0f;
 
-                float voice_flt_mod = flt_mod;
-                if (flt_lfo_atk > 0 && (flt_lfo_des == 1 || flt_lfo_des == 2) && flt_lfo_depth > 0) {
-                    voice_flt_mod = fast_exp2_lfo(flt_raw * flt_depth_oct * voices[v].flt_lfo_asr.value);
+                // Filter Modulation: combine LFO and audio-rate Filter FM (MiniFreak style)
+                float total_flt_oct = 0.0f;
+                if (flt_lfo_depth > 0) {
+                    float lfo_scale = (flt_lfo_atk > 0 && (flt_lfo_des == 1 || flt_lfo_des == 2)) ? voices[v].flt_lfo_asr.value : 1.0f;
+                    total_flt_oct += flt_raw * flt_depth_oct * lfo_scale;
                 }
+
+                if (flt_fm_amt > 0) {
+                    float fm_src_sig;
+                    switch (flt_fm_src) {
+                        case 0:  fm_src_sig = y1; break;
+                        case 1:  fm_src_sig = (engineMode == 1) ? y2 : ((engineMode == 0) ? render_osc_fast(super_wave, voices[v].super_phase[0], voices[v].super_dt[0], voices[v].super_inv_dt[0], current_duty, &noise_rng_seed) : y1); break;
+                        case 2:  fm_src_sig = (engineMode == 1) ? ((classic_playMode == 1) ? y3 : sub_s) : y1; break;
+                        case 3:
+                        default: fm_src_sig = FastNoise(&noise_rng_seed); break;
+                    }
+                    float fm_depth_oct = ((float)flt_fm_amt * (1.0f / 127.0f)) * 3.5f;
+                    total_flt_oct += fm_src_sig * fm_depth_oct;
+                }
+
+                float voice_flt_mod = (total_flt_oct != 0.0f) ? fast_exp2_lfo(total_flt_oct) : 1.0f;
 
                 float driven_osc;
                 if (drive_curve == 4 && drive_amt > 0) {

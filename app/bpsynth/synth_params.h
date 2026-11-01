@@ -114,11 +114,14 @@ extern int flt_routing;     // 0=Serial, 1=Parallel
 extern int flt_link;        // 0=Off, 1=On
 extern int drive_amt;
 extern int drive_curve;     // 0=Off, 1=Soft Tanh, 2=Diode, 3=Sine, 4=Moog FB
+extern int flt_fm_amt;      // 0..127 Filter FM depth (audio-rate cutoff mod)
+extern int flt_fm_src;      // 0=Osc 1, 1=Osc 2, 2=Sub/Osc 3, 3=Noise
 
 extern const char* flt2_types[];
 extern const char* flt_routings[];
 extern const char* flt_links[];
 extern const char* drive_curves[];
+extern const char* flt_fm_sources[];
 
 /* Phase 3: Classic Mode Globals */
 extern int classic_playMode;
@@ -412,13 +415,15 @@ typedef struct {
     int8_t   mono_osc3_tune;  // In Mono: 3rd VCO semitone
     uint8_t  mono_osc3_detune;// In Mono: 3rd VCO detune
     uint8_t  mono_osc3_level; // In Mono: 3rd VCO level
+    uint8_t  flt_fm_amt;      // 0..127 Filter FM depth
+    uint8_t  flt_fm_src;      // 0=Osc 1, 1=Osc 2, 2=Sub/Osc 3, 3=Noise
 
     /* Phase 4: Expressive Sequencer & Gater Expansion (64 bytes) */
     uint8_t  seq_velocities[32]; // 32 steps per-step accent velocity
     uint8_t  gater_lengths[32];  // 32 steps per-step gate length
 
     /* Remaining headroom padding to reach exactly 512 bytes */
-    uint8_t  reserved_expansion[266];
+    uint8_t  reserved_expansion[264];
 } SynthPreset;
 #pragma pack(pop)
 

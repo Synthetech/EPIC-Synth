@@ -1050,11 +1050,12 @@ void bpsynth_ui_encoder(unsigned encoder_idx, int delta) {
                     drive_curve = clamp_val(drive_curve + delta, 0, 4);
                     trigger_popup(POPUP_NONE, drive_curves[drive_curve], "DRIVE CURVE", drive_curve);
                     break;
-                case 4: /* Knob 3: FLT 1 Cutoff (Quick Access) */
-                    flt_cutoff = clamp_val((int)flt_cutoff + delta * 2, 0, 127);
+                case 4: /* Knob 3: Filter FM Depth (0..127) */
+                    flt_fm_amt = clamp_val((int)flt_fm_amt + delta * 2, 0, 127);
                     break;
-                case 5: /* Knob 4: FLT 2 Cutoff (Quick Access) */
-                    flt2_cutoff = clamp_val((int)flt2_cutoff + delta * 2, 0, 127);
+                case 5: /* Knob 4: Filter FM Source */
+                    flt_fm_src = clamp_val(flt_fm_src + delta, 0, 3);
+                    trigger_popup(POPUP_NONE, flt_fm_sources[flt_fm_src], "FLT FM SRC", flt_fm_src);
                     break;
             }
         } else if (filter_tab == 3) {
@@ -1809,6 +1810,11 @@ static void render_drive_curve(unsigned cx, unsigned cy, unsigned w, unsigned h,
         } else if (curve == 4) { // MOOG FB
             float fb_in = in_val * 1.35f;
             norm_y = ui_fast_tanh(fb_in + 0.35f * sinf(in_val * 1.8f)) * (makeup * 1.25f);
+        }
+
+        if (flt_fm_amt > 0) {
+            float fm_ripple = sinf(norm_x * 20.0f) * (((float)flt_fm_amt / 127.0f) * 0.12f);
+            norm_y += fm_ripple;
         }
 
         if (norm_y > 1.0f) norm_y = 1.0f;
@@ -3512,32 +3518,28 @@ void bpsynth_ui_render(void (*fill_fn)(unsigned x, unsigned y, unsigned w, unsig
             render_drive_curve(12, 50, 216, 75, drive_curve, drive_amt);
             /* Curve Badge */
             char crv_badge[24];
-            strcpy(crv_badge, "DRIVE: ");
+            strcpy(crv_badge, "DRV: ");
             strcat(crv_badge, drive_curves[drive_curve]);
             draw_text(18, 54, crv_badge, 1, COL_AMBER, COL_BG);
 
-            /* Gain info badge */
-            char gain_badge[24];
-            if (drive_curve == 0 || drive_amt == 0) {
-                strcpy(gain_badge, "GAIN: +0.0dB");
+            /* FM Info Badge */
+            char fm_badge[24];
+            if (flt_fm_amt == 0) {
+                strcpy(fm_badge, "FM: OFF");
             } else {
-                int db = (drive_amt * 18) / 127;
-                strcpy(gain_badge, "GAIN: +");
-                char db_str[8];
-                int_to_str(db_str, db);
-                strcat(gain_badge, db_str);
-                strcat(gain_badge, "dB");
+                strcpy(fm_badge, "FM: ");
+                strcat(fm_badge, flt_fm_sources[flt_fm_src]);
             }
-            draw_text(140, 54, gain_badge, 1, COL_ACCENT, COL_BG);
+            draw_text(130, 54, fm_badge, 1, (flt_fm_amt > 0) ? COL_ACCENT : COL_DIM, COL_BG);
 
             /* Sliders */
             draw_slider(6,   135, 54, 40, "DRIVE",   drive_amt,   0, 127, false, 0);
             draw_slider(65,  135, 54, 40, "CURVE",   drive_curve, 0, 4,   false, drive_curves[drive_curve]);
-            draw_slider(124, 135, 54, 40, "FLT1 CUT", flt_cutoff, 0, 127, false, 0);
-            draw_slider(183, 135, 54, 40, "FLT2 CUT", flt2_cutoff, 0, 127, false, 0);
+            draw_slider(124, 135, 54, 40, "FLT FM",  flt_fm_amt,  0, 127, false, 0);
+            draw_slider(183, 135, 54, 40, "FM SRC",  flt_fm_src,  0, 3,   false, flt_fm_sources[flt_fm_src]);
 
-            draw_text(8, 200, "SELECT: DRIVE CURVE   ALGO: TABS (1-5)", 1, COL_DIM, COL_BG);
-            draw_text(8, 215, "K1:AMOUNT  K2:CURVE  K3:FLT1 CUT  K4:FLT2 CUT", 1, COL_DIM, COL_BG);
+            draw_text(8, 200, "SELECT: DRIVE & FM SRC   ALGO: TABS (1-5)", 1, COL_DIM, COL_BG);
+            draw_text(8, 215, "K1:DRIVE  K2:CURVE  K3:FLT FM  K4:FM SRC", 1, COL_DIM, COL_BG);
         } else if (filter_tab == 3) {
             render_key_track_graphic(12, 50, 216, 75, key_trk_sw, key_trk_dep, key_trk_exp);
 
