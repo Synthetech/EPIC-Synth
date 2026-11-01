@@ -32,7 +32,7 @@ uint8_t eeprom_present = 0;
 uint8_t eeprom_addr = 0x00;
 I2C_HandleTypeDef* eeprom_h2c = NULL;
 
-char psMemCopy[10] = "INIT PATCH";
+char psMemCopy[13] = "INIT PATCH  ";
 char editBuf[10] = "INIT PATCH";
 
 int engineMode = 0;
@@ -217,8 +217,8 @@ uint8_t activePresetBank = 0;    // 0=Factory (P), 1=User (U)
 uint8_t activePresetSlot = 0;    // 0..127
 uint8_t activePresetCategory = 0;
 uint8_t targetUserSlot = 1;
-char targetSlotName[10] = "USER 001";
-char user_preset_names[TOTAL_PRESETS_PER_BANK][10];
+char targetSlotName[13] = "USER 001    ";
+char user_preset_names[TOTAL_PRESETS_PER_BANK][13];
 uint8_t user_preset_categories[TOTAL_PRESETS_PER_BANK];
 bool user_cache_initialized = false;
 
@@ -308,7 +308,7 @@ void preset_init_cache(void) {
                 for (int c = 0; c < 9; c++) {
                     if (hdr[c] < 32 || hdr[c] > 126) hdr[c] = ' ';
                 }
-                strncpy(user_preset_names[i], (char*)hdr, 10);
+                strncpy(user_preset_names[i], (char*)hdr, 13);
                 user_preset_names[i][9] = '\0';
                 user_preset_categories[i] = (hdr[10] < CAT_COUNT) ? hdr[10] : CAT_INIT;
             }
@@ -489,8 +489,8 @@ void preset_apply_to_engine(const SynthPreset* p) {
     arp_stop();
     audio_all_notes_off();
 
-    strncpy(psMemCopy, p->name, 9);
-    psMemCopy[9] = '\0';
+    strncpy(psMemCopy, p->name, 12);
+    psMemCopy[12] = '\0';
     activePresetCategory = (p->category < CAT_COUNT) ? p->category : CAT_INIT;
 
     engineMode   = p->engineMode;
@@ -783,8 +783,8 @@ bool preset_save_user(uint8_t slot, const SynthPreset* in_preset) {
     uint16_t addr = PRESET_EEPROM_BASE_ADDR + (PRESET_SIZE * slot);
     bool ok = eeprom_write_safe(addr, (const uint8_t*)in_preset, sizeof(SynthPreset));
     if (ok) {
-        strncpy(user_preset_names[slot], in_preset->name, 10);
-        user_preset_names[slot][9] = '\0';
+        strncpy(user_preset_names[slot], in_preset->name, 13);
+        user_preset_names[slot][12] = '\0';
         user_preset_categories[slot] = in_preset->category;
     }
     return ok;
@@ -803,8 +803,8 @@ bool preset_copy(uint8_t src_bank, uint8_t src_slot, uint8_t dst_slot) {
 
 void update_target_slot_preview(uint8_t slot) {
     if (slot >= TOTAL_PRESETS_PER_BANK) slot = TOTAL_PRESETS_PER_BANK - 1;
-    strncpy(targetSlotName, user_preset_names[slot], 9);
-    targetSlotName[9] = '\0';
+    strncpy(targetSlotName, user_preset_names[slot], 12);
+    targetSlotName[12] = '\0';
 }
 
 static uint8_t cached_eeprom_last_bank = 0xFF;
@@ -828,6 +828,24 @@ void preset_schedule_last_loaded_save(uint8_t bank, uint8_t slot) {
     pending_last_slot = slot;
     last_preset_dirty = true;
     last_preset_change_tick = HAL_GetTick();
+}
+
+
+void preset_save_last_loaded_immediate(uint8_t bank, uint8_t slot) {
+    if (slot >= TOTAL_PRESETS_PER_BANK) slot = TOTAL_PRESETS_PER_BANK - 1;
+    bank = (bank == 0) ? 0 : 1;
+    if (!eeprom_present || eeprom_h2c == NULL) return;
+
+    uint8_t full_payload[4];
+    full_payload[0] = EEPROM_LAST_PRESET_MAGIC;
+    full_payload[1] = bank;
+    full_payload[2] = slot;
+    full_payload[3] = (uint8_t)(EEPROM_LAST_PRESET_MAGIC ^ bank ^ slot);
+    eeprom_write_safe(EEPROM_LAST_PRESET_ADDR, full_payload, 4);
+
+    cached_eeprom_last_bank = bank;
+    cached_eeprom_last_slot = slot;
+    last_preset_dirty = false;
 }
 
 void preset_service_auto_save(uint32_t now) {
@@ -912,13 +930,13 @@ void getEEprmPS(int pNum) {
     activePresetSlot = slot;
     if (activePresetBank == 0) {
         // Factory Presets: Direct flash access (zero I2C traffic)
-        strncpy(psMemCopy, factory_presets[slot].name, 9);
-        psMemCopy[9] = '\0';
+        strncpy(psMemCopy, factory_presets[slot].name, 12);
+        psMemCopy[12] = '\0';
         activePresetCategory = factory_presets[slot].category;
     } else {
         // User Presets: Read from RAM cache (zero I2C traffic)
-        strncpy(psMemCopy, user_preset_names[slot], 9);
-        psMemCopy[9] = '\0';
+        strncpy(psMemCopy, user_preset_names[slot], 12);
+        psMemCopy[12] = '\0';
         activePresetCategory = user_preset_categories[slot];
     }
 }

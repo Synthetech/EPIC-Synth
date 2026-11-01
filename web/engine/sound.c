@@ -927,7 +927,7 @@ __attribute__((cold, minsize)) void groove_samples_stop(void)
 void fm1_web_control(void)
 {
     groove_samples_poll();
-    groove_project_poll();
+    /* groove_project_poll() bypassed: BeepySynth manages its own presets without FM1 project collisions */
     groove_transfer_poll();
     groove_edit_poll();
     groove_screen_control();

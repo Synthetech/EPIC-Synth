@@ -1,4 +1,5 @@
-﻿#include "bpsynth_ui.h"
+#include <stdio.h>
+#include "bpsynth_ui.h"
 #include "default_eeprom.h"
 #include "main.h"
 #include "audio_engine.h"
@@ -33,8 +34,69 @@ void HAL_Delay(uint32_t ms) {
     sample_total_frames += ((uint64_t)ms * 44100ULL) / 1000ULL;
 }
 
-/* Virtual 64KB EEPROM for Presets */
-static uint8_t virtual_eeprom[65536];
+#include "user_presets_backup.h"
+
+#define BPSYNTH_EEPROM_FLASH_OFFSET 131072
+#define BPSYNTH_STORAGE_MAGIC 0x324e5345 /* "E2SN" - EPIC2 Synth Magic */
+
+static void init_default_user_presets(void) {
+    uint8_t *flash_mem = bpsynth_get_flash();
+    if (!flash_mem) return;
+
+    uint8_t *storage = flash_mem + BPSYNTH_EEPROM_FLASH_OFFSET;
+    uint32_t magic = 0;
+    memcpy(&magic, storage, 4);
+    if (magic == BPSYNTH_STORAGE_MAGIC) {
+        /* User presets already migrated and persisted! */
+        return;
+    }
+
+    magic = BPSYNTH_STORAGE_MAGIC;
+    memcpy(storage, &magic, 4);
+
+    /* Populate each preset from your exact 128 User Presets backup into the 512-byte struct */
+    for (int i = 0; i < TOTAL_PRESETS_PER_BANK; i++) {
+        SynthPreset p;
+        memset(&p, 0, sizeof(SynthPreset));
+
+        const uint8_t *orig = backup_user_presets[i];
+
+        // 1. Copy 9-char name and pad with spaces to 12 chars
+        char orig_name[10];
+        memcpy(orig_name, orig, 10);
+        orig_name[9] = '\0';
+        strncpy(p.name, orig_name, 12);
+        p.name[12] = '\0';
+        for (int k = strlen(p.name); k < 12; k++) p.name[k] = ' ';
+        p.category = orig[10];
+
+        // 2. Copy remaining 149 original sound parameters directly into p.engineMode..
+        uint8_t *p_params = &p.engineMode;
+        memcpy(p_params, &orig[11], 149);
+
+        // 3. Set clean neutral defaults for the new expansion parameters
+        p.flt2_cutoff = 127;
+        p.flt2_reso = 0;
+        p.flt2_type = 0;
+        p.flt_routing = 0;
+        p.flt_link = 0;
+        p.drive_amt = 0;
+        p.drive_curve = 0;
+        p.classic_playMode = (p.engineMode == 3) ? 1 : 0;
+        p.sub_wave = 0;
+        p.sub_oct = 0;
+        p.sub_vol = 0;
+        p.fm_depth = 0;
+        p.fm_env_mod = 0;
+        p.pwm_phase_mode = 0;
+
+        uint32_t addr = PRESET_EEPROM_BASE_ADDR + (PRESET_SIZE * i);
+        if (addr + sizeof(SynthPreset) <= 131072) {
+            memcpy(&storage[addr], &p, sizeof(SynthPreset));
+        }
+    }
+    bpsynth_dirty_flash();
+}
 
 HAL_StatusTypeDef HAL_I2C_IsDeviceReady(I2C_HandleTypeDef *hi2c, uint16_t DevAddress, uint32_t Trials, uint32_t Timeout) {
     (void)hi2c; (void)DevAddress; (void)Trials; (void)Timeout;
@@ -43,8 +105,12 @@ HAL_StatusTypeDef HAL_I2C_IsDeviceReady(I2C_HandleTypeDef *hi2c, uint16_t DevAdd
 
 HAL_StatusTypeDef HAL_I2C_Mem_Write(I2C_HandleTypeDef *hi2c, uint16_t DevAddress, uint16_t MemAddress, uint16_t MemAddSize, uint8_t *pData, uint16_t Size, uint32_t Timeout) {
     (void)hi2c; (void)DevAddress; (void)MemAddSize; (void)Timeout;
-    if (MemAddress + Size <= sizeof(virtual_eeprom)) {
-        memcpy(&virtual_eeprom[MemAddress], pData, Size);
+    uint8_t *flash_mem = bpsynth_get_flash();
+    if (!flash_mem) return HAL_ERROR;
+    if (MemAddress + Size <= 131072) {
+        memcpy(&flash_mem[BPSYNTH_EEPROM_FLASH_OFFSET + MemAddress], pData, Size);
+        /* Mark flash dirty so Simulator.js automatically syncs to localStorage! */
+        bpsynth_dirty_flash();
         return HAL_OK;
     }
     return HAL_ERROR;
@@ -52,8 +118,10 @@ HAL_StatusTypeDef HAL_I2C_Mem_Write(I2C_HandleTypeDef *hi2c, uint16_t DevAddress
 
 HAL_StatusTypeDef HAL_I2C_Mem_Read(I2C_HandleTypeDef *hi2c, uint16_t DevAddress, uint16_t MemAddress, uint16_t MemAddSize, uint8_t *pData, uint16_t Size, uint32_t Timeout) {
     (void)hi2c; (void)DevAddress; (void)MemAddSize; (void)Timeout;
-    if (MemAddress + Size <= sizeof(virtual_eeprom)) {
-        memcpy(pData, &virtual_eeprom[MemAddress], Size);
+    uint8_t *flash_mem = bpsynth_get_flash();
+    if (!flash_mem) return HAL_ERROR;
+    if (MemAddress + Size <= 131072) {
+        memcpy(pData, &flash_mem[BPSYNTH_EEPROM_FLASH_OFFSET + MemAddress], Size);
         return HAL_OK;
     }
     return HAL_ERROR;
@@ -162,17 +230,28 @@ void bpsynth_fm1_init(void) {
     fifo_tail = 0;
     fifo_count = 0;
     sample_total_frames = 0;
-    memcpy(virtual_eeprom, default_user_eeprom, sizeof(virtual_eeprom));
-    audio_engine_init();
+        audio_engine_init();
+    init_default_user_presets();
     check_eeprom();
     preset_init_cache();
 
-    activePresetBank = 0;
-    activePresetSlot = 0;
-    presetNum = 1;
-    SynthPreset p;
-    if (preset_load(0, 0, &p)) {
-        preset_apply_to_engine(&p);
+    uint8_t boot_bank = 0, boot_slot = 0;
+    if (preset_load_last_boot(&boot_bank, &boot_slot)) {
+        activePresetBank = boot_bank;
+        activePresetSlot = boot_slot;
+        presetNum = boot_slot + 1;
+        SynthPreset p;
+        if (preset_load(activePresetBank, activePresetSlot, &p)) {
+            preset_apply_to_engine(&p);
+        }
+    } else {
+        activePresetBank = 0;
+        activePresetSlot = 0;
+        presetNum = 1;
+        SynthPreset p;
+        if (preset_load(0, 0, &p)) {
+            preset_apply_to_engine(&p);
+        }
     }
 }
 

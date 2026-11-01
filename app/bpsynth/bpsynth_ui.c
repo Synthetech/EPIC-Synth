@@ -77,7 +77,7 @@ static uint8_t mw2_val = 64;
 /* Save / Rename / Copy Overlay State */
 static bool save_dialog_open = false;
 static bool save_confirm_prompt = false;
-static char save_name[12];
+static char save_name[13];
 static int  save_cursor = 0;
 static int  save_category = 1;
 static int  save_target_slot = 1;
@@ -382,8 +382,8 @@ void bpsynth_ui_button(unsigned button_idx, int is_down) {
             save_confirm_prompt = false;
             save_cursor = 0;
             save_target_slot = activePresetSlot + 1;
-            strncpy(save_name, psMemCopy, 9);
-            save_name[9] = '\0';
+            strncpy(save_name, psMemCopy, 12);
+            save_name[12] = '\0';
             save_category = (activePresetCategory < CAT_COUNT) ? activePresetCategory : CAT_INIT;
         } else if (!save_confirm_prompt) {
             save_confirm_prompt = true;
@@ -391,7 +391,7 @@ void bpsynth_ui_button(unsigned button_idx, int is_down) {
             /* Confirmed Save / Copy */
             SynthPreset sp;
             preset_read(activePresetBank, activePresetSlot, &sp);
-            strncpy(sp.name, save_name, 9);
+            strncpy(sp.name, save_name, 12);
             sp.name[9] = '\0';
             sp.category = (uint8_t)save_category;
             preset_save_user(save_target_slot - 1, &sp);
@@ -534,7 +534,7 @@ void bpsynth_ui_encoder(unsigned encoder_idx, int delta) {
                 break;
             }
             case 3: /* Knob 2 -> Move Cursor */
-                save_cursor = clamp_val(save_cursor + delta, 0, 8);
+                save_cursor = clamp_val(save_cursor + delta, 0, 11);
                 break;
             case 4: /* Knob 3 -> Change Category */
                 save_category = clamp_val(save_category + delta, 0, CAT_COUNT - 1);
@@ -2742,7 +2742,7 @@ void bpsynth_ui_render(void (*fill_fn)(unsigned x, unsigned y, unsigned w, unsig
         draw_text_11x18(20, 96, target_str, COL_LAVENDER, COL_PANEL);
 
         const char *existing_name = user_preset_names[save_target_slot - 1];
-        char clean_exist[12];
+        char clean_exist[13];
         strncpy(clean_exist, existing_name, 9);
         clean_exist[9] = '\0';
         int elen = (int)strlen(clean_exist);

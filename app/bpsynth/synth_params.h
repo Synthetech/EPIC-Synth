@@ -36,7 +36,7 @@ extern uint8_t eeprom_present;
 extern uint8_t eeprom_addr;
 extern I2C_HandleTypeDef* eeprom_h2c;
 
-extern char psMemCopy[10];
+extern char psMemCopy[13];
 extern char editBuf[10];
 
 extern int engineMode;
@@ -203,12 +203,12 @@ extern const char* category_names[CAT_COUNT];
 #define EEPROM_LAST_PRESET_ADDR     0x0028  // 4 bytes: Magic(0xA5), Bank(0..1), Slot(0..127), Checksum
 #define EEPROM_LAST_PRESET_MAGIC    0xA5
 #define PRESET_EEPROM_BASE_ADDR     0x0100  // 0x0100..0x50FF (128 User Presets @ 160 bytes = 20,480 bytes)
-#define PRESET_SIZE                 160     // Exactly 160 bytes per preset block
+#define PRESET_SIZE                 512     // Exactly 160 bytes per preset block
 #define TOTAL_PRESETS_PER_BANK      128     // 128 Factory + 128 User
 
 #pragma pack(push, 1)
 typedef struct {
-    char name[10];              // 10 bytes (9 ASCII + null terminator)
+    char name[13];              // 13 bytes (12 ASCII + null terminator)
     uint8_t category;           // 1 byte (0..9)
     
     // Engine & Oscillators (23 bytes)
@@ -356,7 +356,37 @@ typedef struct {
     uint8_t  seq_loopMode;    // 1 byte: 0=Fwd, 1=Rev, 2=Bnce, 3=Brwn
     uint8_t  seq_scaleIdx;    // 1 byte: 0..8 (scale quantization)
     uint8_t  seq_beatLoop;    // 1 byte: 0=ALL, 1=B1, 2=B2, 3=B3, 4=B4, 5=1-2, 6=3-4, 7=1,3, 8=2,4, 9=1,4
-    uint8_t  reserved[8];     // 8 bytes: remaining expansion (16+2+1+1+1+1+1+1+8 = 32 bytes)
+    uint8_t  reserved[8];     // 8 bytes (original legacy reserved)
+
+    /* Phase 2: Dual Filters & Pre-Drive (7 bytes) */
+    uint8_t  flt2_cutoff;
+    uint8_t  flt2_reso;
+    uint8_t  flt2_type;
+    uint8_t  flt_routing;     // 0=Serial, 1=Parallel
+    uint8_t  flt_link;        // 0=Off, 1=On
+    uint8_t  drive_amt;
+    uint8_t  drive_curve;     // 0=Off, 1=Soft Tanh, 2=Diode, 3=Sine
+
+    /* Phase 3: Classic Mode Oscillator Enhancements (12 bytes) */
+    uint8_t  classic_playMode;// 0=Poly, 1=Mono
+    uint8_t  sub_wave;        // 0=Square, 1=Triangle
+    uint8_t  sub_oct;         // 0=-1 Oct, 1=-2 Oct
+    uint8_t  sub_vol;         // 0..127
+    uint8_t  fm_depth;        // 0..127
+    int8_t   fm_env_mod;      // -64..+63
+    uint8_t  pwm_phase_mode;  // 0=Free, 1=0deg, 2=90deg, 3=180deg, 4=270deg
+    uint8_t  analog_drift;    // 0..127
+    uint8_t  mono_osc3_wave;  // In Mono: 3rd VCO wave
+    int8_t   mono_osc3_tune;  // In Mono: 3rd VCO semitone
+    uint8_t  mono_osc3_detune;// In Mono: 3rd VCO detune
+    uint8_t  mono_osc3_level; // In Mono: 3rd VCO level
+
+    /* Phase 4: Expressive Sequencer & Gater Expansion (64 bytes) */
+    uint8_t  seq_velocities[32]; // 32 steps per-step accent velocity
+    uint8_t  gater_lengths[32];  // 32 steps per-step gate length
+
+    /* Remaining headroom padding to reach exactly 512 bytes */
+    uint8_t  reserved_expansion[266];
 } SynthPreset;
 #pragma pack(pop)
 
@@ -380,13 +410,13 @@ extern const char* seq_beat_loop_names[SEQ_BL_COUNT];
 
 /* Bank 0 = Factory (Flash), Bank 1 = User (EEPROM) */
 extern const SynthPreset factory_presets[TOTAL_PRESETS_PER_BANK];
-extern char user_preset_names[TOTAL_PRESETS_PER_BANK][10];
+extern char user_preset_names[TOTAL_PRESETS_PER_BANK][13];
 extern uint8_t user_preset_categories[TOTAL_PRESETS_PER_BANK];
 extern uint8_t activePresetBank;
 extern uint8_t activePresetSlot;
 extern uint8_t activePresetCategory;
 extern uint8_t targetUserSlot;
-extern char targetSlotName[10];
+extern char targetSlotName[13];
 extern uint32_t save_toast_until;
 extern uint32_t load_toast_until;
 
@@ -402,6 +432,7 @@ void update_target_slot_preview(uint8_t slot);
 void getEEprmPS(int pNum);
 void saveEEprmPS(int pNum, const char* name);
 void preset_schedule_last_loaded_save(uint8_t bank, uint8_t slot);
+void preset_save_last_loaded_immediate(uint8_t bank, uint8_t slot);
 bool preset_load_last_boot(uint8_t* out_bank, uint8_t* out_slot);
 void preset_service_auto_save(uint32_t now);
 

@@ -15,4 +15,7 @@ void bpsynth_fm1_panic(void);
 
 #include <stdbool.h>
 bool bpsynth_ui_is_save_open(void);
+uint8_t *bpsynth_get_flash(void);
+void bpsynth_dirty_flash(void);
+
 #endif

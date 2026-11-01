@@ -351,6 +351,9 @@ EXPORT("sim_pixels") const uint16_t *sim_pixels(void) { return pixels; }
 EXPORT("sim_frame_revision") uint32_t sim_frame_revision(void) { return frame_revision; }
 EXPORT("sim_frame_changes") unsigned sim_frame_changes(void)
 { unsigned dirty = frame_dirty; frame_dirty = 0; return dirty; }
+uint8_t *bpsynth_get_flash(void) { return flash; }
+void bpsynth_dirty_flash(void) { ++flash_revision; }
+
 EXPORT("sim_flash") uint8_t *sim_flash(void) { return flash; }
 EXPORT("sim_flash_revision") uint32_t sim_flash_revision(void) { return flash_revision; }
 EXPORT("sim_file") uint8_t *sim_file(void) { return file_buffer; }
