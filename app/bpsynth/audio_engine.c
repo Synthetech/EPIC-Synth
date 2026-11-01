@@ -924,17 +924,10 @@ static inline int get_engine_max_voices(void) {
         // Classic Poly: 4 voices
         return 4;
     }
-    if (engineMode == 2) {
-        if (flt_type == 0) {
-            if (poly2_wave1 == 1 && poly2_wave2 == 1) return 7;
-            return 8;
-        } else if (flt_type == 3 || flt_type == 4) {
-            return 6;
-        } else {
-            return 4;
-        }
+    if (engineMode == 2 || engineMode == 4) {
+        // 4-OP FM: 6 voices
+        return 6;
     }
-    if (engineMode == 4) return 6; // 4-OP FM: 6 voices
     return 4;
 }
 

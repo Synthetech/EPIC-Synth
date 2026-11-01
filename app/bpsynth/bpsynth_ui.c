@@ -587,7 +587,7 @@ void bpsynth_ui_encoder(unsigned encoder_idx, int delta) {
         } else if (current_page == BPSYNTH_PAGE_FILTER) {
             if (filter_tab == 0) {
                 /* Change Filter 1 Type */
-                if (engineMode == 4) {
+                if (engineMode == 2) {
                     if (delta > 0) {
                         if (flt_type == 0) flt_type = 3;
                         else if (flt_type == 3) flt_type = 4;
@@ -835,7 +835,6 @@ void bpsynth_ui_encoder(unsigned encoder_idx, int delta) {
                         break;
                     case 5:
                         portamento = clamp_val(portamento + delta * 2, 0, 127);
-                        trigger_popup(POPUP_SLIDER, "GLIDE / PORTA", "", portamento);
                         break;
                 }
             } else if (engine_tab == 1) { /* Tab 2: PWM */
@@ -866,28 +865,24 @@ void bpsynth_ui_encoder(unsigned encoder_idx, int delta) {
                     case 2:
                         if (classic_playMode == 0) {
                             poly2_off1 = clamp_val(poly2_off1 + delta, -24, 24);
-                            trigger_popup(POPUP_SLIDER, "OSC 1 TUNE", "", poly2_off1 + 24);
                         } else {
                             mono_tune1 = clamp_val(mono_tune1 + delta, -24, 24);
-                            trigger_popup(POPUP_SLIDER, "OSC 1 TUNE", "", mono_tune1 + 24);
                         }
                         break;
                     case 3:
                         if (classic_playMode == 0) {
                             poly2_off2 = clamp_val(poly2_off2 + delta, -24, 24);
-                            trigger_popup(POPUP_SLIDER, "OSC 2 TUNE", "", poly2_off2 + 24);
                         } else {
                             mono_tune2 = clamp_val(mono_tune2 + delta, -24, 24);
-                            trigger_popup(POPUP_SLIDER, "OSC 2 TUNE", "", mono_tune2 + 24);
                         }
                         break;
                     case 4:
-                        mono_sync = !mono_sync;
-                        trigger_popup(POPUP_SYNC, mono_sync ? "HARD SYNC ON" : "HARD SYNC OFF", "OSC 1 -> OSC 2", mono_sync);
+                        // Rotary switch: CW turns ON, CCW turns OFF
+                        if (delta > 0) mono_sync = 1;
+                        else if (delta < 0) mono_sync = 0;
                         break;
                     case 5:
                         mono_pdp = step_signed_bipolar(mono_pdp, delta, -63, 63);
-                        trigger_popup(POPUP_SYNC, "SYNC EG DEPTH", "FILTER EG SWEEP", mono_pdp + 64);
                         break;
                 }
             } else if (engine_tab == 3) { /* Tab 4: SUB-OSC / OSC 3 & VOICE MODE */
@@ -895,7 +890,6 @@ void bpsynth_ui_encoder(unsigned encoder_idx, int delta) {
                     case 2:
                         if (classic_playMode == 0) {
                             sub_vol = clamp_val((int)sub_vol + delta * 2, 0, 127);
-                            trigger_popup(POPUP_SLIDER, "SUB-OSC LEVEL", "", sub_vol);
                         } else {
                             mono_osc3_wave = clamp_val(mono_osc3_wave + delta, 0, 3);
                             mono_wave3 = mono_osc3_wave;
@@ -905,40 +899,37 @@ void bpsynth_ui_encoder(unsigned encoder_idx, int delta) {
                     case 3:
                         if (classic_playMode == 0) {
                             sub_wave = clamp_val(sub_wave + delta, 0, 1);
-                            trigger_popup(POPUP_NONE, sub_wave_names[sub_wave % 2], "SUB WAVEFORM", sub_wave);
                         } else {
                             mono_osc3_tune = clamp_val(mono_osc3_tune + delta, -24, 24);
-                            trigger_popup(POPUP_SLIDER, "OSC 3 TUNE", "", mono_osc3_tune + 24);
                         }
                         break;
                     case 4:
                         if (classic_playMode == 0) {
                             sub_oct = clamp_val(sub_oct + delta, 0, 1);
-                            trigger_popup(POPUP_NONE, sub_oct_names[sub_oct % 2], "SUB OCTAVE", sub_oct);
                         } else {
                             mono_osc3_level = clamp_val((int)mono_osc3_level + delta * 2, 0, 127);
-                            trigger_popup(POPUP_SLIDER, "OSC 3 LEVEL", "", mono_osc3_level);
                         }
                         break;
-                    case 5: /* Knob 4: Voice Mode Toggle (POLY <-> MONO) */
-                        classic_playMode = !classic_playMode;
-                        audio_all_notes_off();
-                        trigger_popup(POPUP_NONE, (classic_playMode == 1) ? "MODE: MONO" : "MODE: POLY", "VOICE ALLOCATION", classic_playMode);
+                    case 5: /* Knob 4: Voice Mode Toggle (POLY <-> MONO): CW=MONO, CCW=POLY */
+                        if (delta > 0 && classic_playMode == 0) {
+                            classic_playMode = 1;
+                            audio_all_notes_off();
+                        } else if (delta < 0 && classic_playMode == 1) {
+                            classic_playMode = 0;
+                            audio_all_notes_off();
+                        }
                         break;
                 }
             } else if (engine_tab == 4) { /* Tab 5: CROSS-FM & ANALOG DRIFT */
                 switch (encoder_idx) {
                     case 2:
                         fm_depth = clamp_val((int)fm_depth + delta * 2, 0, 127);
-                        trigger_popup(POPUP_SLIDER, "CROSS-FM DEPTH", "OSC 2 -> OSC 1", fm_depth);
                         break;
                     case 3:
                         fm_env_mod = step_signed_bipolar(fm_env_mod, delta, -64, 63);
-                        trigger_popup(POPUP_SLIDER, "FM EG MOD", "FILTER EG -> FM", fm_env_mod + 64);
                         break;
                     case 4:
                         analog_drift = clamp_val((int)analog_drift + delta * 2, 0, 127);
-                        trigger_popup(POPUP_SLIDER, "ANALOG DRIFT", "PITCH DRIFT", analog_drift);
                         break;
                     case 5:
                         if (classic_playMode == 0) {
@@ -951,40 +942,7 @@ void bpsynth_ui_encoder(unsigned encoder_idx, int delta) {
                         break;
                 }
             }
-        } else if (engineMode == 1) { /* POLY-1 */
-            if (engine_tab == 0) {
-                switch (encoder_idx) {
-                    case 2:
-                        poly1_wave1 = clamp_val(poly1_wave1 + delta, 0, 3);
-                        trigger_popup(POPUP_WAVE, "OSC 1 WAVE", get_wave_name(poly1_wave1), poly1_wave1);
-                        break;
-                    case 3:
-                        poly1_off1 = clamp_val(poly1_off1 + delta, -24, 24);
-                        break;
-                    case 4:
-                        portamento = clamp_val(portamento + delta * 2, 0, 127);
-                        break;
-                }
-            } else if (engine_tab == 1) {
-                switch (encoder_idx) {
-                    case 2:
-                        pwm_wav = clamp_val(pwm_wav + delta * 2, 0, 127);
-                        trigger_popup(POPUP_PWM, "PW SHAPE", get_pwm_mode_sub(0), pwm_wav);
-                        break;
-                    case 3:
-                        if (pwm_wav == 0) {
-                            pwm_depth = clamp_val(pwm_depth + delta * 2, 0, 127);
-                            trigger_popup(POPUP_PWM, "PW DEPTH", get_pwm_mode_sub(0), pwm_depth);
-                        }
-                        break;
-                    case 4:
-                        if (pwm_wav == 0 && pwm_depth > 0) {
-                            pwm_rate = clamp_val(pwm_rate + delta * 2, 0, 127);
-                            trigger_popup(POPUP_PWM, "PW LFO RATE", get_pwm_mode_sub(1), pwm_rate);
-                        }
-                        break;
-                }
-            }
+
         } else if (engineMode == 0) { /* SUPER OSC */
             if (engine_tab == 0) {
                 switch (encoder_idx) {
@@ -1020,12 +978,11 @@ void bpsynth_ui_encoder(unsigned encoder_idx, int delta) {
                         break;
                 }
             }
-        } else if (engineMode == 4) { /* 4-OP FM */
+        } else if (engineMode == 2) { /* 4-OP FM */
             if (engine_tab == 0) {
                 switch (encoder_idx) {
                     case 2:
                         fm_template = clamp_val(fm_template + delta, 0, 5);
-                        trigger_popup(POPUP_NONE, "FM TEMPLATE", get_fm_template_name(fm_template), fm_template);
                         break;
                     case 3:
                         fm_index = clamp_val(fm_index + delta * 2, 0, 127);
@@ -3292,7 +3249,7 @@ void bpsynth_ui_render(void (*fill_fn)(unsigned x, unsigned y, unsigned w, unsig
             draw_text(12, 32, tab_info, 1, COL_ACCENT, COL_BG);
 
             /* Mode indicator next to Tab indicator on Tab 1 */
-            if (engine_tab == 1 && engineMode != 4) {
+            if (engine_tab == 1 && engineMode != 2) {
                 const char *mode_badge = (pwm_wav > 0) ? "[MANUAL SHAPE]" : ((pwm_depth > 0) ? "[LFO PWM]" : "[EG FOLLOW]");
                 uint16_t mode_badge_col = (pwm_wav > 0) ? COL_AMBER : ((pwm_depth > 0) ? COL_ACCENT : COL_LAVENDER);
                 draw_text(76, 32, mode_badge, 1, mode_badge_col, COL_BG);
@@ -3300,7 +3257,7 @@ void bpsynth_ui_render(void (*fill_fn)(unsigned x, unsigned y, unsigned w, unsig
         }
 
         /* Active Popup */
-        if (now < popup_until && active_popup != POPUP_NONE) {
+        if (now < popup_until && (active_popup == POPUP_PWM || active_popup == POPUP_WAVE || active_popup == POPUP_DETUNE || active_popup == POPUP_SPREAD)) {
             if (active_popup == POPUP_PWM) {
                 bool is_rate = (strcmp(popup_title, "PW LFO RATE") == 0);
                 if (is_rate) {
@@ -3429,23 +3386,7 @@ void bpsynth_ui_render(void (*fill_fn)(unsigned x, unsigned y, unsigned w, unsig
                     int det = (classic_playMode == 0) ? poly2_detune : mono_detune;
                     draw_slider(183, 55, 54, 40, "DETUNE", det, 0, 127, false, 0);
                 }
-            } else if (engineMode == 1) { /* POLY-1 */
-                if (engine_tab == 0) {
-                    draw_slider(6,   55, 54, 40, "OSC 1", poly1_wave1, 0, 3, false, get_wave_name(poly1_wave1));
-                    draw_slider(65,  55, 54, 40, "OSC1 T", poly1_off1, -24, 24, false, 0);
-                    draw_slider(124, 55, 54, 40, "GLIDE", portamento, 0, 127, false, 0);
-                    draw_slider(183, 55, 54, 40, "---", 0, 0, 0, true, "UNUSED");
-                } else if (engine_tab == 1) {
-                    bool has_p = false, has_w = false;
-                    get_engine_pwm_targets(&has_p, &has_w);
-                    bool no_pulse = (!has_p && !has_w);
-                    bool eg_follow = (pwm_wav == 0 && pwm_depth == 0);
-                    bool manual = (pwm_wav > 0);
-                    draw_slider(6,   55, 54, 40, "PW SHP", pwm_wav, 0, 127, no_pulse, no_pulse ? "NO PULSE" : 0);
-                    draw_slider(65,  55, 54, 40, "PW DP", pwm_depth, 0, 127, no_pulse || manual, manual ? "MANUAL" : (eg_follow ? "EG MOD" : 0));
-                    draw_slider(124, 55, 54, 40, "PW RAT", pwm_rate, 0, 127, no_pulse || manual || eg_follow, (manual || eg_follow) ? "OFF" : 0);
-                    draw_mode_card(183, 55, 54, 40, "PW MODE", manual ? "SHAPE" : (eg_follow ? "EG FOLW" : "PWM LFO"), manual ? COL_AMBER : (eg_follow ? COL_LAVENDER : COL_ACCENT));
-                }
+
             } else if (engineMode == 0) { /* SUPER OSC */
                 if (engine_tab == 0) {
                     draw_slider(6,   55, 54, 40, "WAVE", super_wave, 0, 2, false, get_super_wave_name(super_wave));
@@ -3463,7 +3404,7 @@ void bpsynth_ui_render(void (*fill_fn)(unsigned x, unsigned y, unsigned w, unsig
                     draw_slider(124, 55, 54, 40, "PW RAT", pwm_rate, 0, 127, no_pulse || manual || eg_follow, (manual || eg_follow) ? "OFF" : 0);
                     draw_mode_card(183, 55, 54, 40, "PW MODE", manual ? "SHAPE" : (eg_follow ? "EG FOLW" : "PWM LFO"), manual ? COL_AMBER : (eg_follow ? COL_LAVENDER : COL_ACCENT));
                 }
-            } else if (engineMode == 4) { /* 4-OP FM */
+            } else if (engineMode == 2) { /* 4-OP FM */
                 if (engine_tab == 0) {
                     draw_slider(6,   55, 54, 40, "TEMPL", fm_template, 0, 5, false, get_fm_template_name(fm_template));
                     draw_slider(65,  55, 54, 40, "INDEX", fm_index, 0, 127, false, 0);
