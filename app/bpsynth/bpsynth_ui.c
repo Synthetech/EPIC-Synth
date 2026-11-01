@@ -1022,19 +1022,53 @@ void bpsynth_ui_encoder(unsigned encoder_idx, int delta) {
                 case 4: /* Knob 3: EG Depth */
                     flt_eg_depth = step_signed_bipolar(flt_eg_depth, delta, -63, 63);
                     break;
-                case 5: /* Knob 4: Velocity Sensitivity */
-                    flt_vel = clamp_val((int)flt_vel + delta * 2, 0, 127);
+                case 5: /* Knob 4: Filter Link (Toggle 0/1) */
+                    flt_link = clamp_val(flt_link + delta, 0, 1);
+                    trigger_popup(POPUP_NONE, flt_links[flt_link], "FILTER LINK", flt_link);
                     break;
             }
         } else if (filter_tab == 1) {
             switch (encoder_idx) {
-                case 2: /* Knob 1: Keytrack ON/OFF (CW = ON, CCW = OFF) */
+                case 2: /* Knob 1: Cutoff 2 (or Spread if linked) */
+                    flt2_cutoff = clamp_val((int)flt2_cutoff + delta * 2, 0, 127);
+                    break;
+                case 3: /* Knob 2: Resonance 2 */
+                    flt2_reso = clamp_val((int)flt2_reso + delta * 2, 0, 127);
+                    break;
+                case 4: /* Knob 3: Filter 2 Type (0=OFF, 1=LP12, 2=HP12, 3=BP12, 4=NOTCH) */
+                    flt2_type = clamp_val(flt2_type + delta, 0, 4);
+                    trigger_popup(POPUP_NONE, flt2_types[flt2_type], "FLT 2 TYPE", flt2_type);
+                    break;
+                case 5: /* Knob 4: Routing (0=Serial, 1=Parallel) */
+                    flt_routing = clamp_val(flt_routing + delta, 0, 1);
+                    trigger_popup(POPUP_NONE, flt_routings[flt_routing], "ROUTING", flt_routing);
+                    break;
+            }
+        } else if (filter_tab == 2) {
+            switch (encoder_idx) {
+                case 2: /* Knob 1: Drive Amount */
+                    drive_amt = clamp_val((int)drive_amt + delta * 2, 0, 127);
+                    break;
+                case 3: /* Knob 2: Drive Curve (0=OFF, 1=TANH, 2=DIODE, 3=SINE) */
+                    drive_curve = clamp_val(drive_curve + delta, 0, 3);
+                    trigger_popup(POPUP_NONE, drive_curves[drive_curve], "DRIVE CURVE", drive_curve);
+                    break;
+                case 4: /* Knob 3: FLT 1 Cutoff (Quick Access) */
+                    flt_cutoff = clamp_val((int)flt_cutoff + delta * 2, 0, 127);
+                    break;
+                case 5: /* Knob 4: FLT 2 Cutoff (Quick Access) */
+                    flt2_cutoff = clamp_val((int)flt2_cutoff + delta * 2, 0, 127);
+                    break;
+            }
+        } else if (filter_tab == 3) {
+            switch (encoder_idx) {
+                case 2: /* Knob 1: Keytrack ON/OFF */
                     key_trk_sw = (delta > 0) ? 1 : 0;
                     break;
                 case 3: /* Knob 2: Depth (0..127) */
                     key_trk_dep = clamp_val((int)key_trk_dep + delta * 2, 0, 127);
                     break;
-                case 4: /* Knob 3: Curve (-64..0..+64, stored as 0..128) */
+                case 4: /* Knob 3: Curve (-64..0..+64) */
                     {
                         int cur_curve = (int)key_trk_exp - 64;
                         cur_curve = step_signed_bipolar(cur_curve, delta, -64, 64);
@@ -1045,7 +1079,7 @@ void bpsynth_ui_encoder(unsigned encoder_idx, int delta) {
                     flt_cutoff = clamp_val((int)flt_cutoff + delta * 2, 0, 127);
                     break;
             }
-        } else if (filter_tab == 2) {
+        } else if (filter_tab == 4) {
             switch (encoder_idx) {
                 case 2: /* Knob 1: Attack */
                     flt_atk = clamp_val((int)flt_atk + delta * 2, 0, 127);
