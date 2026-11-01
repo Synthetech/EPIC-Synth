@@ -37,7 +37,7 @@ void HAL_Delay(uint32_t ms) {
 #include "user_presets_backup.h"
 
 #define BPSYNTH_EEPROM_FLASH_OFFSET 131072
-#define BPSYNTH_STORAGE_MAGIC 0x33534e45 /* "E2S3" - EPIC2 Synth Magic V3 */
+#define BPSYNTH_STORAGE_MAGIC 0x34534e45 /* "E2S4" - EPIC2 Synth Magic V4 */
 
 static void init_default_user_presets(void) {
     uint8_t *flash_mem = bpsynth_get_flash();
@@ -101,10 +101,15 @@ static void init_default_user_presets(void) {
         if (ptn != 0) {
             for (int s = 0; s < 16; s++) {
                 bool on = (ptn & (1 << (15 - s))) != 0;
-                p.seq_velocities[s] = on ? 3 : 0;
-                p.gater_lengths[s] = 1; /* 50% gate */
+                if (on) {
+                    p.seq_velocities[s] = 3; /* ACCENT full volume */
+                    p.gater_lengths[s] = 3;  /* 100% full length / TIE into next step */
+                } else {
+                    p.seq_velocities[s] = 0; /* OFF */
+                    p.gater_lengths[s] = 1;  /* 50% default */
+                }
                 p.seq_velocities[s + 16] = p.seq_velocities[s];
-                p.gater_lengths[s + 16] = 1;
+                p.gater_lengths[s + 16] = p.gater_lengths[s];
             }
         }
         p.seq_range = 16;

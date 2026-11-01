@@ -2968,9 +2968,12 @@ static void render_gater_grid(unsigned x, unsigned y, unsigned w, unsigned h) {
 
             draw_fill(cx + 1, cy + 30 - bh, bw, bh, col_bar);
 
-            // TIE bridge
+            // TIE bridge: seamlessly connects to next step if next step is ALSO active!
             if (len_lvl == 3 && col < 15 && (step + 1 < gater_active_steps)) {
-                draw_fill(cx + 12, cy + 30 - bh, 2, bh, col_bar);
+                uint8_t next_vol = gater_step_vol[(step + 1) & 31] & 3;
+                if (next_vol > 0) {
+                    draw_fill(cx + 12, cy + 30 - bh, 3, bh, col_bar);
+                }
             }
         }
 

@@ -756,10 +756,15 @@ void preset_apply_to_engine(const SynthPreset* p) {
             if (ptn != 0) {
                 for (int i = 0; i < 16; i++) {
                     bool on = (ptn & (1 << (15 - i))) != 0;
-                    gater_step_vol[i] = on ? 3 : 0;
-                    gater_step_len[i] = 1;
+                    if (on) {
+                        gater_step_vol[i] = 3; /* ACCENT full volume */
+                        gater_step_len[i] = 3;  /* 100% full length / TIE */
+                    } else {
+                        gater_step_vol[i] = 0; /* OFF */
+                        gater_step_len[i] = 1;  /* 50% */
+                    }
                     gater_step_vol[i + 16] = gater_step_vol[i];
-                    gater_step_len[i + 16] = 1;
+                    gater_step_len[i + 16] = gater_step_len[i];
                 }
             } else {
                 load_gater_template(0);
