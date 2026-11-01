@@ -922,15 +922,9 @@ void bpsynth_ui_encoder(unsigned encoder_idx, int delta) {
                         }
                         break;
                     case 5: /* Knob 4: Voice Mode Toggle (POLY <-> MONO) */
-                        if (classic_playMode == 0) {
-                            engineMode = 3;
-                            classic_playMode = 1;
-                        } else {
-                            engineMode = 2;
-                            classic_playMode = 0;
-                        }
+                        classic_playMode = !classic_playMode;
                         audio_all_notes_off();
-                        trigger_popup(POPUP_NONE, (engineMode == 3) ? "MODE: MONO" : "MODE: POLY", "VOICE ALLOCATION", (engineMode == 3));
+                        trigger_popup(POPUP_NONE, (classic_playMode == 1) ? "MODE: MONO" : "MODE: POLY", "VOICE ALLOCATION", classic_playMode);
                         break;
                 }
             } else if (engine_tab == 4) { /* Tab 5: CROSS-FM & ANALOG DRIFT */
@@ -3275,7 +3269,7 @@ void bpsynth_ui_render(void (*fill_fn)(unsigned x, unsigned y, unsigned w, unsig
         if (engineMode == 1) {
             draw_fill(10, 28, 220, 16, COL_PANEL);
             draw_fill(10, 44, 220, 1, COL_BORDER);
-            const char* etabs[] = {"1.OSC", "2.PWM", "3.SYNC", (engineMode == 2) ? "4.SUB" : "4.VCO3", "5.MOD"};
+            const char* etabs[] = {"1.OSC", "2.PWM", "3.SYNC", (classic_playMode == 0) ? "4.SUB" : "4.VCO3", "5.MOD"};
             for (int t = 0; t < 5; t++) {
                 unsigned tx = 12 + t * 43;
                 bool active = (engine_tab == t);
