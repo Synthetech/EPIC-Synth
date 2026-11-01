@@ -86,12 +86,12 @@ static const char preset_charset[] =
     "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
     "abcdefghijklmnopqrstuvwxyz"
     "0123456789"
-    " -_./+#:!?()&*";
+    " -_./+#:!?()&*{}[];,$%=~<>@\"'^|\\";
 #define CHARSET_UPPER_START 0
 #define CHARSET_LOWER_START 26
 #define CHARSET_NUM_START   52
 #define CHARSET_SYM_START   62
-#define CHARSET_LEN         76
+#define CHARSET_LEN         (int)(sizeof(preset_charset) - 1)
 
 static int char_to_charset_idx(char c) {
     for (int i = 0; i < CHARSET_LEN; i++) {
