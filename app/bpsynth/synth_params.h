@@ -120,6 +120,24 @@ extern const char* flt_routings[];
 extern const char* flt_links[];
 extern const char* drive_curves[];
 
+/* Phase 3: Classic Mode Globals */
+extern int classic_playMode;
+extern int sub_wave;
+extern int sub_oct;
+extern int sub_vol;
+extern int fm_depth;
+extern int fm_env_mod;
+extern int pwm_phase_mode;
+extern int analog_drift;
+extern int mono_osc3_wave;
+extern int mono_osc3_tune;
+extern int mono_osc3_detune;
+extern int mono_osc3_level;
+
+extern const char* sub_wave_names[];
+extern const char* sub_oct_names[];
+extern const char* pwm_phase_names[];
+
 extern int flt_lfo_atk;
 extern int flt_lfo_sus;
 extern int flt_lfo_rel;

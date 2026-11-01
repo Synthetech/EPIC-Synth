@@ -63,6 +63,24 @@ int mono_tune1 = 0;
 int mono_tune2 = 0;
 int mono_pdp = 0;
 
+/* Phase 3: Classic Mode Globals */
+int classic_playMode = 0; // 0=Poly, 1=Mono
+int sub_wave = 0;         // 0=Square, 1=Triangle
+int sub_oct = 0;          // 0=-1 Oct, 1=-2 Oct
+int sub_vol = 0;          // 0..127
+int fm_depth = 0;         // 0..127
+int fm_env_mod = 0;       // -64..+63
+int pwm_phase_mode = 0;   // 0=Free, 1=0 deg, 2=90 deg, 3=180 deg, 4=270 deg
+int analog_drift = 0;     // 0..127
+int mono_osc3_wave = 0;   // 0..3
+int mono_osc3_tune = 0;   // -24..+24
+int mono_osc3_detune = 0; // -64..+63
+int mono_osc3_level = 0;  // 0..127
+
+const char* sub_wave_names[] = { "SQUARE", "TRIANGLE" };
+const char* sub_oct_names[] = { "-1 OCT", "-2 OCT" };
+const char* pwm_phase_names[] = { "FREE", "0 DEG", "90 DEG", "180 DEG", "270 DEG" };
+
 int amp_velocity = 64;
 int amp_volume = 100;
 int amp_lfo_depth = 0;
@@ -438,6 +456,20 @@ void preset_serialize_from_engine(SynthPreset* p, const char* name, uint8_t cate
     p->drive_amt     = (uint8_t)drive_amt;
     p->drive_curve   = (uint8_t)drive_curve;
 
+    /* Phase 3: Classic Mode Oscillator Enhancements */
+    p->classic_playMode = (uint8_t)classic_playMode;
+    p->sub_wave         = (uint8_t)sub_wave;
+    p->sub_oct          = (uint8_t)sub_oct;
+    p->sub_vol          = (uint8_t)sub_vol;
+    p->fm_depth         = (uint8_t)fm_depth;
+    p->fm_env_mod       = (int8_t)fm_env_mod;
+    p->pwm_phase_mode   = (uint8_t)pwm_phase_mode;
+    p->analog_drift     = (uint8_t)analog_drift;
+    p->mono_osc3_wave   = (uint8_t)mono_osc3_wave;
+    p->mono_osc3_tune   = (int8_t)mono_osc3_tune;
+    p->mono_osc3_detune = (uint8_t)mono_osc3_detune;
+    p->mono_osc3_level  = (uint8_t)mono_osc3_level;
+
     // Effects
     p->DelaySw_LCD    = DelaySw_LCD;
     p->DelayMode_LCD  = DelayMode_LCD;
@@ -604,6 +636,20 @@ void preset_apply_to_engine(const SynthPreset* p) {
     flt_link      = (p->flt_link <= 1) ? p->flt_link : 0;
     drive_amt     = (p->drive_amt <= 127) ? p->drive_amt : 0;
     drive_curve   = (p->drive_curve <= 3) ? p->drive_curve : 0;
+
+    /* Phase 3: Classic Mode Oscillator Enhancements */
+    classic_playMode = (p->classic_playMode <= 1) ? p->classic_playMode : ((p->engineMode == 3) ? 1 : 0);
+    sub_wave         = (p->sub_wave <= 1) ? p->sub_wave : 0;
+    sub_oct          = (p->sub_oct <= 1) ? p->sub_oct : 0;
+    sub_vol          = (p->sub_vol <= 127) ? p->sub_vol : 0;
+    fm_depth         = (p->fm_depth <= 127) ? p->fm_depth : 0;
+    fm_env_mod       = (p->fm_env_mod >= -64 && p->fm_env_mod <= 63) ? p->fm_env_mod : 0;
+    pwm_phase_mode   = (p->pwm_phase_mode <= 4) ? p->pwm_phase_mode : 0;
+    analog_drift     = (p->analog_drift <= 127) ? p->analog_drift : 0;
+    mono_osc3_wave   = (p->mono_osc3_wave <= 4) ? p->mono_osc3_wave : p->mono_wave3;
+    mono_osc3_tune   = (p->mono_osc3_tune >= -24 && p->mono_osc3_tune <= 24) ? p->mono_osc3_tune : 0;
+    mono_osc3_detune = (p->mono_osc3_detune <= 127) ? p->mono_osc3_detune : p->mono_detune;
+    mono_osc3_level  = (p->mono_osc3_level <= 127 && p->mono_osc3_level > 0) ? p->mono_osc3_level : 127;
 
     DelaySw_LCD    = p->DelaySw_LCD;
     DelayMode_LCD  = p->DelayMode_LCD;
