@@ -37,7 +37,7 @@ void HAL_Delay(uint32_t ms) {
 #include "user_presets_backup.h"
 
 #define BPSYNTH_EEPROM_FLASH_OFFSET 131072
-#define BPSYNTH_STORAGE_MAGIC 0x32534e45 /* "E2S2" - EPIC2 Synth Magic V2 */
+#define BPSYNTH_STORAGE_MAGIC 0x33534e45 /* "E2S3" - EPIC2 Synth Magic V3 */
 
 static void init_default_user_presets(void) {
     uint8_t *flash_mem = bpsynth_get_flash();
@@ -92,6 +92,22 @@ static void init_default_user_presets(void) {
         p.fm_depth = 0;
         p.fm_env_mod = 0;
         p.pwm_phase_mode = 0;
+
+        /* Convert authentic 16-bit preset gaterPattern_LCD into seq_velocities and gater_lengths */
+        uint16_t ptn = p.gaterPattern_LCD;
+        if (ptn == 0 && p.gaterPtn_LCD < 8) {
+            ptn = GATER_PATTERNS[p.gaterPtn_LCD];
+        }
+        if (ptn != 0) {
+            for (int s = 0; s < 16; s++) {
+                bool on = (ptn & (1 << (15 - s))) != 0;
+                p.seq_velocities[s] = on ? 3 : 0;
+                p.gater_lengths[s] = 1; /* 50% gate */
+                p.seq_velocities[s + 16] = p.seq_velocities[s];
+                p.gater_lengths[s + 16] = 1;
+            }
+        }
+        p.seq_range = 16;
 
         uint32_t addr = PRESET_EEPROM_BASE_ADDR + (PRESET_SIZE * i);
         if (addr + sizeof(SynthPreset) <= 131072) {

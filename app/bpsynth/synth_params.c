@@ -531,7 +531,12 @@ void preset_serialize_from_engine(SynthPreset* p, const char* name, uint8_t cate
     // Gater (Pattern 1 is the dedicated patch slot)
     p->gaterSw_LCD       = gaterSw_LCD;
     p->gaterPtn_LCD      = 0;
-    p->gaterPattern_LCD  = customGaterPatterns[selectedGaterPatternIdx & 7];
+    uint16_t ptn_mask = 0;
+    for (int i = 0; i < 16; i++) {
+        if (gater_step_vol[i] > 0) ptn_mask |= (1 << (15 - i));
+    }
+    p->gaterPattern_LCD  = ptn_mask;
+    customGaterPatterns[0] = ptn_mask;
     p->gaterNoteSize_LCD = (gaterNoteSize_LCD <= 5) ? gaterNoteSize_LCD : 3;
     memcpy(p->seq_velocities, gater_step_vol, 32);
     memcpy(p->gater_lengths, gater_step_len, 32);
@@ -739,11 +744,26 @@ void preset_apply_to_engine(const SynthPreset* p) {
         for (int i = 0; i < 32; i++) {
             if (p->seq_velocities[i] != 0) { all_zero = false; break; }
         }
-        if (all_zero) {
-            load_gater_template(0);
-        } else {
+        if (!all_zero) {
             memcpy(gater_step_vol, p->seq_velocities, 32);
             memcpy(gater_step_len, p->gater_lengths, 32);
+        } else {
+            /* Decode authentic 16-bit preset pattern */
+            uint16_t ptn = p->gaterPattern_LCD;
+            if (ptn == 0 && p->gaterPtn_LCD < 8) {
+                ptn = GATER_PATTERNS[p->gaterPtn_LCD];
+            }
+            if (ptn != 0) {
+                for (int i = 0; i < 16; i++) {
+                    bool on = (ptn & (1 << (15 - i))) != 0;
+                    gater_step_vol[i] = on ? 3 : 0;
+                    gater_step_len[i] = 1;
+                    gater_step_vol[i + 16] = gater_step_vol[i];
+                    gater_step_len[i + 16] = 1;
+                }
+            } else {
+                load_gater_template(0);
+            }
         }
     }
     if (p->seq_range >= 1 && p->seq_range <= 32) {
