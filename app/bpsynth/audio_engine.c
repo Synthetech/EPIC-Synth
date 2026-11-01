@@ -1660,33 +1660,6 @@ void fill_audio_half(uint16_t* ptr, uint16_t samples) {
         if (current_duty > 0.95f) current_duty = 0.95f;
     }
 
-    // Dual/Triple Pulse decorrelation (block-rate):
-    // When multiple oscillators are set to Pulse, slightly decorrelate their duty cycles
-    // proportionally to (duty - 0.5) so they never lock into total binary phase cancellation
-    // or octave doubling. At 50% square wave (dev = 0), all oscillators remain exactly 50%.
-    float duty1 = current_duty;
-    float duty2 = current_duty;
-    float duty3 = current_duty;
-
-    if (engineMode == 1) {
-        if (classic_playMode == 0) {
-            if (poly2_wave1 == 1 && poly2_wave2 == 1) {
-                float dev = current_duty - 0.5f;
-                duty2 = 0.5f + dev * 0.60f;
-            }
-        } else {
-            if (mono_wave1 == 1 && mono_wave2 == 1) {
-                float dev = current_duty - 0.5f;
-                duty2 = 0.5f + dev * 0.60f;
-            }
-            int w3_check = (mono_osc3_wave <= 3) ? mono_osc3_wave : mono_wave3;
-            if (mono_wave1 == 1 && w3_check == 1) {
-                float dev = current_duty - 0.5f;
-                duty3 = 0.5f + dev * 0.80f;
-            }
-        }
-    }
-
     // --- Precompute Pitch & Detune Ratios (block-rate, ~88 Hz) ---
     float osc1_pitch_ratio = 1.0f;
     float osc2_pitch_ratio = 1.0f;
@@ -2198,10 +2171,10 @@ void fill_audio_half(uint16_t* ptr, uint16_t samples) {
                 if (engineMode == 1) {
                     if (classic_playMode == 0) {
                         // --- CLASSIC POLY: Osc 1, Osc 2, HardSync, Sub-Osc ---
-                        y2 = render_osc_fast(poly2_wave2, voices[v].phase2, voices[v].dt2, voices[v].inv_dt2, duty2, &noise_rng_seed);
+                        y2 = render_osc_fast(poly2_wave2, voices[v].phase2, voices[v].dt2, voices[v].inv_dt2, current_duty, &noise_rng_seed);
                         y2 = process_DCBlock(&voices[v].osc2_dcblock, y2);
 
-                        float y1 = render_osc_fast(poly2_wave1, voices[v].phase, voices[v].dt, voices[v].inv_dt, duty1, &noise_rng_seed);
+                        float y1 = render_osc_fast(poly2_wave1, voices[v].phase, voices[v].dt, voices[v].inv_dt, current_duty, &noise_rng_seed);
                         y1 = process_DCBlock(&voices[v].osc_dcblock, y1);
 
                         if (mono_sync == 1) {
@@ -2221,17 +2194,17 @@ void fill_audio_half(uint16_t* ptr, uint16_t samples) {
                         }
                     } else {
                         // --- CLASSIC MONO: 3-OSC Stack / HardSync (HQ 4-point PolyBLEP) ---
-                        y2 = render_osc_hq(mono_wave2, voices[v].phase2, voices[v].dt2, voices[v].inv_dt2, duty2, &noise_rng_seed);
+                        y2 = render_osc_hq(mono_wave2, voices[v].phase2, voices[v].dt2, voices[v].inv_dt2, current_duty, &noise_rng_seed);
                         y2 = process_DCBlock(&voices[v].osc2_dcblock, y2);
 
                         if (mono_sync == 1) {
                             osc_out = y2;
                         } else {
-                            float y1 = render_osc_hq(mono_wave1, voices[v].phase, voices[v].dt, voices[v].inv_dt, duty1, &noise_rng_seed);
+                            float y1 = render_osc_hq(mono_wave1, voices[v].phase, voices[v].dt, voices[v].inv_dt, current_duty, &noise_rng_seed);
                             y1 = process_DCBlock(&voices[v].osc_dcblock, y1);
 
                             int w3 = (mono_osc3_wave <= 3) ? mono_osc3_wave : mono_wave3;
-                            float y3 = render_osc_hq(w3, voices[v].phase3, voices[v].dt3, voices[v].inv_dt3, duty3, &noise_rng_seed);
+                            float y3 = render_osc_hq(w3, voices[v].phase3, voices[v].dt3, voices[v].inv_dt3, current_duty, &noise_rng_seed);
                             y3 = process_DCBlock(&voices[v].osc3_dcblock, y3);
                             float osc3_gain = (float)mono_osc3_level / 127.0f;
 
