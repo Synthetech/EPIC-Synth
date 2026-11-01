@@ -707,18 +707,23 @@ void bpsynth_ui_encoder(unsigned encoder_idx, int delta) {
         } else if (current_page == BPSYNTH_PAGE_FX) {
             if (fx_tab == 0) {
                 DelayMix_LCD = clamp_val((int)DelayMix_LCD + delta * 2, 0, 127);
+                if (DelayMix_LCD > 0) DelaySw_LCD = 1;
                 trigger_popup(POPUP_SLIDER, "DELAY WET MIX", "", DelayMix_LCD);
             } else if (fx_tab == 1) {
                 ReverbMix_LCD = clamp_val((int)ReverbMix_LCD + delta * 2, 0, 127);
+                if (ReverbMix_LCD > 0) ReverbSw_LCD = 1;
                 trigger_popup(POPUP_SLIDER, "REVERB WET MIX", "", ReverbMix_LCD);
             } else if (fx_tab == 2) {
                 ChorusMix_LCD = clamp_val((int)ChorusMix_LCD + delta * 2, 0, 127);
+                if (ChorusMix_LCD > 0) ChorusSw_LCD = 1;
                 trigger_popup(POPUP_SLIDER, "CHORUS WET MIX", "", ChorusMix_LCD);
             } else if (fx_tab == 3) {
                 PhaserMix_LCD = clamp_val((int)PhaserMix_LCD + delta * 2, 0, 127);
+                if (PhaserMix_LCD > 0) PhaserSw_LCD = 1;
                 trigger_popup(POPUP_SLIDER, "PHASER WET MIX", "", PhaserMix_LCD);
             } else if (fx_tab == 4) {
                 RingModMix_LCD = clamp_val((int)RingModMix_LCD + delta * 2, 0, 127);
+                if (RingModMix_LCD > 0) RingModSw_LCD = 1;
                 trigger_popup(POPUP_SLIDER, "RINGMOD WET MIX", "", RingModMix_LCD);
             }
         }
@@ -744,10 +749,20 @@ void bpsynth_ui_encoder(unsigned encoder_idx, int delta) {
                 }
             } else if (home_group == 2) { /* 3.FX & SPACE */
                 switch (encoder_idx) {
-                    case 2: ReverbMix_LCD   = clamp_val((int)ReverbMix_LCD + delta * 2, 0, 127); break;
-                    case 3: ReverbDecay_LCD = clamp_val((int)ReverbDecay_LCD + delta * 2, 0, 127); break;
-                    case 4: DelayMix_LCD    = clamp_val((int)DelayMix_LCD + delta * 2, 0, 127); break;
-                    case 5: DelayTime_LCD   = clamp_val((int)DelayTime_LCD + delta * 2, 0, 127); break;
+                    case 2:
+                        ReverbMix_LCD = clamp_val((int)ReverbMix_LCD + delta * 2, 0, 127);
+                        if (ReverbMix_LCD > 0) ReverbSw_LCD = 1;
+                        break;
+                    case 3:
+                        ReverbDecay_LCD = clamp_val((int)ReverbDecay_LCD + delta * 2, 0, 127);
+                        break;
+                    case 4:
+                        DelayMix_LCD = clamp_val((int)DelayMix_LCD + delta * 2, 0, 127);
+                        if (DelayMix_LCD > 0) DelaySw_LCD = 1;
+                        break;
+                    case 5:
+                        DelayTime_LCD = clamp_val((int)DelayTime_LCD + delta * 2, 0, 127);
+                        break;
                 }
             } else if (home_group == 3) { /* 4.FILTER & TONE */
                 switch (encoder_idx) {

@@ -438,7 +438,13 @@ void preset_serialize_from_engine(SynthPreset* p, const char* name, uint8_t cate
     p->drive_amt     = (uint8_t)drive_amt;
     p->drive_curve   = (uint8_t)drive_curve;
 
-    // Effects
+    // Effects: ensure active mix saves switch ON
+    if (DelayMix_LCD > 0) DelaySw_LCD = 1;
+    if (ReverbMix_LCD > 0) ReverbSw_LCD = 1;
+    if (ChorusMix_LCD > 0) ChorusSw_LCD = 1;
+    if (PhaserMix_LCD > 0) PhaserSw_LCD = 1;
+    if (RingModMix_LCD > 0) RingModSw_LCD = 1;
+
     p->DelaySw_LCD    = DelaySw_LCD;
     p->DelayMode_LCD  = DelayMode_LCD;
     p->DelayTime_LCD  = DelayTime_LCD;
@@ -610,6 +616,7 @@ void preset_apply_to_engine(const SynthPreset* p) {
     DelayTime_LCD  = p->DelayTime_LCD;
     DelayFb_LCD    = p->DelayFb_LCD;
     DelayMix_LCD   = p->DelayMix_LCD;
+    if (DelayMix_LCD > 0) DelaySw_LCD = 1;
     DelayXpand_LCD = p->DelayXpand_LCD;
     DelayWow_LCD   = p->DelayWow_LCD;
 
@@ -630,6 +637,7 @@ void preset_apply_to_engine(const SynthPreset* p) {
     ReverbDecay_LCD= p->ReverbDecay_LCD;
     ReverbDamp_LCD = p->ReverbDamp_LCD;
     ReverbMix_LCD  = p->ReverbMix_LCD;
+    if (ReverbMix_LCD > 0) ReverbSw_LCD = 1;
 
     RingModSw_LCD  = p->RingModSw_LCD;
     RingModFreq_LCD= p->RingModFreq_LCD;
@@ -1049,6 +1057,11 @@ const SynthPreset factory_presets[TOTAL_PRESETS_PER_BANK] = {
 };
 
 bool is_fx_combination_allowed(int em, int sw_wave, int ft, bool delay, bool chorus, bool phaser, bool reverb) {
+    (void)em; (void)sw_wave; (void)ft; (void)delay; (void)chorus; (void)phaser; (void)reverb;
+    return true; /* All FX combinations allowed in EPIC2 */
+}
+
+static bool legacy_is_fx_combination_allowed(int em, int sw_wave, int ft, bool delay, bool chorus, bool phaser, bool reverb) {
     int count = (delay ? 1 : 0) + (chorus ? 1 : 0) + (phaser ? 1 : 0) + (reverb ? 1 : 0);
     if (count == 0) return true;
 
@@ -1196,19 +1209,10 @@ void sanitize_synth_state(void) {
         }
     }
 
-    // 3. FX combinations: if current combo is illegal, disable FX until valid
-    while (!is_fx_combination_allowed(engineMode, super_wave, flt_type, DelaySw_LCD, ChorusSw_LCD, PhaserSw_LCD, ReverbSw_LCD)) {
-        if (ReverbSw_LCD) {
-            ReverbSw_LCD = 0;
-        } else if (DelaySw_LCD) {
-            DelaySw_LCD = 0;
-            Delay_switch(0);
-        } else if (ChorusSw_LCD) {
-            ChorusSw_LCD = 0;
-        } else if (PhaserSw_LCD) {
-            PhaserSw_LCD = 0;
-        } else {
-            break;
-        }
-    }
+    // 3. FX combinations: ensure active mix automatically enables the effect switch
+    if (DelayMix_LCD > 0) DelaySw_LCD = 1;
+    if (ReverbMix_LCD > 0) ReverbSw_LCD = 1;
+    if (ChorusMix_LCD > 0) ChorusSw_LCD = 1;
+    if (PhaserMix_LCD > 0) PhaserSw_LCD = 1;
+    if (RingModMix_LCD > 0) RingModSw_LCD = 1;
 }
