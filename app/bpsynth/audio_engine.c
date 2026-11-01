@@ -583,6 +583,89 @@ static inline float calcFilterSample(DSPfilter* filter, float in, float flt_mod)
     return out;
 }
 
+/* Phase 2: Pre-Filter Saturation & Dual Multi-Mode Filters */
+static inline float apply_pre_filter_drive(float in, int curve, float amount) {
+    if (curve == 0 || amount <= 0.001f) {
+        return in;
+    }
+    float gain = 1.0f + (amount * (1.0f / 127.0f)) * 7.0f;
+    float x = in * gain;
+    float makeup = 1.0f / sqrtf(gain);
+
+    switch (curve) {
+        case 1: // Soft Tanh
+            return fastTanh(x) * makeup;
+        case 2: // Diode Crunch (asymmetric saturation without expf overhead)
+            if (x > 0.0f) {
+                return (x / (1.0f + x)) * (makeup * 1.5f);
+            } else {
+                return (x / (1.0f + fabsf(x * 0.5f))) * (makeup * 1.5f);
+            }
+        case 3: // Sine Wavefolder
+            return sinf(x * 0.785398f) * makeup;
+        default:
+            return in;
+    }
+}
+
+static inline float calcFilter2Sample(DSPfilter* filter, float in, float flt_mod) {
+    if (flt2_type == 0) {
+        return in; // Bypassed
+    }
+
+    filter->g_smooth += filter->g_step;
+    filter->r_smooth += filter->r_step;
+
+    float g = filter->g_smooth * flt_mod;
+    if (g > 3.2f) g = 3.2f;
+    if (g < 0.0005f) g = 0.0005f;
+    float r = (filter->f >= 0.4499f) ? 1.0f : filter->r_smooth;
+    if (r < 0.015f) r = 0.015f;
+
+    const float k = 2.0f * r;
+    const float denom_svf = 1.0f + g * (g + k);
+    const float a1 = (denom_svf > 0.0001f) ? (1.0f / denom_svf) : 1.0f;
+    const float a2 = g * a1;
+
+    float v1 = a1 * filter->samp1 + a2 * (in - filter->samp2);
+    float v2 = filter->samp2 + g * v1;
+
+    float out = in;
+    switch (flt2_type) {
+        case 1: // LP 12
+            v1 = fastTanh(v1);
+            v2 = fastTanh(v2);
+            out = v2;
+            break;
+        case 2: // HP 12
+            out = in - k * v1 - v2;
+            break;
+        case 3: // BP 12
+            out = v1;
+            break;
+        case 4: // NOTCH
+            out = in - k * v1;
+            break;
+        default:
+            out = in;
+            break;
+    }
+
+    filter->samp1 = 2.0f * v1 - filter->samp1;
+    filter->samp2 = 2.0f * v2 - filter->samp2;
+
+    if (isnan(filter->samp1) || isinf(filter->samp1)) filter->samp1 = 0.0f;
+    if (isnan(filter->samp2) || isinf(filter->samp2)) filter->samp2 = 0.0f;
+    if (fabsf(filter->samp1) < 1e-15f) filter->samp1 = 0.0f;
+    if (fabsf(filter->samp2) < 1e-15f) filter->samp2 = 0.0f;
+
+    if (isnan(out) || isinf(out)) out = 0.0f;
+    if (out > 1.0f) out = 1.0f;
+    if (out < -1.0f) out = -1.0f;
+
+    return out;
+}
+
 static uint32_t noise_rng_seed = 0x98765432;
 static inline float FastNoise(uint32_t *seed) {
     *seed ^= *seed << 13;
@@ -776,6 +859,7 @@ typedef struct {
     ASR_t trem_asr;
     ASR_t flt_lfo_asr;
     DSPfilter vcf;
+    DSPfilter vcf2;
     DCBlock_t osc_dcblock;
     uint32_t timestamp;
 } PolyVoice_t;
@@ -1142,6 +1226,16 @@ static void audio_note_on_internal(uint8_t note, uint8_t velocity, bool is_seq) 
     float base_hz = Lin2Exp((float)flt_cutoff, 20.0f, 16000.0f);
     SetFilterValue(&v->vcf, base_hz / 44100.0f);
     SetReso(&v->vcf, (float)(flt_reso & 0x7F) / 127.0f);
+
+    float effective_flt2_cutoff = (float)flt2_cutoff;
+    if (flt_link == 1) {
+        effective_flt2_cutoff = (float)flt_cutoff + ((float)flt2_cutoff - 64.0f);
+        if (effective_flt2_cutoff < 0.0f) effective_flt2_cutoff = 0.0f;
+        if (effective_flt2_cutoff > 127.0f) effective_flt2_cutoff = 127.0f;
+    }
+    float base_hz2 = Lin2Exp(effective_flt2_cutoff, 20.0f, 16000.0f);
+    SetFilterValue(&v->vcf2, base_hz2 / 44100.0f);
+    SetReso(&v->vcf2, (float)(flt2_reso & 0x7F) / 127.0f);
     
     // Only zero internal filter states if the voice was completely idle/done
     if (!was_playing) {
@@ -1152,6 +1246,14 @@ static void audio_note_on_internal(uint8_t note, uint8_t velocity, bool is_seq) 
         v->vcf.samp1 = 0.0f;
         v->vcf.samp2 = 0.0f;
         v->vcf.qz = 0.0f;
+
+        v->vcf2.g_smooth = v->vcf2.g;
+        v->vcf2.g_step = 0.0f;
+        v->vcf2.r_smooth = v->vcf2.q;
+        v->vcf2.r_step = 0.0f;
+        v->vcf2.samp1 = 0.0f;
+        v->vcf2.samp2 = 0.0f;
+        v->vcf2.qz = 0.0f;
         v->phase  = 0.0f;
         v->phase2 = 0.0f;
         v->phase3 = 0.0f;
@@ -1638,6 +1740,16 @@ void fill_audio_half(uint16_t* ptr, uint16_t samples) {
 
     float log2_base_hz = log2f(base_hz);
 
+    float effective_flt2_cutoff = (float)flt2_cutoff;
+    if (flt_link == 1) {
+        effective_flt2_cutoff = (float)flt_cutoff + ((float)flt2_cutoff - 64.0f);
+        if (effective_flt2_cutoff < 0.0f) effective_flt2_cutoff = 0.0f;
+        if (effective_flt2_cutoff > 127.0f) effective_flt2_cutoff = 127.0f;
+    }
+    float base_hz2 = Lin2Exp(effective_flt2_cutoff, 20.0f, 16000.0f);
+    float log2_base_hz2 = log2f(base_hz2);
+    float reso2 = (float)(flt2_reso & 0x7F) / 127.0f;
+
     // Compute portamento rate matching original: fscale(0, 127, 0, 150, val, -4.0f)
     float portaRate = 0.0f;
     float portaStep = 1.0f;
@@ -1867,6 +1979,13 @@ void fill_audio_half(uint16_t* ptr, uint16_t samples) {
             if (target_hz > 20000.0f) target_hz = 20000.0f;
 
             SetFilterRamp(&voices[v].vcf, target_hz / 44100.0f, reso, inv_frames);
+
+            float f2_octaves = log2_base_hz2 + eg_octaves + key_octaves;
+            float target_hz2 = powf(2.0f, f2_octaves) * v_filtVel;
+            if (target_hz2 < 20.0f) target_hz2 = 20.0f;
+            if (target_hz2 > 20000.0f) target_hz2 = 20000.0f;
+
+            SetFilterRamp(&voices[v].vcf2, target_hz2 / 44100.0f, reso2, inv_frames);
         }
     }
     int newest_active_voice = (newest_held_voice >= 0) ? newest_held_voice : newest_rel_voice;
@@ -2347,6 +2466,16 @@ void audio_engine_init(void) {
         voices[i].vcf.r_smooth = 0.5f;
         voices[i].vcf.r_step = 0.0f;
         voices[i].vcf.f = 0.1f;
+        voices[i].vcf2.samp1 = 0.0f;
+        voices[i].vcf2.samp2 = 0.0f;
+        voices[i].vcf2.qz = 0.0f;
+        voices[i].vcf2.g = 0.1f;
+        voices[i].vcf2.g_smooth = 0.1f;
+        voices[i].vcf2.g_step = 0.0f;
+        voices[i].vcf2.q = 0.5f;
+        voices[i].vcf2.r_smooth = 0.5f;
+        voices[i].vcf2.r_step = 0.0f;
+        voices[i].vcf2.f = 0.1f;
         voices[i].osc_dcblock.x1 = 0.0f;
         voices[i].osc_dcblock.y1 = 0.0f;
         voices[i].osc2_dcblock.x1 = 0.0f;

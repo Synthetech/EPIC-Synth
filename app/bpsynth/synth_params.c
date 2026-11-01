@@ -122,6 +122,20 @@ const char* flt_lfo_des_names[] = { "Speed", "Depth", "Speed+Dpth" };
 const char* flt_types[] = { "OFF", "LowPass", "HighPass", "LowPassLT", "HighPassLT" };
 const char* flt_lfo_waves[] = { "TRIANGLE", "SINE", "SAW UP", "SAW DOWN", "SQUARE", "RANDOM" };
 
+/* Phase 2: Dual Filters & Pre-Drive */
+int flt2_cutoff = 127;
+int flt2_reso = 0;
+int flt2_type = 0;       // 0=OFF (bypassed)
+int flt_routing = 0;     // 0=Serial, 1=Parallel
+int flt_link = 0;        // 0=Off, 1=On
+int drive_amt = 0;       // 0=Clean (0..127)
+int drive_curve = 0;     // 0=Off, 1=Tanh, 2=Diode, 3=Sine
+
+const char* flt2_types[] = { "OFF", "LP 12", "HP 12", "BP 12", "NOTCH" };
+const char* flt_routings[] = { "SERIAL", "PARALLEL" };
+const char* flt_links[] = { "OFF", "LINKED" };
+const char* drive_curves[] = { "OFF", "TANH", "DIODE", "SINE" };
+
 int flt_atk = 0;
 int flt_dec = 40;
 int flt_sus = 0;
@@ -322,11 +336,11 @@ void preset_serialize_from_engine(SynthPreset* p, const char* name, uint8_t cate
     memset(p, 0, sizeof(SynthPreset));
 
     if (name && strlen(name) > 0) {
-        strncpy(p->name, name, 9);
-        p->name[9] = '\0';
+        strncpy(p->name, name, 12);
+        p->name[12] = '\0';
     } else {
         strncpy(p->name, "INIT PATCH", 9);
-        p->name[9] = '\0';
+        p->name[12] = '\0';
     }
     p->category = (category < CAT_COUNT) ? category : CAT_INIT;
 
@@ -414,6 +428,15 @@ void preset_serialize_from_engine(SynthPreset* p, const char* name, uint8_t cate
     p->key_trk_sw   = (uint8_t)key_trk_sw;
     p->key_trk_dep  = (uint8_t)key_trk_dep;
     p->key_trk_exp  = (uint8_t)key_trk_exp;
+
+    /* Phase 2: Dual Filters & Pre-Drive */
+    p->flt2_cutoff   = (uint8_t)flt2_cutoff;
+    p->flt2_reso     = (uint8_t)flt2_reso;
+    p->flt2_type     = (uint8_t)flt2_type;
+    p->flt_routing   = (uint8_t)flt_routing;
+    p->flt_link      = (uint8_t)flt_link;
+    p->drive_amt     = (uint8_t)drive_amt;
+    p->drive_curve   = (uint8_t)drive_curve;
 
     // Effects
     p->DelaySw_LCD    = DelaySw_LCD;
@@ -573,6 +596,15 @@ void preset_apply_to_engine(const SynthPreset* p) {
     key_trk_dep  = p->key_trk_dep;
     key_trk_exp  = p->key_trk_exp;
 
+    /* Phase 2: Dual Filters & Pre-Drive */
+    flt2_cutoff   = (p->flt2_cutoff <= 127) ? p->flt2_cutoff : 127;
+    flt2_reso     = (p->flt2_reso <= 127) ? p->flt2_reso : 0;
+    flt2_type     = (p->flt2_type <= 4) ? p->flt2_type : 0;
+    flt_routing   = (p->flt_routing <= 1) ? p->flt_routing : 0;
+    flt_link      = (p->flt_link <= 1) ? p->flt_link : 0;
+    drive_amt     = (p->drive_amt <= 127) ? p->drive_amt : 0;
+    drive_curve   = (p->drive_curve <= 3) ? p->drive_curve : 0;
+
     DelaySw_LCD    = p->DelaySw_LCD;
     DelayMode_LCD  = p->DelayMode_LCD;
     DelayTime_LCD  = p->DelayTime_LCD;
@@ -696,7 +728,7 @@ bool preset_load(uint8_t bank, uint8_t slot, SynthPreset* out_preset) {
 
         if (read_ok) {
             if ((uint8_t)out_preset->name[0] != 0xFF && out_preset->name[0] != '\0') {
-                out_preset->name[9] = '\0';
+                out_preset->name[12] = '\0';
                 for (int i = 0; i < 9; i++) {
                     if (out_preset->name[i] < 32 || out_preset->name[i] > 126) out_preset->name[i] = ' ';
                 }
@@ -752,7 +784,7 @@ bool preset_read(uint8_t bank, uint8_t slot, SynthPreset* out_preset) {
 
         if (read_ok) {
             if ((uint8_t)out_preset->name[0] != 0xFF && out_preset->name[0] != '\0') {
-                out_preset->name[9] = '\0';
+                out_preset->name[12] = '\0';
                 for (int i = 0; i < 9; i++) {
                     if (out_preset->name[i] < 32 || out_preset->name[i] > 126) out_preset->name[i] = ' ';
                 }

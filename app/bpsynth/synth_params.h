@@ -106,6 +106,20 @@ extern int flt_lfo_wave;
 extern int flt_lfo_depth;
 extern int flt_lfo_speed;
 
+/* Phase 2: Dual Filters & Pre-Drive */
+extern int flt2_cutoff;
+extern int flt2_reso;
+extern int flt2_type;
+extern int flt_routing;     // 0=Serial, 1=Parallel
+extern int flt_link;        // 0=Off, 1=On
+extern int drive_amt;
+extern int drive_curve;     // 0=Off, 1=Soft Tanh, 2=Diode, 3=Sine
+
+extern const char* flt2_types[];
+extern const char* flt_routings[];
+extern const char* flt_links[];
+extern const char* drive_curves[];
+
 extern int flt_lfo_atk;
 extern int flt_lfo_sus;
 extern int flt_lfo_rel;
