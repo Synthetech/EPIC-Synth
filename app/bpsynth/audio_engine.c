@@ -2260,7 +2260,17 @@ void fill_audio_half(uint16_t* ptr, uint16_t samples) {
                     voice_flt_mod = fast_exp2_lfo(flt_raw * flt_depth_oct * voices[v].flt_lfo_asr.value);
                 }
 
-                osc_out = calcFilterSample(&voices[v].vcf, osc_out, voice_flt_mod);
+                float driven_osc = apply_pre_filter_drive(osc_out, drive_curve, (float)drive_amt);
+                if (flt2_type == 0) {
+                    osc_out = calcFilterSample(&voices[v].vcf, driven_osc, voice_flt_mod);
+                } else if (flt_routing == 0) {
+                    float f1_out = calcFilterSample(&voices[v].vcf, driven_osc, voice_flt_mod);
+                    osc_out = calcFilter2Sample(&voices[v].vcf2, f1_out, voice_flt_mod);
+                } else {
+                    float f1_out = calcFilterSample(&voices[v].vcf, driven_osc, voice_flt_mod);
+                    float f2_out = calcFilter2Sample(&voices[v].vcf2, driven_osc, voice_flt_mod);
+                    osc_out = 0.5f * (f1_out + f2_out);
+                }
                 mix += osc_out * env_val * voices[v].velocity_scale * trem_gain;
 
                 if (engineMode == 0) {
