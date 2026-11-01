@@ -400,6 +400,7 @@ typedef struct {
     float samp1;
     float samp2;
     float qz;
+    float last_out;
 } DSPfilter;
 
 typedef struct {
@@ -511,7 +512,7 @@ static inline float calcFilterSample(DSPfilter* filter, float in, float flt_mod)
         if (isnan(out) || isinf(out)) out = 0.0f;
         if (out > 1.0f) out = 1.0f;
         if (out < -1.0f) out = -1.0f;
-
+        filter->last_out = out;
         return out;
     }
 
@@ -579,7 +580,7 @@ static inline float calcFilterSample(DSPfilter* filter, float in, float flt_mod)
     if (isnan(out) || isinf(out)) out = 0.0f;
     if (out > 1.0f) out = 1.0f;
     if (out < -1.0f) out = -1.0f;
-
+    filter->last_out = out;
     return out;
 }
 
@@ -590,16 +591,17 @@ static inline float apply_pre_filter_drive(float in, int curve, float amount) {
     }
     float gain = 1.0f + (amount * (1.0f / 127.0f)) * 7.0f;
     float x = in * gain;
-    float makeup = 1.0f / sqrtf(gain);
+    // Gentle 4th-root makeup gain preserves punch and fat harmonic saturation
+    float makeup = 1.0f / sqrtf(sqrtf(gain));
 
     switch (curve) {
         case 1: // Soft Tanh
             return fastTanh(x) * makeup;
         case 2: // Diode Crunch (asymmetric saturation without expf overhead)
             if (x > 0.0f) {
-                return (x / (1.0f + x)) * (makeup * 1.5f);
+                return (x / (1.0f + x)) * (makeup * 1.4f);
             } else {
-                return (x / (1.0f + fabsf(x * 0.5f))) * (makeup * 1.5f);
+                return (x / (1.0f + fabsf(x * 0.5f))) * (makeup * 1.4f);
             }
         case 3: // Sine Wavefolder
             return sinf(x * 0.785398f) * makeup;
@@ -662,7 +664,7 @@ static inline float calcFilter2Sample(DSPfilter* filter, float in, float flt_mod
     if (isnan(out) || isinf(out)) out = 0.0f;
     if (out > 1.0f) out = 1.0f;
     if (out < -1.0f) out = -1.0f;
-
+    filter->last_out = out;
     return out;
 }
 
@@ -1271,6 +1273,7 @@ static void audio_note_on_internal(uint8_t note, uint8_t velocity, bool is_seq) 
         v->vcf.samp1 = 0.0f;
         v->vcf.samp2 = 0.0f;
         v->vcf.qz = 0.0f;
+        v->vcf.last_out = 0.0f;
 
         v->vcf2.g_smooth = v->vcf2.g;
         v->vcf2.g_step = 0.0f;
@@ -1279,6 +1282,7 @@ static void audio_note_on_internal(uint8_t note, uint8_t velocity, bool is_seq) 
         v->vcf2.samp1 = 0.0f;
         v->vcf2.samp2 = 0.0f;
         v->vcf2.qz = 0.0f;
+        v->vcf2.last_out = 0.0f;
         v->phase  = 0.0f;
         v->phase2 = 0.0f;
         v->phase3 = 0.0f;
@@ -2313,7 +2317,18 @@ void fill_audio_half(uint16_t* ptr, uint16_t samples) {
                     voice_flt_mod = fast_exp2_lfo(flt_raw * flt_depth_oct * voices[v].flt_lfo_asr.value);
                 }
 
-                float driven_osc = apply_pre_filter_drive(osc_out, drive_curve, (float)drive_amt);
+                float driven_osc;
+                if (drive_curve == 4 && drive_amt > 0) {
+                    // Moog Headphone Out -> External In Feedback Loop:
+                    // Injects post-ladder filter output back into filter input through non-linear soft saturation
+                    float fb_amt = (float)drive_amt * (1.0f / 127.0f);
+                    float fb_gain = 1.0f + fb_amt * 3.5f;
+                    float fb_sig = fastTanh(voices[v].vcf.last_out * fb_gain) * fb_amt * 1.25f;
+                    driven_osc = osc_out + fb_sig;
+                } else {
+                    driven_osc = apply_pre_filter_drive(osc_out, drive_curve, (float)drive_amt);
+                }
+
                 if (flt2_type == 0) {
                     osc_out = calcFilterSample(&voices[v].vcf, driven_osc, voice_flt_mod);
                 } else if (flt_routing == 0) {
@@ -2323,6 +2338,12 @@ void fill_audio_half(uint16_t* ptr, uint16_t samples) {
                     float f1_out = calcFilterSample(&voices[v].vcf, driven_osc, voice_flt_mod);
                     float f2_out = calcFilter2Sample(&voices[v].vcf2, driven_osc, voice_flt_mod);
                     osc_out = 0.5f * (f1_out + f2_out);
+                }
+
+                if (drive_curve == 4 && drive_amt > 0) {
+                    // Post-filter headphone amplifier output stage saturation
+                    float out_drive = 1.0f + ((float)drive_amt * (1.0f / 127.0f)) * 0.85f;
+                    osc_out = fastTanh(osc_out * out_drive);
                 }
                 mix += osc_out * env_val * voices[v].velocity_scale * trem_gain;
 
@@ -2545,6 +2566,7 @@ void audio_engine_init(void) {
         voices[i].vcf.samp1 = 0.0f;
         voices[i].vcf.samp2 = 0.0f;
         voices[i].vcf.qz = 0.0f;
+        voices[i].vcf.last_out = 0.0f;
         voices[i].vcf.g = 0.1f;
         voices[i].vcf.g_smooth = 0.1f;
         voices[i].vcf.g_step = 0.0f;
@@ -2555,6 +2577,7 @@ void audio_engine_init(void) {
         voices[i].vcf2.samp1 = 0.0f;
         voices[i].vcf2.samp2 = 0.0f;
         voices[i].vcf2.qz = 0.0f;
+        voices[i].vcf2.last_out = 0.0f;
         voices[i].vcf2.g = 0.1f;
         voices[i].vcf2.g_smooth = 0.1f;
         voices[i].vcf2.g_step = 0.0f;

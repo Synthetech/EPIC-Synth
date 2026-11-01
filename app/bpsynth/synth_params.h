@@ -113,7 +113,7 @@ extern int flt2_type;
 extern int flt_routing;     // 0=Serial, 1=Parallel
 extern int flt_link;        // 0=Off, 1=On
 extern int drive_amt;
-extern int drive_curve;     // 0=Off, 1=Soft Tanh, 2=Diode, 3=Sine
+extern int drive_curve;     // 0=Off, 1=Soft Tanh, 2=Diode, 3=Sine, 4=Moog FB
 
 extern const char* flt2_types[];
 extern const char* flt_routings[];
@@ -397,7 +397,7 @@ typedef struct {
     uint8_t  flt_routing;     // 0=Serial, 1=Parallel
     uint8_t  flt_link;        // 0=Off, 1=On
     uint8_t  drive_amt;
-    uint8_t  drive_curve;     // 0=Off, 1=Soft Tanh, 2=Diode, 3=Sine
+    uint8_t  drive_curve;     // 0=Off, 1=Soft Tanh, 2=Diode, 3=Sine, 4=Moog FB
 
     /* Phase 3: Classic Mode Oscillator Enhancements (12 bytes) */
     uint8_t  classic_playMode;// 0=Poly, 1=Mono

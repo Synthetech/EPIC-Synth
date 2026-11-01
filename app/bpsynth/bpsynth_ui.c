@@ -609,7 +609,7 @@ void bpsynth_ui_encoder(unsigned encoder_idx, int delta) {
                 trigger_popup(POPUP_NONE, flt2_types[flt2_type], "FLT 2 TYPE", flt2_type);
             } else if (filter_tab == 2) {
                 /* Change Drive Curve */
-                drive_curve = clamp_val(drive_curve + delta, 0, 3);
+                drive_curve = clamp_val(drive_curve + delta, 0, 4);
                 sanitize_synth_state();
                 trigger_popup(POPUP_NONE, drive_curves[drive_curve], "DRIVE CURVE", drive_curve);
             } else if (filter_tab == 3) {
@@ -1046,8 +1046,8 @@ void bpsynth_ui_encoder(unsigned encoder_idx, int delta) {
                 case 2: /* Knob 1: Drive Amount */
                     drive_amt = clamp_val((int)drive_amt + delta * 2, 0, 127);
                     break;
-                case 3: /* Knob 2: Drive Curve (0=OFF, 1=TANH, 2=DIODE, 3=SINE) */
-                    drive_curve = clamp_val(drive_curve + delta, 0, 3);
+                case 3: /* Knob 2: Drive Curve (0=OFF, 1=TANH, 2=DIODE, 3=SINE, 4=MOOG FB) */
+                    drive_curve = clamp_val(drive_curve + delta, 0, 4);
                     trigger_popup(POPUP_NONE, drive_curves[drive_curve], "DRIVE CURVE", drive_curve);
                     break;
                 case 4: /* Knob 3: FLT 1 Cutoff (Quick Access) */
@@ -1787,7 +1787,7 @@ static void render_drive_curve(unsigned cx, unsigned cy, unsigned w, unsigned h,
     }
 
     float gain = 1.0f + ((float)amt / 127.0f) * 7.0f;
-    float makeup = 1.0f / sqrtf(gain);
+    float makeup = 1.0f / sqrtf(sqrtf(gain));
     float y_scale = (float)(h - 24) * 0.5f;
 
     for (unsigned i = 0; i < w - 24; i++) {
@@ -1800,12 +1800,15 @@ static void render_drive_curve(unsigned cx, unsigned cy, unsigned w, unsigned h,
             norm_y = ui_fast_tanh(in_val) * makeup;
         } else if (curve == 2) { // DIODE
             if (in_val > 0.0f) {
-                norm_y = (in_val / (1.0f + in_val)) * (makeup * 1.5f);
+                norm_y = (in_val / (1.0f + in_val)) * (makeup * 1.4f);
             } else {
-                norm_y = (in_val / (1.0f + fabsf(in_val * 0.5f))) * (makeup * 1.5f);
+                norm_y = (in_val / (1.0f + fabsf(in_val * 0.5f))) * (makeup * 1.4f);
             }
         } else if (curve == 3) { // SINE FOLD
             norm_y = sinf(in_val * 0.785398f) * makeup;
+        } else if (curve == 4) { // MOOG FB
+            float fb_in = in_val * 1.35f;
+            norm_y = ui_fast_tanh(fb_in + 0.35f * sinf(in_val * 1.8f)) * (makeup * 1.25f);
         }
 
         if (norm_y > 1.0f) norm_y = 1.0f;
@@ -3529,7 +3532,7 @@ void bpsynth_ui_render(void (*fill_fn)(unsigned x, unsigned y, unsigned w, unsig
 
             /* Sliders */
             draw_slider(6,   135, 54, 40, "DRIVE",   drive_amt,   0, 127, false, 0);
-            draw_slider(65,  135, 54, 40, "CURVE",   drive_curve, 0, 3,   false, drive_curves[drive_curve]);
+            draw_slider(65,  135, 54, 40, "CURVE",   drive_curve, 0, 4,   false, drive_curves[drive_curve]);
             draw_slider(124, 135, 54, 40, "FLT1 CUT", flt_cutoff, 0, 127, false, 0);
             draw_slider(183, 135, 54, 40, "FLT2 CUT", flt2_cutoff, 0, 127, false, 0);
 

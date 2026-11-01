@@ -147,12 +147,12 @@ int flt2_type = 0;       // 0=OFF (bypassed)
 int flt_routing = 0;     // 0=Serial, 1=Parallel
 int flt_link = 0;        // 0=Off, 1=On
 int drive_amt = 0;       // 0=Clean (0..127)
-int drive_curve = 0;     // 0=Off, 1=Tanh, 2=Diode, 3=Sine
+int drive_curve = 0;     // 0=Off, 1=Tanh, 2=Diode, 3=Sine, 4=Moog FB
 
 const char* flt2_types[] = { "OFF", "LP 12", "HP 12", "BP 12", "NOTCH" };
 const char* flt_routings[] = { "SERIAL", "PARALLEL" };
 const char* flt_links[] = { "OFF", "LINKED" };
-const char* drive_curves[] = { "OFF", "TANH", "DIODE", "SINE" };
+const char* drive_curves[] = { "OFF", "TANH", "DIODE", "SINE", "MOOG FB" };
 
 int flt_atk = 0;
 int flt_dec = 40;
@@ -654,7 +654,7 @@ void preset_apply_to_engine(const SynthPreset* p) {
     flt_routing   = (p->flt_routing <= 1) ? p->flt_routing : 0;
     flt_link      = (p->flt_link <= 1) ? p->flt_link : 0;
     drive_amt     = (p->drive_amt <= 127) ? p->drive_amt : 0;
-    drive_curve   = (p->drive_curve <= 3) ? p->drive_curve : 0;
+    drive_curve   = (p->drive_curve <= 4) ? p->drive_curve : 0;
 
     /* Phase 3: Classic Mode Oscillator Enhancements */
     classic_playMode = (p->classic_playMode <= 1) ? p->classic_playMode : ((p->engineMode == 3) ? 1 : 0);
