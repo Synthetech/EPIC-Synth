@@ -75,7 +75,7 @@ int analog_drift = 0;     // 0..127
 int mono_osc3_wave = 0;   // 0..3
 int mono_osc3_tune = 0;   // -24..+24
 int mono_osc3_detune = 0; // -64..+63
-int mono_osc3_level = 0;  // 0..127
+int mono_osc3_level = 127; // 0..127
 
 const char* sub_wave_names[] = { "SQUARE", "TRIANGLE" };
 const char* sub_oct_names[] = { "-1 OCT", "-2 OCT" };
@@ -668,7 +668,7 @@ void preset_apply_to_engine(const SynthPreset* p) {
     mono_osc3_wave   = (p->mono_osc3_wave <= 4) ? p->mono_osc3_wave : p->mono_wave3;
     mono_osc3_tune   = (p->mono_osc3_tune >= -24 && p->mono_osc3_tune <= 24) ? p->mono_osc3_tune : 0;
     mono_osc3_detune = (p->mono_osc3_detune <= 127) ? p->mono_osc3_detune : p->mono_detune;
-    mono_osc3_level  = (p->mono_osc3_level <= 127 && p->mono_osc3_level > 0) ? p->mono_osc3_level : 127;
+    mono_osc3_level  = (p->mono_osc3_level <= 127) ? p->mono_osc3_level : 127;
 
     DelaySw_LCD    = p->DelaySw_LCD;
     DelayMode_LCD  = p->DelayMode_LCD;

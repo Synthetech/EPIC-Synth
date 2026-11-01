@@ -886,9 +886,8 @@ void bpsynth_ui_encoder(unsigned encoder_idx, int delta) {
                         trigger_popup(POPUP_SYNC, mono_sync ? "HARD SYNC ON" : "HARD SYNC OFF", "OSC 1 -> OSC 2", mono_sync);
                         break;
                     case 5:
-                        pitch_pdp = step_signed_bipolar(pitch_pdp, delta, -63, 63);
-                        mono_pdp = pitch_pdp;
-                        trigger_popup(POPUP_SYNC, "SYNC P-EG DEPTH", "SWEEP DEPTH", pitch_pdp + 64);
+                        mono_pdp = step_signed_bipolar(mono_pdp, delta, -63, 63);
+                        trigger_popup(POPUP_SYNC, "SYNC EG DEPTH", "FILTER EG SWEEP", mono_pdp + 64);
                         break;
                 }
             } else if (engine_tab == 3) { /* Tab 4: SUB-OSC / OSC 3 & VOICE MODE */
@@ -3410,7 +3409,7 @@ void bpsynth_ui_render(void (*fill_fn)(unsigned x, unsigned y, unsigned w, unsig
                     draw_slider(6,   55, 54, 40, "OSC1 T", t1, -24, 24, false, 0);
                     draw_slider(65,  55, 54, 40, "OSC2 T", t2, -24, 24, false, 0);
                     draw_slider(124, 55, 54, 40, "SYNC", mono_sync, 0, 1, false, mono_sync ? "ON" : "OFF");
-                    draw_slider(183, 55, 54, 40, "P-EG DP", pitch_pdp + 63, 0, 126, !mono_sync, !mono_sync ? "OFF" : 0);
+                    draw_slider(183, 55, 54, 40, "SYNC EG", mono_pdp + 63, 0, 126, !mono_sync, !mono_sync ? "OFF" : 0);
                 } else if (engine_tab == 3) { /* 4.SUB / VCO3 & VOICE MODE */
                     if (classic_playMode == 0) {
                         draw_slider(6,   55, 54, 40, "SUB VOL", sub_vol, 0, 127, false, (sub_vol == 0) ? "OFF" : 0);
