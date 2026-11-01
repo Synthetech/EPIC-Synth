@@ -309,11 +309,9 @@ static const char *get_fm_template_name(int t) {
 static const char *get_engine_name(int e) {
     switch (e) {
         case 0: return "SUPER OSC";
-        case 1: return "POLY-1";
-        case 2: return "POLY-2";
-        case 3: return "MONO 3-OSC";
-        case 4: return "4-OP FM";
-        default: return "POLY-1";
+        case 1: return (classic_playMode == 1) ? "CLASSIC (M)" : "CLASSIC (P)";
+        case 2: return "4-OP FM";
+        default: return "CLASSIC";
     }
 }
 
@@ -448,7 +446,7 @@ void bpsynth_ui_button(unsigned button_idx, int is_down) {
 
     if (button_idx == 6) { /* EDIT (Engine) Button */
         if (current_page == BPSYNTH_PAGE_ENGINE) {
-            int max_tabs = (engineMode == 3 || engineMode == 2) ? 5 : 2;
+            int max_tabs = (engineMode == 1) ? 5 : 2;
             engine_tab = (engine_tab + 1) % max_tabs;
         } else {
             current_page = BPSYNTH_PAGE_ENGINE;
@@ -479,17 +477,14 @@ static void get_engine_pwm_targets(bool *out_has_pulse, bool *out_has_wave) {
     bool has_pulse = false;
     bool has_wave = false;
 
-    if (engineMode == 3) { /* MONO 3-OSC */
-        if (mono_wave1 == 1 || mono_wave2 == 1) has_pulse = true;
-        if (!mono_sync && mono_wave3 == 1) has_pulse = true;
-        if (mono_wave1 == 2 || mono_wave2 == 2) has_wave = true;
-        if (!mono_sync && mono_wave3 == 2) has_wave = true;
-    } else if (engineMode == 2) { /* POLY-2 */
-        if (poly2_wave1 == 1 || poly2_wave2 == 1) has_pulse = true;
-        if (poly2_wave1 == 2 || poly2_wave2 == 2) has_wave = true;
-    } else if (engineMode == 1) { /* POLY-1 */
-        if (poly1_wave1 == 1) has_pulse = true;
-        if (poly1_wave1 == 2) has_wave = true;
+    if (engineMode == 1) { /* CLASSIC MODE */
+        if (classic_playMode == 1) {
+            if (mono_wave1 == 1 || mono_wave2 == 1 || mono_osc3_wave == 1) has_pulse = true;
+            if (mono_wave1 == 2 || mono_wave2 == 2 || mono_osc3_wave == 2) has_wave = true;
+        } else {
+            if (poly2_wave1 == 1 || poly2_wave2 == 1) has_pulse = true;
+            if (poly2_wave1 == 2 || poly2_wave2 == 2) has_wave = true;
+        }
     } else if (engineMode == 0) { /* SUPER OSC */
         if (super_wave == 1) has_pulse = true;
         if (super_wave == 2) has_wave = true;
@@ -583,8 +578,8 @@ void bpsynth_ui_encoder(unsigned encoder_idx, int delta) {
                 preset_load(activePresetBank, activePresetSlot, &p);
             }
         } else if (current_page == BPSYNTH_PAGE_ENGINE) {
-            /* Switch Engine Mode */
-            engineMode = clamp_val(engineMode + delta, 0, 4);
+            /* Switch Engine Mode: 0=SUPER OSC, 1=CLASSIC, 2=4-OP FM */
+            engineMode = clamp_val(engineMode + delta, 0, 2);
             engine_tab = 0;
             sanitize_synth_state();
             audio_all_notes_off();
@@ -690,7 +685,7 @@ void bpsynth_ui_encoder(unsigned encoder_idx, int delta) {
                 preset_load(activePresetBank, activePresetSlot, &p);
             }
         } else if (current_page == BPSYNTH_PAGE_ENGINE) {
-            int max_tabs = (engineMode == 3 || engineMode == 2) ? 5 : 2;
+            int max_tabs = (engineMode == 1) ? 5 : 2;
             engine_tab = clamp_val(engine_tab + delta, 0, max_tabs - 1);
         } else if (current_page == BPSYNTH_PAGE_FILTER) {
             filter_tab = clamp_val(filter_tab + delta, 0, 4);
@@ -808,11 +803,11 @@ void bpsynth_ui_encoder(unsigned encoder_idx, int delta) {
     }
 
     if (current_page == BPSYNTH_PAGE_ENGINE) {
-        if (engineMode == 2 || engineMode == 3) { /* CLASSIC MODE (POLY / MONO) */
+        if (engineMode == 1) { /* CLASSIC MODE (POLY / MONO) */
             if (engine_tab == 0) { /* Tab 1: OSC 1 & 2 */
                 switch (encoder_idx) {
                     case 2:
-                        if (engineMode == 2) {
+                        if (classic_playMode == 0) {
                             poly2_wave1 = clamp_val(poly2_wave1 + delta, 0, 3);
                             trigger_popup(POPUP_WAVE, "OSC 1 WAVE", get_wave_name(poly2_wave1), poly2_wave1);
                         } else {
@@ -821,7 +816,7 @@ void bpsynth_ui_encoder(unsigned encoder_idx, int delta) {
                         }
                         break;
                     case 3:
-                        if (engineMode == 2) {
+                        if (classic_playMode == 0) {
                             poly2_wave2 = clamp_val(poly2_wave2 + delta, 0, 3);
                             trigger_popup(POPUP_WAVE, "OSC 2 WAVE", get_wave_name(poly2_wave2), poly2_wave2);
                         } else {
@@ -830,7 +825,7 @@ void bpsynth_ui_encoder(unsigned encoder_idx, int delta) {
                         }
                         break;
                     case 4:
-                        if (engineMode == 2) {
+                        if (classic_playMode == 0) {
                             poly2_detune = clamp_val(poly2_detune + delta * 2, 0, 127);
                             trigger_popup(POPUP_DETUNE, "DETUNE", "CENTS", poly2_detune);
                         } else {
@@ -869,7 +864,7 @@ void bpsynth_ui_encoder(unsigned encoder_idx, int delta) {
             } else if (engine_tab == 2) { /* Tab 3: TUNE & SYNC */
                 switch (encoder_idx) {
                     case 2:
-                        if (engineMode == 2) {
+                        if (classic_playMode == 0) {
                             poly2_off1 = clamp_val(poly2_off1 + delta, -24, 24);
                             trigger_popup(POPUP_SLIDER, "OSC 1 TUNE", "", poly2_off1 + 24);
                         } else {
@@ -878,7 +873,7 @@ void bpsynth_ui_encoder(unsigned encoder_idx, int delta) {
                         }
                         break;
                     case 3:
-                        if (engineMode == 2) {
+                        if (classic_playMode == 0) {
                             poly2_off2 = clamp_val(poly2_off2 + delta, -24, 24);
                             trigger_popup(POPUP_SLIDER, "OSC 2 TUNE", "", poly2_off2 + 24);
                         } else {
@@ -899,7 +894,7 @@ void bpsynth_ui_encoder(unsigned encoder_idx, int delta) {
             } else if (engine_tab == 3) { /* Tab 4: SUB-OSC / OSC 3 & VOICE MODE */
                 switch (encoder_idx) {
                     case 2:
-                        if (engineMode == 2) {
+                        if (classic_playMode == 0) {
                             sub_vol = clamp_val((int)sub_vol + delta * 2, 0, 127);
                             trigger_popup(POPUP_SLIDER, "SUB-OSC LEVEL", "", sub_vol);
                         } else {
@@ -909,7 +904,7 @@ void bpsynth_ui_encoder(unsigned encoder_idx, int delta) {
                         }
                         break;
                     case 3:
-                        if (engineMode == 2) {
+                        if (classic_playMode == 0) {
                             sub_wave = clamp_val(sub_wave + delta, 0, 1);
                             trigger_popup(POPUP_NONE, sub_wave_names[sub_wave % 2], "SUB WAVEFORM", sub_wave);
                         } else {
@@ -918,7 +913,7 @@ void bpsynth_ui_encoder(unsigned encoder_idx, int delta) {
                         }
                         break;
                     case 4:
-                        if (engineMode == 2) {
+                        if (classic_playMode == 0) {
                             sub_oct = clamp_val(sub_oct + delta, 0, 1);
                             trigger_popup(POPUP_NONE, sub_oct_names[sub_oct % 2], "SUB OCTAVE", sub_oct);
                         } else {
@@ -927,7 +922,7 @@ void bpsynth_ui_encoder(unsigned encoder_idx, int delta) {
                         }
                         break;
                     case 5: /* Knob 4: Voice Mode Toggle (POLY <-> MONO) */
-                        if (engineMode == 2) {
+                        if (classic_playMode == 0) {
                             engineMode = 3;
                             classic_playMode = 1;
                         } else {
@@ -953,7 +948,7 @@ void bpsynth_ui_encoder(unsigned encoder_idx, int delta) {
                         trigger_popup(POPUP_SLIDER, "ANALOG DRIFT", "PITCH DRIFT", analog_drift);
                         break;
                     case 5:
-                        if (engineMode == 2) {
+                        if (classic_playMode == 0) {
                             poly2_detune = clamp_val(poly2_detune + delta * 2, 0, 127);
                             trigger_popup(POPUP_DETUNE, "DETUNE SPREAD", "CENTS", poly2_detune);
                         } else {
@@ -3277,7 +3272,7 @@ void bpsynth_ui_render(void (*fill_fn)(unsigned x, unsigned y, unsigned w, unsig
 
     if (current_page == BPSYNTH_PAGE_ENGINE) {
         /* Tab Bar */
-        if (engineMode == 2 || engineMode == 3) {
+        if (engineMode == 1) {
             draw_fill(10, 28, 220, 16, COL_PANEL);
             draw_fill(10, 44, 220, 1, COL_BORDER);
             const char* etabs[] = {"1.OSC", "2.PWM", "3.SYNC", (engineMode == 2) ? "4.SUB" : "4.VCO3", "5.MOD"};
@@ -3396,11 +3391,11 @@ void bpsynth_ui_render(void (*fill_fn)(unsigned x, unsigned y, unsigned w, unsig
             }
         } else {
             /* Parameter Sliders depending on Engine and Tab */
-            if (engineMode == 2 || engineMode == 3) { /* CLASSIC MODE (POLY / MONO) */
+            if (engineMode == 1) { /* CLASSIC MODE (POLY / MONO) */
                 if (engine_tab == 0) { /* 1.OSC */
-                    int w1 = (engineMode == 2) ? poly2_wave1 : mono_wave1;
-                    int w2 = (engineMode == 2) ? poly2_wave2 : mono_wave2;
-                    int det = (engineMode == 2) ? poly2_detune : mono_detune;
+                    int w1 = (classic_playMode == 0) ? poly2_wave1 : mono_wave1;
+                    int w2 = (classic_playMode == 0) ? poly2_wave2 : mono_wave2;
+                    int det = (classic_playMode == 0) ? poly2_detune : mono_detune;
                     draw_slider(6,   55, 54, 40, "OSC 1", w1, 0, 3, false, get_wave_name(w1));
                     draw_slider(65,  55, 54, 40, "OSC 2", w2, 0, 3, false, get_wave_name(w2));
                     draw_slider(124, 55, 54, 40, "DETUNE", det, 0, 127, false, 0);
@@ -3416,14 +3411,14 @@ void bpsynth_ui_render(void (*fill_fn)(unsigned x, unsigned y, unsigned w, unsig
                     draw_slider(124, 55, 54, 40, "PW RAT", pwm_rate, 0, 127, no_pulse || manual || eg_follow, (manual || eg_follow) ? "OFF" : 0);
                     draw_mode_card(183, 55, 54, 40, "PW PHASE", pwm_phase_names[pwm_phase_mode % 5], (pwm_phase_mode > 0) ? COL_AMBER : COL_DIM);
                 } else if (engine_tab == 2) { /* 3.SYNC */
-                    int t1 = (engineMode == 2) ? poly2_off1 : mono_tune1;
-                    int t2 = (engineMode == 2) ? poly2_off2 : mono_tune2;
+                    int t1 = (classic_playMode == 0) ? poly2_off1 : mono_tune1;
+                    int t2 = (classic_playMode == 0) ? poly2_off2 : mono_tune2;
                     draw_slider(6,   55, 54, 40, "OSC1 T", t1, -24, 24, false, 0);
                     draw_slider(65,  55, 54, 40, "OSC2 T", t2, -24, 24, false, 0);
                     draw_slider(124, 55, 54, 40, "SYNC", mono_sync, 0, 1, false, mono_sync ? "ON" : "OFF");
                     draw_slider(183, 55, 54, 40, "P-EG DP", pitch_pdp + 63, 0, 126, !mono_sync, !mono_sync ? "OFF" : 0);
                 } else if (engine_tab == 3) { /* 4.SUB / VCO3 & VOICE MODE */
-                    if (engineMode == 2) {
+                    if (classic_playMode == 0) {
                         draw_slider(6,   55, 54, 40, "SUB VOL", sub_vol, 0, 127, false, (sub_vol == 0) ? "OFF" : 0);
                         draw_mode_card(65, 55, 54, 40, "SUB WAVE", sub_wave_names[sub_wave % 2], (sub_vol > 0) ? COL_ACCENT : COL_DIM);
                         draw_mode_card(124, 55, 54, 40, "SUB OCT", sub_oct_names[sub_oct % 2], (sub_vol > 0) ? COL_CYAN : COL_DIM);
@@ -3438,7 +3433,7 @@ void bpsynth_ui_render(void (*fill_fn)(unsigned x, unsigned y, unsigned w, unsig
                     draw_slider(6,   55, 54, 40, "CR-FM", fm_depth, 0, 127, false, (fm_depth == 0) ? "OFF" : 0);
                     draw_slider(65,  55, 54, 40, "FM EG", fm_env_mod + 64, 0, 127, false, 0);
                     draw_slider(124, 55, 54, 40, "DRIFT", analog_drift, 0, 127, false, (analog_drift == 0) ? "OFF" : 0);
-                    int det = (engineMode == 2) ? poly2_detune : mono_detune;
+                    int det = (classic_playMode == 0) ? poly2_detune : mono_detune;
                     draw_slider(183, 55, 54, 40, "DETUNE", det, 0, 127, false, 0);
                 }
             } else if (engineMode == 1) { /* POLY-1 */
@@ -3490,7 +3485,7 @@ void bpsynth_ui_render(void (*fill_fn)(unsigned x, unsigned y, unsigned w, unsig
             }
         }
 
-        if (engineMode == 2 || engineMode == 3) {
+        if (engineMode == 1) {
             if (engine_tab == 3) {
                 draw_text(8, 200, "K1-K3: SUB/VCO3   K4: SWITCH POLY/MONO", 1, COL_ACCENT, COL_BG);
             } else {

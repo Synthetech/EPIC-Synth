@@ -1005,7 +1005,7 @@ static void audio_note_on_internal(uint8_t note, uint8_t velocity, bool is_seq) 
     }
 
     bool is_legato = false;
-    if (engineMode == 3) {
+    if (engineMode == 1 && classic_playMode == 1) {
         if (mono_note_stack_size > 0 && voices[0].active && 
             voices[0].amp_env.state != ENV_DONE && voices[0].amp_env.state != ENV_RELEASE) {
             is_legato = true;
@@ -1017,7 +1017,7 @@ static void audio_note_on_internal(uint8_t note, uint8_t velocity, bool is_seq) 
     int voice_idx = -1;
 
     // In polyphonic modes, prioritize an idle/done voice first so consecutive notes get clean attacks
-    if (engineMode != 3) {
+    if (!(engineMode == 1 && classic_playMode == 1)) {
         for (int i = 0; i < max_v; i++) {
             if (!voices[i].active || voices[i].amp_env.state == ENV_DONE) {
                 voice_idx = i;
@@ -1091,19 +1091,19 @@ static void audio_note_on_internal(uint8_t note, uint8_t velocity, bool is_seq) 
     // Set initial phase increments from starting glide pitch (current_note)
     float base_start_freq = 440.0f * powf(2.0f, (v->current_note - 69.0f) * 0.08333333f);
 
-    // Oscillator 1: base start freq + semitone offset (poly1_off1 for Poly-1, poly2_off1 for Poly-2)
+    // Oscillator 1: base start freq
     float freq1 = base_start_freq;
     if (engineMode == 1) {
-        freq1 = base_start_freq * powf(2.0f, (float)poly1_off1 / 12.0f);
-    } else if (engineMode == 2) {
-        freq1 = base_start_freq * powf(2.0f, (float)poly2_off1 / 12.0f);
-    } else if (engineMode == 3) {
-        float one2one_1 = (float)mono_tune1 / 63.0f;
-        if (mono_sync == 1) {
-            freq1 = base_start_freq * powf(2.0f, one2one_1);
+        if (classic_playMode == 1) {
+            float one2one_1 = (float)mono_tune1 / 63.0f;
+            if (mono_sync == 1) {
+                freq1 = base_start_freq * powf(2.0f, one2one_1);
+            } else {
+                float det1 = 1.0f + ((float)mono_detune / 127.0f) * 0.03f;
+                freq1 = base_start_freq * powf(2.0f, one2one_1) * det1;
+            }
         } else {
-            float det1 = 1.0f + ((float)mono_detune / 127.0f) * 0.03f;
-            freq1 = base_start_freq * powf(2.0f, one2one_1) * det1;
+            freq1 = base_start_freq * powf(2.0f, (float)poly2_off1 / 12.0f);
         }
     }
     if (freq1 < 20.0f) freq1 = 20.0f;
@@ -1112,37 +1112,48 @@ static void audio_note_on_internal(uint8_t note, uint8_t velocity, bool is_seq) 
     v->dt = v->phase_inc;
     v->inv_dt = (v->dt > 0.00001f) ? (1.0f / v->dt) : 1000.0f;
 
-    // Oscillator 2:
-    if (engineMode == 2) {
-        float detune_ratio = powf(2.0f, (float)poly2_detune / 1200.0f); // detune in cents
-        float freq2 = base_start_freq * powf(2.0f, (float)poly2_off2 / 12.0f) * detune_ratio;
-        if (freq2 < 20.0f) freq2 = 20.0f;
-        if (freq2 > 20000.0f) freq2 = 20000.0f;
-        v->phase_inc2 = freq2 / 44100.0f;
-        v->dt2 = v->phase_inc2;
-        v->inv_dt2 = (v->dt2 > 0.00001f) ? (1.0f / v->dt2) : 1000.0f;
-    } else if (engineMode == 3) {
-        float one2one_2 = (float)mono_tune2 / 63.0f;
-        float freq2 = base_start_freq;
-        if (mono_sync == 1) {
-            freq2 = base_start_freq * powf(2.0f, one2one_2);
-        } else {
-            float det2 = 1.0f - ((float)mono_detune / 127.0f) * 0.03f;
-            freq2 = base_start_freq * powf(2.0f, one2one_2) * det2;
-        }
-        if (freq2 < 20.0f) freq2 = 20.0f;
-        if (freq2 > 20000.0f) freq2 = 20000.0f;
-        v->phase_inc2 = freq2 / 44100.0f;
-        v->dt2 = v->phase_inc2;
-        v->inv_dt2 = (v->dt2 > 0.00001f) ? (1.0f / v->dt2) : 1000.0f;
+    // Oscillator 2 & 3 / Sub:
+    if (engineMode == 1) {
+        if (classic_playMode == 0) {
+            // CLASSIC POLY:
+            float detune_ratio = powf(2.0f, (float)poly2_detune / 1200.0f);
+            float freq2 = base_start_freq * powf(2.0f, (float)poly2_off2 / 12.0f) * detune_ratio;
+            if (freq2 < 20.0f) freq2 = 20.0f;
+            if (freq2 > 20000.0f) freq2 = 20000.0f;
+            v->phase_inc2 = freq2 / 44100.0f;
+            v->dt2 = v->phase_inc2;
+            v->inv_dt2 = (v->dt2 > 0.00001f) ? (1.0f / v->dt2) : 1000.0f;
 
-        // Oscillator 3 (base anchor)
-        float freq3 = base_start_freq;
-        if (freq3 < 20.0f) freq3 = 20.0f;
-        if (freq3 > 20000.0f) freq3 = 20000.0f;
-        v->phase_inc3 = freq3 / 44100.0f;
-        v->dt3 = v->phase_inc3;
-        v->inv_dt3 = (v->dt3 > 0.00001f) ? (1.0f / v->dt3) : 1000.0f;
+            if (sub_vol > 0) {
+                float sub_mult = (sub_oct == 0) ? 0.5f : 0.25f;
+                float freq_sub = freq1 * sub_mult;
+                v->phase_inc_sub = freq_sub / 44100.0f;
+                v->dt_sub = v->phase_inc_sub;
+                v->inv_dt_sub = (v->dt_sub > 0.00001f) ? (1.0f / v->dt_sub) : 1000.0f;
+            }
+        } else {
+            // CLASSIC MONO:
+            float one2one_2 = (float)mono_tune2 / 63.0f;
+            float freq2 = base_start_freq;
+            if (mono_sync == 1) {
+                freq2 = base_start_freq * powf(2.0f, one2one_2);
+            } else {
+                float det2 = 1.0f - ((float)mono_detune / 127.0f) * 0.03f;
+                freq2 = base_start_freq * powf(2.0f, one2one_2) * det2;
+            }
+            if (freq2 < 20.0f) freq2 = 20.0f;
+            if (freq2 > 20000.0f) freq2 = 20000.0f;
+            v->phase_inc2 = freq2 / 44100.0f;
+            v->dt2 = v->phase_inc2;
+            v->inv_dt2 = (v->dt2 > 0.00001f) ? (1.0f / v->dt2) : 1000.0f;
+
+            float freq3 = base_start_freq * powf(2.0f, (float)mono_osc3_tune / 12.0f);
+            if (freq3 < 20.0f) freq3 = 20.0f;
+            if (freq3 > 20000.0f) freq3 = 20000.0f;
+            v->phase_inc3 = freq3 / 44100.0f;
+            v->dt3 = v->phase_inc3;
+            v->inv_dt3 = (v->dt3 > 0.00001f) ? (1.0f / v->dt3) : 1000.0f;
+        }
     }
 
     // Super Osc: 4 or 5 oscillators (Osc 1 or 2 is center base osc, outer oscs detuned)
@@ -1159,7 +1170,7 @@ static void audio_note_on_internal(uint8_t note, uint8_t velocity, bool is_seq) 
             v->super_dt[k] = v->super_phase_inc[k];
             v->super_inv_dt[k] = (v->super_dt[k] > 0.00001f) ? (1.0f / v->super_dt[k]) : 1000.0f;
         }
-    } else if (engineMode == 4) {
+    } else if (engineMode == 2 || engineMode == 4) {
         // 4-OP FM: initial phase increments
         float r1 = 1.0f, r2 = 1.0f, r3 = 1.0f, r4 = 1.0f;
         float ratio_scale = powf(2.0f, (float)fm_ratio / 12.0f);
@@ -1290,7 +1301,7 @@ static void audio_note_on_internal(uint8_t note, uint8_t velocity, bool is_seq) 
             }
             v->super_dcblock.x1 = 0.0f;
             v->super_dcblock.y1 = 0.0f;
-        } else if (engineMode == 4) {
+        } else if (engineMode == 2 || engineMode == 4) {
             for (int k = 0; k < 4; k++) {
                 v->fm_phase[k] = 0.0f;
             }
@@ -1672,7 +1683,7 @@ void fill_audio_half(uint16_t* ptr, uint16_t samples) {
             osc2_pitch_ratio = powf(2.0f, one2one_2) * det2;
             osc3_pitch_ratio = 1.0f;
         }
-    } else if (engineMode == 4) {
+    } else if (engineMode == 2 || engineMode == 4) {
         float ratio_scale = powf(2.0f, (float)fm_ratio / 12.0f);
         if (fm_template < 5) {
             fm_r[0] = fmTemplatesDb[fm_template].r1;
@@ -1966,7 +1977,7 @@ void fill_audio_half(uint16_t* ptr, uint16_t samples) {
                     voices[v].super_dt[k] = voices[v].super_phase_inc[k];
                     voices[v].super_inv_dt[k] = (voices[v].super_dt[k] > 0.00001f) ? (1.0f / voices[v].super_dt[k]) : 1000.0f;
                 }
-            } else if (engineMode == 4) {
+            } else if (engineMode == 2 || engineMode == 4) {
                 for (int k = 0; k < 4; k++) {
                     float freq_k = base_freq * fm_r[k] * pitch_mod;
                     if (freq_k < 20.0f) freq_k = 20.0f;
@@ -2203,7 +2214,7 @@ void fill_audio_half(uint16_t* ptr, uint16_t samples) {
                     osc_out = 0.5f * super_sum;
                     osc_out = process_DCBlock(&voices[v].super_dcblock, osc_out);
 
-                } else if (engineMode == 4) {
+                } else if (engineMode == 2 || engineMode == 4) {
                     // --- 4-OP FM ---
                     float fb_modulation = voices[v].fm_op4_out * fm_fb;
                     float phase4 = voices[v].fm_phase[3] + fb_modulation;
@@ -2275,38 +2286,6 @@ void fill_audio_half(uint16_t* ptr, uint16_t samples) {
                     }
                     osc_out = 0.40f * y;
                     osc_out = process_DCBlock(&voices[v].fm_dcblock, osc_out);
-                } else if (engineMode == 3) {
-                    // --- CLASSIC MONO (HQ 4-point PolyBLEP): Osc 1, Osc 2, Osc 3, Cross-FM, HardSync ---
-                    float y2 = render_osc_hq(mono_wave2, voices[v].phase2, voices[v].dt2, voices[v].inv_dt2, current_duty, &noise_rng_seed);
-                    y2 = process_DCBlock(&voices[v].osc2_dcblock, y2);
-
-                    float eff_cross_fm = ((float)fm_depth / 127.0f) * 0.25f;
-                    if (fm_env_mod != 0) {
-                        eff_cross_fm += ((float)fm_env_mod / 63.0f) * voices[v].flt_env.value * 0.25f;
-                        if (eff_cross_fm < 0.0f) eff_cross_fm = 0.0f;
-                    }
-                    float p1 = voices[v].phase;
-                    if (eff_cross_fm > 0.0001f) {
-                        p1 += eff_cross_fm * y2;
-                        if (p1 >= 1.0f) p1 -= (int)p1;
-                        else if (p1 < 0.0f) p1 += 1.0f - (int)p1;
-                    }
-
-                    float y1 = render_osc_hq(mono_wave1, p1, voices[v].dt, voices[v].inv_dt, current_duty, &noise_rng_seed);
-                    y1 = process_DCBlock(&voices[v].osc_dcblock, y1);
-
-                    int w3 = (mono_osc3_wave <= 3) ? mono_osc3_wave : mono_wave3;
-                    float y3 = render_osc_hq(w3, voices[v].phase3, voices[v].dt3, voices[v].inv_dt3, current_duty, &noise_rng_seed);
-                    y3 = process_DCBlock(&voices[v].osc3_dcblock, y3);
-                    float osc3_gain = (float)mono_osc3_level / 127.0f;
-
-                    if (mono_sync == 1) {
-                        // HardSync ON: Osc 2 Slave + optional subtle Osc 3 body
-                        osc_out = (osc3_gain > 0.0f) ? (0.7f * y2 + 0.3f * y3 * osc3_gain) : y2;
-                    } else {
-                        // HardSync OFF: 3-Osc Stack (Minimoog style)
-                        osc_out = 0.333333f * (y1 + y2 + y3 * osc3_gain);
-                    }
                 }
 
                 // Apply Vibrato pitch modulation and Tremolo amplitude modulation
@@ -2356,7 +2335,7 @@ void fill_audio_half(uint16_t* ptr, uint16_t samples) {
                             if (voices[v].super_phase[k] < 0.0f) voices[v].super_phase[k] += 1.0f;
                         }
                     }
-                } else if (engineMode == 4) {
+                } else if (engineMode == 2 || engineMode == 4) {
                     for (int k = 0; k < 4; k++) {
                         voices[v].fm_phase[k] += voices[v].fm_phase_inc[k] * total_pitch_mod;
                         if (voices[v].fm_phase[k] >= _2PI) voices[v].fm_phase[k] -= _2PI;

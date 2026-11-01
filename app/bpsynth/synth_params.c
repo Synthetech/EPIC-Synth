@@ -363,7 +363,13 @@ void preset_serialize_from_engine(SynthPreset* p, const char* name, uint8_t cate
     p->category = (category < CAT_COUNT) ? category : CAT_INIT;
 
     // Oscillators
-    p->engineMode   = (uint8_t)engineMode;
+    if (engineMode == 0) {
+        p->engineMode = 0; // SUPER OSC
+    } else if (engineMode == 2) {
+        p->engineMode = 4; // 4-OP FM (compatibility)
+    } else {
+        p->engineMode = (classic_playMode == 1) ? 3 : 2; // CLASSIC: 2=Poly, 3=Mono
+    }
     p->poly1_wave1  = (uint8_t)poly1_wave1;
     p->poly1_off1   = (int8_t)poly1_off1;
     p->poly2_wave1  = (uint8_t)poly2_wave1;
@@ -548,7 +554,20 @@ void preset_apply_to_engine(const SynthPreset* p) {
     psMemCopy[12] = '\0';
     activePresetCategory = (p->category < CAT_COUNT) ? p->category : CAT_INIT;
 
-    engineMode   = p->engineMode;
+    uint8_t raw_eng = p->engineMode;
+    if (raw_eng == 0) {
+        engineMode = 0; // SUPER OSC
+    } else if (raw_eng == 4) {
+        engineMode = 2; // 4-OP FM
+    } else {
+        // Legacy Poly-1 (1), Poly-2 (2), or Mono (3) -> Unified CLASSIC (1)
+        engineMode = 1;
+        if (raw_eng == 3 || p->classic_playMode == 1) {
+            classic_playMode = 1; // MONO
+        } else {
+            classic_playMode = 0; // POLY
+        }
+    }
     poly1_wave1  = p->poly1_wave1;
     poly1_off1   = p->poly1_off1;
     poly2_wave1  = p->poly2_wave1;
