@@ -1645,9 +1645,9 @@ void fill_audio_half(uint16_t* ptr, uint16_t samples) {
             }
         } else {
             uint16_t bpm = 40 + ((uint16_t)ArpTempo_LCD * 200) / 127;
-            static const float div_mults[6] = {4.0f, 2.0f, 1.0f, 0.5f, 0.25f, 0.125f}; // 1/1, 1/2, 1/4, 1/8, 1/16, 1/32
+            static const uint16_t seq_sizes_ms[6] = {1000, 500, 250, 125, 62, 31};
             uint8_t sz = (gater_noteSize <= 5) ? gater_noteSize : 3;
-            float samples_per_step = (44100.0f * 60.0f / (float)bpm) * div_mults[sz];
+            float samples_per_step = (5292.0f / (float)bpm) * (float)seq_sizes_ms[sz];
             if (samples_per_step < 50.0f) samples_per_step = 50.0f;
             gater_phase_inc = 1.0f / samples_per_step;
         }
