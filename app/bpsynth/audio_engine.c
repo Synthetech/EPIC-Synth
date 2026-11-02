@@ -1680,9 +1680,10 @@ void fill_audio_half(uint16_t* ptr, uint16_t samples) {
             gater_phase = (float)gater_midiTicks / (float)div;
         } else {
             uint16_t bpm = 40 + ((uint16_t)ArpTempo_LCD * 200) / 127;
-            static const uint16_t seq_sizes_ms[6] = {1000, 500, 250, 125, 62, 31};
+            if (bpm < 20) bpm = 120;
+            static const float gater_note_size_beats[6] = {4.0f, 2.0f, 1.0f, 0.5f, 0.25f, 0.125f};
             uint8_t sz = (gater_noteSize <= 5) ? gater_noteSize : 3;
-            float samples_per_step = (5292.0f / (float)bpm) * (float)seq_sizes_ms[sz];
+            float samples_per_step = (2646000.0f / (float)bpm) * gater_note_size_beats[sz];
             if (samples_per_step < 50.0f) samples_per_step = 50.0f;
             gater_phase_inc = 1.0f / samples_per_step;
         }
@@ -1737,8 +1738,8 @@ void fill_audio_half(uint16_t* ptr, uint16_t samples) {
         } else {
             uint16_t bpm = 40 + ((uint16_t)ArpTempo_LCD * 200) / 127;
             if (bpm < 20) bpm = 120;
-            static const uint16_t seq_sizes_ms[6] = {1000, 500, 250, 125, 62, 31};
-            float samples_per_step = (5292.0f / (float)bpm) * (float)seq_sizes_ms[nsz];
+            static const float seq_note_size_beats[6] = {4.0f, 2.0f, 1.0f, 0.5f, 0.25f, 0.125f};
+            float samples_per_step = (2646000.0f / (float)bpm) * seq_note_size_beats[nsz];
             if (samples_per_step < 50.0f) samples_per_step = 50.0f;
             seq_phase += ((float)(samples / 2)) / samples_per_step;
             if (seq_phase >= 1.0f) {

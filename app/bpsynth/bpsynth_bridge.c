@@ -37,7 +37,7 @@ void HAL_Delay(uint32_t ms) {
 #include "user_presets_backup.h"
 
 #define BPSYNTH_EEPROM_FLASH_OFFSET 131072
-#define BPSYNTH_STORAGE_MAGIC 0x35534e45 /* "E2S5" - EPIC2 Synth Magic V4 */
+#define BPSYNTH_STORAGE_MAGIC 0x36534e45 /* "E2S6" - EPIC2 Synth Magic V4 */
 
 static void init_default_user_presets(void) {
     uint8_t *flash_mem = bpsynth_get_flash();
