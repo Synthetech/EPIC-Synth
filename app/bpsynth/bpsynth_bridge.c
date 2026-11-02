@@ -279,6 +279,10 @@ void bpsynth_fm1_init(void) {
     }
 }
 
+void bpsynth_fm1_realtime(uint8_t status) {
+    midi_queue_push(status, 0, 0);
+}
+
 void bpsynth_fm1_panic(void) {
     audio_all_notes_off();
     arp_stop();

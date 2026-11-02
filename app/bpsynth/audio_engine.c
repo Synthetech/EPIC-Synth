@@ -67,6 +67,34 @@ bool midi_queue_pop(MidiEvent_t *evt) {
 extern void process_midi_cc(uint8_t cc, uint8_t val);
 
 void midi_dispatch_message(uint8_t status, uint8_t note, uint8_t vel) {
+    if (status == 0xF8) { /* MIDI Realtime Clock (24 PPQN) */
+        midiClock = true;
+        last_clock_tick_time = HAL_GetTick();
+        extern volatile uint8_t gater_midiTicks;
+        gater_midiTicks++;
+        arp_midiTicks++;
+        seq_midiTicks++;
+        return;
+    }
+    if (status == 0xFA) { /* MIDI Realtime Start */
+        midiClock = true;
+        last_clock_tick_time = HAL_GetTick();
+        gater_step = 0;
+        extern volatile uint8_t gater_midiTicks;
+        gater_midiTicks = 0;
+        arp_reset_clock();
+        seq_reset_clock();
+        return;
+    }
+    if (status == 0xFB) { /* MIDI Realtime Continue */
+        midiClock = true;
+        last_clock_tick_time = HAL_GetTick();
+        return;
+    }
+    if (status == 0xFC) { /* MIDI Realtime Stop */
+        midiClock = false;
+        return;
+    }
     uint8_t msg_type = status & 0xF0;
     uint8_t ch = status & 0x0F;
 
@@ -1634,15 +1662,22 @@ void fill_audio_half(uint16_t* ptr, uint16_t samples) {
     static float gater_phase = 0.0f;
 
     if (gaterSw_LCD > 0) {
+        /* Watchdog: If no external MIDI clock received for > 800ms, fall back to internal clock */
+        if (midiClock && (HAL_GetTick() - last_clock_tick_time > 800)) {
+            midiClock = false;
+        }
+
         if (midiClock) {
             static const uint8_t gater_midi_divs[6] = {96, 48, 24, 12, 6, 3};
-            uint8_t sz = (gater_noteSize > 5) ? 3 : gater_noteSize;
+            uint8_t sz = (gater_noteSize <= 5) ? gater_noteSize : 3;
             uint8_t div = gater_midi_divs[sz];
-            if (gater_midiTicks >= div) {
-                gater_midiTicks = 0;
+            if (div < 1) div = 6;
+            while (gater_midiTicks >= div) {
+                gater_midiTicks -= div;
                 gater_step++;
                 if (gater_step >= gater_active_steps) gater_step = 0;
             }
+            gater_phase = (float)gater_midiTicks / (float)div;
         } else {
             uint16_t bpm = 40 + ((uint16_t)ArpTempo_LCD * 200) / 127;
             static const uint16_t seq_sizes_ms[6] = {1000, 500, 250, 125, 62, 31};

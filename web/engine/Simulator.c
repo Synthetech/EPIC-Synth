@@ -418,7 +418,9 @@ EXPORT("sim_midi") int sim_midi(unsigned bytes)
         uint8_t st = file_buffer[0];
         uint8_t d1 = (bytes > 1) ? file_buffer[1] : 0;
         uint8_t d2 = (bytes > 2) ? file_buffer[2] : 0;
-        if ((st & 0xF0) == 0x90) {
+        if (st >= 0xF8 && st <= 0xFC) {
+            bpsynth_fm1_realtime(st);
+        } else if ((st & 0xF0) == 0x90) {
             if (d2 > 0) bpsynth_fm1_note_on(d1, d2);
             else bpsynth_fm1_note_off(d1);
         } else if ((st & 0xF0) == 0x80) {

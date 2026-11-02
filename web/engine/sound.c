@@ -13,6 +13,7 @@
 #include "fixed.h"
 #include <stdlib.h>
 #include <string.h>
+#include "bpsynth_bridge.h"
 
 _Static_assert(FM1_SYNTH_API == 4, "FM1 synthesis API mismatch");
 
@@ -743,6 +744,7 @@ static FM1_DSP_CODE void midi(const uint8_t *m, size_t n)
     if (!m || !n)
         return;
     if (n == 1 && m[0] == 0xf8) {
+        bpsynth_fm1_realtime(0xf8);
         groove_sequence_clock();
         return;
     }
@@ -751,6 +753,7 @@ static FM1_DSP_CODE void midi(const uint8_t *m, size_t n)
         return;
     }
     if (n == 1 && (m[0] == 0xfa || m[0] == 0xfb || m[0] == 0xfc || m[0] == 0xff)) {
+        if (m[0] >= 0xfa && m[0] <= 0xfc) bpsynth_fm1_realtime(m[0]);
         groove_sequence_transport(m[0]);
         if (m[0] == 0xff) {
             groove_record_midi(m, n);

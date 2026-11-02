@@ -12,6 +12,7 @@ void bpsynth_fm1_cc(uint8_t cc, uint8_t val);
 void bpsynth_fm1_encoder(unsigned encoder_idx, int delta);
 void bpsynth_fm1_button(unsigned button_idx, int is_down);
 void bpsynth_fm1_panic(void);
+void bpsynth_fm1_realtime(uint8_t status);
 
 #include <stdbool.h>
 bool bpsynth_ui_is_save_open(void);
