@@ -420,12 +420,18 @@ typedef struct {
     uint8_t  flt_fm_src;      // 0=Osc 1, 1=Osc 2, 2=Sub/Osc 3, 3=Noise
     uint8_t  super_stereo_width; // 0..127 Super Osc stereo pan/phase width
 
-    /* Phase 4: Expressive Sequencer & Gater Expansion (64 bytes) */
-    uint8_t  seq_velocities[32]; // 32 steps per-step accent velocity
-    uint8_t  gater_lengths[32];  // 32 steps per-step gate length
+    /* Phase 4: Expressive Sequencer & Gater Expansion */
+    uint8_t  gater_step_vol[32];   // 32 bytes: Gater step volumes (0..3: OFF, GHOST, NORM, ACCENT)
+    uint8_t  gater_step_len[32];   // 32 bytes: Gater step lengths (0..3: 25%, 50%, 75%, TIE)
+    uint8_t  gater_active_steps;   // 1 byte: 1..32 Gater active steps
 
-    /* Remaining headroom padding to reach exactly 512 bytes */
-    uint8_t  reserved_expansion[263];
+    /* 32-Step Note Sequencer Expansion */
+    uint8_t  seq_notes_ext[16];    // 16 bytes: Steps 16..31 notes (steps 0..15 in seq_notes[16])
+    uint8_t  seq_velocities[32];   // 32 bytes: Per-step note velocity (0..127)
+    uint8_t  seq_gate_lengths[32]; // 32 bytes: Per-step note gate length (0..3: 25%, 50%, 75%, TIE)
+    uint16_t seq_ties_ext;         // 2 bytes: Steps 16..31 ties (steps 0..15 in seq_ties)
+    uint8_t  seq_active_steps;     // 1 byte: 1..32 Sequencer active steps
+    uint8_t  reserved_expansion[179]; // 179 bytes padding to reach exactly 512 bytes total!
 } SynthPreset;
 #pragma pack(pop)
 

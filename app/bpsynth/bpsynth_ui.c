@@ -466,13 +466,44 @@ void bpsynth_ui_button(unsigned button_idx, int is_down) {
         return;
     }
 
-    if (button_idx == 11) { /* SEQ Button -> 32-Step Trance Gater */
-        if (current_page == BPSYNTH_PAGE_GATER) {
-            gater_tab = (gater_tab + 1) % 2;
+    if (button_idx == 11) { /* SEQ Button -> Cycles Sequencer & Gater */
+        if (current_page == BPSYNTH_PAGE_SEQ) {
+            seq_tab++;
+            if (seq_tab >= 3) {
+                current_page = BPSYNTH_PAGE_GATER;
+                gater_tab = 0;
+            }
+        } else if (current_page == BPSYNTH_PAGE_GATER) {
+            gater_tab++;
+            if (gater_tab >= 2) {
+                current_page = BPSYNTH_PAGE_SEQ;
+                seq_tab = 0;
+            }
         } else {
-            current_page = BPSYNTH_PAGE_GATER;
-            gater_tab = 0;
+            current_page = BPSYNTH_PAGE_SEQ;
+            seq_tab = 0;
         }
+        return;
+    }
+
+    if (button_idx == 12) { /* PLAY Button -> Transport Toggle */
+        if (current_page == BPSYNTH_PAGE_GATER) {
+            gaterSw_LCD = !gaterSw_LCD;
+            trigger_popup(POPUP_SLIDER, "GATER", gaterSw_LCD ? "RUNNING" : "STOPPED", gaterSw_LCD ? 127 : 0);
+        } else {
+            seq_play_mode = (seq_play_mode > 0) ? 0 : 3; /* 0=OFF, 3=FREE */
+            trigger_popup(POPUP_SLIDER, "SEQUENCER", (seq_play_mode > 0) ? "PLAY (FREE)" : "STOPPED", (seq_play_mode > 0) ? 127 : 0);
+        }
+        return;
+    }
+
+    if (button_idx == 13) { /* REC Button -> Step Record Arm */
+        seq_rec_armed = !seq_rec_armed;
+        if (current_page != BPSYNTH_PAGE_SEQ) {
+            current_page = BPSYNTH_PAGE_SEQ;
+            seq_tab = 0;
+        }
+        trigger_popup(POPUP_SLIDER, "STEP REC", seq_rec_armed ? "ARMED (PLAY KEYS)" : "DISARMED", seq_rec_armed ? 127 : 0);
         return;
     }
 }
@@ -644,6 +675,8 @@ void bpsynth_ui_encoder(unsigned encoder_idx, int delta) {
                 else if (lfo_tab == 1) trem_inv = new_inv;
                 else if (lfo_tab == 2) vibr_inv = new_inv;
             }
+        } else if (current_page == BPSYNTH_PAGE_SEQ) {
+            seq_cursor = (uint8_t)clamp_val((int)seq_cursor + delta, 0, 31);
         } else if (current_page == BPSYNTH_PAGE_GATER) {
             gater_cursor = (uint8_t)clamp_val((int)gater_cursor + delta, 0, 31);
         } else if (current_page == BPSYNTH_PAGE_ARP) {
@@ -700,6 +733,9 @@ void bpsynth_ui_encoder(unsigned encoder_idx, int delta) {
             env_tab = clamp_val(env_tab + delta, 0, 2);
         } else if (current_page == BPSYNTH_PAGE_LFO) {
             lfo_tab = clamp_val(lfo_tab + delta, 0, 2);
+        } else if (current_page == BPSYNTH_PAGE_SEQ) {
+            seq_play_mode = (uint8_t)clamp_val((int)seq_play_mode + delta, 0, 3);
+            trigger_popup(POPUP_SLIDER, "PLAY MODE", seq_play_mode_names[seq_play_mode], seq_play_mode * 42);
         } else if (current_page == BPSYNTH_PAGE_GATER) {
             gaterSw_LCD = (delta > 0) ? 1 : 0;
             trigger_popup(POPUP_NONE, gaterSw_LCD ? "GATER: ON" : "GATER: OFF", "", gaterSw_LCD);
@@ -1331,6 +1367,133 @@ void bpsynth_ui_encoder(unsigned encoder_idx, int delta) {
                         if (!ArpHold_LCD) arp_hold_off();
                         trigger_popup(POPUP_NONE, ArpHold_LCD ? "LATCH: ON" : "LATCH: OFF", "", ArpHold_LCD);
                     }
+                    break;
+                }
+            }
+        }
+        return;
+    }
+
+    if (current_page == BPSYNTH_PAGE_SEQ) {
+        if (seq_tab == 0) { /* 1.PATTERN TAB */
+            switch (encoder_idx) {
+                case 2: { /* Knob 1 -> NOTE PITCH */
+                    int note = (int)customSeqPatterns[0].notes[seq_cursor & 31] + delta;
+                    note = clamp_val(note, 0, 127);
+                    customSeqPatterns[0].notes[seq_cursor & 31] = (uint8_t)note;
+                    if (note > 0) {
+                        audio_note_on((uint8_t)note, 100);
+                    }
+                    char nbuf[16];
+                    if (note == 0) snprintf(nbuf, sizeof(nbuf), "REST");
+                    else {
+                        static const char* nms[] = {"C","C#","D","D#","E","F","F#","G","G#","A","A#","B"};
+                        snprintf(nbuf, sizeof(nbuf), "%s%d (%d)", nms[note % 12], (note / 12) - 1, note);
+                    }
+                    trigger_popup(POPUP_SLIDER, "NOTE PITCH", nbuf, note);
+                    break;
+                }
+                case 3: { /* Knob 2 -> GATE LENGTH / TIE */
+                    uint8_t cur = customSeqPatterns[0].gate_lengths[seq_cursor & 31];
+                    cur = (uint8_t)clamp_val((int)cur + delta, 0, 3);
+                    customSeqPatterns[0].gate_lengths[seq_cursor & 31] = cur;
+                    if (cur == 3) {
+                        customSeqPatterns[0].ties |= (1U << (seq_cursor & 31));
+                    } else {
+                        customSeqPatterns[0].ties &= ~(1U << (seq_cursor & 31));
+                    }
+                    trigger_popup(POPUP_SLIDER, "GATE LEN", seq_gate_len_names[cur], cur * 42);
+                    break;
+                }
+                case 4: { /* Knob 3 -> VELOCITY */
+                    int step = (abs(delta) > 1) ? 4 : 1;
+                    int vel = (int)customSeqPatterns[0].velocities[seq_cursor & 31] + (delta > 0 ? step : -step);
+                    vel = clamp_val(vel, 0, 127);
+                    customSeqPatterns[0].velocities[seq_cursor & 31] = (uint8_t)vel;
+                    char vbuf[16];
+                    snprintf(vbuf, sizeof(vbuf), "%d", vel);
+                    trigger_popup(POPUP_SLIDER, "VELOCITY", vbuf, vel);
+                    break;
+                }
+                case 5: { /* Knob 4 -> ACTIVE STEPS (1..32) */
+                    seq_active_steps = (uint8_t)clamp_val((int)seq_active_steps + delta, 1, 32);
+                    customSeqPatterns[0].range = seq_active_steps;
+                    seq_rebuild_step_pool();
+                    char sbuf[16];
+                    snprintf(sbuf, sizeof(sbuf), "%d / 32", seq_active_steps);
+                    trigger_popup(POPUP_SLIDER, "STEPS", sbuf, (seq_active_steps * 127) / 32);
+                    break;
+                }
+            }
+        } else if (seq_tab == 1) { /* 2.PLAYBACK TAB */
+            switch (encoder_idx) {
+                case 2: { /* Knob 1 -> PLAY MODE */
+                    seq_play_mode = (uint8_t)clamp_val((int)seq_play_mode + delta, 0, 3);
+                    trigger_popup(POPUP_SLIDER, "PLAY MODE", seq_play_mode_names[seq_play_mode], seq_play_mode * 42);
+                    break;
+                }
+                case 3: { /* Knob 2 -> RATE / SIZE */
+                    uint8_t sz = customSeqPatterns[0].noteSize;
+                    sz = (uint8_t)clamp_val((int)sz + delta, 0, 5);
+                    customSeqPatterns[0].noteSize = sz;
+                    trigger_popup(POPUP_SLIDER, "RATE", arp_notesize_names[sz], sz * 25);
+                    break;
+                }
+                case 4: { /* Knob 3 -> LOOP MODE */
+                    seq_loop_mode = (uint8_t)clamp_val((int)seq_loop_mode + delta, 0, 3);
+                    trigger_popup(POPUP_SLIDER, "LOOP MODE", seq_loop_mode_names[seq_loop_mode], seq_loop_mode * 42);
+                    break;
+                }
+                case 5: { /* Knob 4 -> SCALE QUANTIZE */
+                    seq_scale_idx = (uint8_t)clamp_val((int)seq_scale_idx + delta, 0, 8);
+                    trigger_popup(POPUP_SLIDER, "SCALE", seq_scale_names[seq_scale_idx], seq_scale_idx * 15);
+                    break;
+                }
+            }
+        } else if (seq_tab == 2) { /* 3.GROOVE TAB */
+            switch (encoder_idx) {
+                case 2: { /* Knob 1 -> TEMPO */
+                    ArpTempo_LCD = (uint8_t)clamp_val((int)ArpTempo_LCD + delta * 2, 0, 127);
+                    uint16_t bpm = 40 + ((uint16_t)ArpTempo_LCD * 200) / 127;
+                    char bbuf[16];
+                    snprintf(bbuf, sizeof(bbuf), "%d BPM", bpm);
+                    trigger_popup(POPUP_SLIDER, "TEMPO", bbuf, ArpTempo_LCD);
+                    break;
+                }
+                case 3: { /* Knob 2 -> SWING */
+                    seq_swing = (uint8_t)clamp_val((int)seq_swing + delta * 2, 0, 50);
+                    char swbuf[16];
+                    snprintf(swbuf, sizeof(swbuf), "%d%%", 50 + seq_swing / 2);
+                    trigger_popup(POPUP_SLIDER, "SWING", swbuf, seq_swing * 2);
+                    break;
+                }
+                case 4: { /* Knob 3 -> BEAT LOOP */
+                    seq_beat_loop = (uint8_t)clamp_val((int)seq_beat_loop + delta, 0, SEQ_BL_COUNT - 1);
+                    seq_rebuild_step_pool();
+                    trigger_popup(POPUP_SLIDER, "BEAT LOOP", seq_beat_loop_names[seq_beat_loop], seq_beat_loop * 9);
+                    break;
+                }
+                case 5: { /* Knob 4 -> TEMPLATE / CLEAR */
+                    static uint8_t seq_template = 0;
+                    seq_template = (uint8_t)clamp_val((int)seq_template + delta, 0, 3);
+                    if (seq_template == 0) {
+                        for (int s = 0; s < 32; s++) {
+                            customSeqPatterns[0].notes[s] = 0;
+                            customSeqPatterns[0].velocities[s] = 100;
+                            customSeqPatterns[0].gate_lengths[s] = 1;
+                        }
+                        customSeqPatterns[0].ties = 0;
+                    } else if (seq_template == 1) { // Up Chromatic
+                        for (int s = 0; s < 32; s++) customSeqPatterns[0].notes[s] = 48 + s;
+                    } else if (seq_template == 2) { // 5ths
+                        static const uint8_t fths[] = {48, 55, 60, 67, 48, 55, 60, 67};
+                        for (int s = 0; s < 32; s++) customSeqPatterns[0].notes[s] = fths[s % 8];
+                    } else if (seq_template == 3) { // Octaves
+                        static const uint8_t octs[] = {48, 60, 48, 60, 48, 60, 72, 60};
+                        for (int s = 0; s < 32; s++) customSeqPatterns[0].notes[s] = octs[s % 8];
+                    }
+                    static const char* tnames[] = {"CLEAR ALL", "CHROMATIC", "FIFTHS", "OCTAVES"};
+                    trigger_popup(POPUP_SLIDER, "TEMPLATE", tnames[seq_template], seq_template * 42);
                     break;
                 }
             }
@@ -2934,6 +3097,78 @@ static void render_ringmod_graphic(unsigned cx, unsigned cy, unsigned w, unsigne
     draw_text(cx + 6, floor_y + 2, "BALANCED MODULATOR [CARRIER & SIDEBANDS]", 1, COL_DIM, COL_BG);
 }
 
+static void render_seq_grid(unsigned x, unsigned y, unsigned w, unsigned h) {
+    draw_fill(x, y, w, h, COL_BG);
+    draw_fill(x, y, w, 1, COL_BORDER);
+    draw_fill(x, y + h - 1, w, 1, COL_BORDER);
+
+    static const char* nms[] = {"C","C#","D","D#","E","F","F#","G","G#","A","A#","B"};
+
+    for (int step = 0; step < 32; step++) {
+        int row = (step < 16) ? 0 : 1;
+        int col = step & 15;
+
+        unsigned cx = x + 2 + col * 14;
+        unsigned cy = (row == 0) ? (y + 4) : (y + 39);
+
+        bool is_active = (step < seq_active_steps);
+        bool is_cursor = (step == seq_cursor);
+        bool is_playhead = (step == (seq_step & 31)) && (seq_play_mode > 0);
+
+        uint8_t note = customSeqPatterns[0].notes[step & 31];
+        uint8_t glen = customSeqPatterns[0].gate_lengths[step & 31];
+        uint8_t vel = customSeqPatterns[0].velocities[step & 31];
+
+        // Base cell
+        draw_fill(cx, cy, 13, 32, COL_PANEL);
+
+        if (!is_active) {
+            draw_fill(cx, cy, 13, 32, COL_BG);
+            draw_fill(cx, cy, 13, 32, COL_BORDER);
+        } else {
+            // Note pitch text
+            if (note == 0) {
+                draw_text(cx + 2, cy + 3, "--", 1, COL_DIM, COL_PANEL);
+            } else {
+                char sname[8];
+                int oct = (note / 12) - 1;
+                snprintf(sname, sizeof(sname), "%s%d", nms[note % 12], oct);
+                uint16_t txt_col = is_playhead ? COL_GREEN : COL_TEXT;
+                draw_text(cx + 1, cy + 3, sname, 1, txt_col, COL_PANEL);
+            }
+
+            // Velocity bar on right
+            if (note > 0 && vel > 0) {
+                unsigned vh = (vel * 16) / 127;
+                if (vh < 2) vh = 2;
+                if (vh > 18) vh = 18;
+                draw_fill(cx + 10, cy + 30 - vh, 2, vh, is_playhead ? COL_GREEN : COL_CYAN);
+            }
+
+            // TIE connector bridge to next step
+            if (glen == 3 && col < 15 && (step + 1 < seq_active_steps)) {
+                if (customSeqPatterns[0].notes[(step + 1) & 31] > 0) {
+                    draw_fill(cx + 12, cy + 24, 3, 3, COL_ACCENT);
+                }
+            }
+        }
+
+        // Playhead indicator: green top border
+        if (is_playhead) {
+            draw_fill(cx, cy, 13, 2, COL_GREEN);
+            draw_fill(cx, cy + 30, 13, 2, COL_GREEN);
+        }
+
+        // Cursor indicator: bright amber frame
+        if (is_cursor) {
+            draw_fill(cx, cy, 13, 1, COL_ACCENT);
+            draw_fill(cx, cy + 31, 13, 1, COL_ACCENT);
+            draw_fill(cx, cy, 1, 32, COL_ACCENT);
+            draw_fill(cx + 12, cy, 1, 32, COL_ACCENT);
+        }
+    }
+}
+
 static void render_gater_grid(unsigned x, unsigned y, unsigned w, unsigned h) {
     draw_fill(x, y, w, h, COL_BG);
     draw_fill(x, y, w, 1, COL_BORDER);
@@ -4015,6 +4250,119 @@ void bpsynth_ui_render(void (*fill_fn)(unsigned x, unsigned y, unsigned w, unsig
 
         draw_text(8, 230, "TAP [ARP] TO FLIP TABS   [HOME]: EXIT", 1, COL_ACCENT, COL_BG);
         return;
+    }
+
+    if (current_page == BPSYNTH_PAGE_SEQ) {
+        /* Tab Bar: 3 Tabs (1.PATTERN, 2.PLAYBACK, 3.GROOVE) */
+        draw_fill(10, 28, 220, 16, COL_PANEL);
+        draw_fill(10, 44, 220, 1, COL_BORDER);
+
+        const char *seqtabs[] = {"1.PATTERN", "2.PLAYBACK", "3.GROOVE"};
+        for (int t = 0; t < 3; t++) {
+            unsigned tx = 14 + t * 62;
+            bool active = (seq_tab == t);
+            if (active) {
+                draw_fill(tx, 30, 58, 14, COL_ACCENT);
+                draw_text(tx + 4, 33, seqtabs[t], 1, COL_BG, COL_ACCENT);
+            } else {
+                draw_text(tx + 4, 33, seqtabs[t], 1, COL_DIM, COL_PANEL);
+            }
+        }
+
+        // REC ARMED badge at top right
+        if (seq_rec_armed) {
+            draw_fill(175, 30, 52, 14, COL_RED);
+            draw_text(178, 33, "REC ARM", 1, COL_TEXT, COL_RED);
+        } else if (seq_play_mode > 0) {
+            draw_fill(192, 30, 35, 14, COL_GREEN);
+            draw_text(196, 33, "PLAY", 1, COL_BG, COL_GREEN);
+        }
+
+        if (seq_tab == 0) {
+            /* 1.PATTERN TAB: 32-Step Matrix */
+            render_seq_grid(8, 48, 224, 76);
+
+            uint8_t cur_note = customSeqPatterns[0].notes[seq_cursor & 31];
+            uint8_t cur_len  = customSeqPatterns[0].gate_lengths[seq_cursor & 31] & 3;
+            uint8_t cur_vel  = customSeqPatterns[0].velocities[seq_cursor & 31];
+
+            char note_str[16];
+            if (cur_note == 0) snprintf(note_str, sizeof(note_str), "REST");
+            else {
+                static const char* nms[] = {"C","C#","D","D#","E","F","F#","G","G#","A","A#","B"};
+                snprintf(note_str, sizeof(note_str), "%s%d", nms[cur_note % 12], (cur_note / 12) - 1);
+            }
+
+            char vel_str[16];
+            snprintf(vel_str, sizeof(vel_str), "%d", cur_vel);
+
+            char steps_buf[16];
+            snprintf(steps_buf, sizeof(steps_buf), "%d/32", seq_active_steps);
+
+            draw_slider(6,   130, 54, 40, "PITCH", cur_note,         0, 127, false, note_str);
+            draw_slider(65,  130, 54, 40, "GATE",  cur_len,          0, 3,   false, seq_gate_len_names[cur_len]);
+            draw_slider(124, 130, 54, 40, "VEL",   cur_vel,          0, 127, false, vel_str);
+            draw_slider(183, 130, 54, 40, "STEPS", seq_active_steps, 1, 32,  false, steps_buf);
+
+            char cur_info[48];
+            snprintf(cur_info, sizeof(cur_info), "STEP %02d: %s | VEL %d | %s",
+                     seq_cursor + 1, note_str, cur_vel, seq_gate_len_names[cur_len]);
+            draw_text(8, 178, cur_info, 1, COL_TEXT, COL_BG);
+
+            draw_text(8, 198, "SELECT: STEP (01-32)  ALGO: PLAY MODE", 1, COL_DIM, COL_BG);
+            draw_text(8, 212, "PLAY: START/STOP      REC: ARMED REC", 1, COL_DIM, COL_BG);
+        } else if (seq_tab == 1) {
+            /* 2.PLAYBACK TAB */
+            draw_fill(10, 50, 220, 72, COL_PANEL);
+            draw_text(24, 60, "SEQUENCER ENGINE SETUP", 1, COL_ACCENT, COL_PANEL);
+
+            char st_info[48];
+            snprintf(st_info, sizeof(st_info), "MODE: %s | RATE: %s | LOOP: %s",
+                     seq_play_mode_names[seq_play_mode],
+                     arp_notesize_names[customSeqPatterns[0].noteSize],
+                     seq_loop_mode_names[seq_loop_mode]);
+            draw_text(24, 80, st_info, 1, COL_TEXT, COL_PANEL);
+
+            char sc_info[48];
+            snprintf(sc_info, sizeof(sc_info), "SCALE QUANTIZE: %s", seq_scale_names[seq_scale_idx]);
+            draw_text(24, 100, sc_info, 1, COL_CYAN, COL_PANEL);
+
+            uint8_t sz = customSeqPatterns[0].noteSize;
+            draw_slider(6,   130, 54, 40, "PLAY",  seq_play_mode, 0, 3, false, seq_play_mode_names[seq_play_mode]);
+            draw_slider(65,  130, 54, 40, "RATE",  sz,            0, 5, false, arp_notesize_names[sz]);
+            draw_slider(124, 130, 54, 40, "LOOP",  seq_loop_mode, 0, 3, false, seq_loop_mode_names[seq_loop_mode]);
+            draw_slider(183, 130, 54, 40, "SCALE", seq_scale_idx, 0, 8, false, seq_scale_names[seq_scale_idx]);
+
+            draw_text(8, 198, "SELECT: STEP (01-32)  ALGO: PLAY MODE", 1, COL_DIM, COL_BG);
+            draw_text(8, 212, "K1:PLAY  K2:RATE  K3:LOOP  K4:SCALE", 1, COL_DIM, COL_BG);
+        } else {
+            /* 3.GROOVE TAB */
+            draw_fill(10, 50, 220, 72, COL_PANEL);
+            draw_text(24, 60, "GROOVE & BEAT JUMP", 1, COL_ACCENT, COL_PANEL);
+
+            uint16_t bpm = 40 + ((uint16_t)ArpTempo_LCD * 200) / 127;
+            char bbuf[32];
+            snprintf(bbuf, sizeof(bbuf), "TEMPO: %d BPM | SWING: %d%%", bpm, 50 + seq_swing / 2);
+            draw_text(24, 80, bbuf, 1, COL_TEXT, COL_PANEL);
+
+            char bl_info[48];
+            snprintf(bl_info, sizeof(bl_info), "BEAT LOOP: %s", seq_beat_loop_names[seq_beat_loop]);
+            draw_text(24, 100, bl_info, 1, COL_CYAN, COL_PANEL);
+
+            char bpm_str[16];
+            snprintf(bpm_str, sizeof(bpm_str), "%d BPM", bpm);
+
+            char sw_str[16];
+            snprintf(sw_str, sizeof(sw_str), "%d%%", 50 + seq_swing / 2);
+
+            draw_slider(6,   130, 54, 40, "TEMPO", ArpTempo_LCD,   0, 127, false, bpm_str);
+            draw_slider(65,  130, 54, 40, "SWING", seq_swing,      0, 50,  false, sw_str);
+            draw_slider(124, 130, 54, 40, "BEAT",  seq_beat_loop,  0, 14,  false, seq_beat_loop_names[seq_beat_loop]);
+            draw_slider(183, 130, 54, 40, "LOAD",  0,              0, 3,   false, "TEMPLATE");
+
+            draw_text(8, 198, "SELECT: STEP (01-32)  ALGO: PLAY MODE", 1, COL_DIM, COL_BG);
+            draw_text(8, 212, "K1:TEMPO  K2:SWING  K3:BEAT  K4:TEMPLATE", 1, COL_DIM, COL_BG);
+        }
     }
 
     if (current_page == BPSYNTH_PAGE_GATER) {

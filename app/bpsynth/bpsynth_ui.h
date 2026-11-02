@@ -12,7 +12,8 @@ enum bpsynth_page {
     BPSYNTH_PAGE_LFO,
     BPSYNTH_PAGE_FX,
     BPSYNTH_PAGE_ARP,
-    BPSYNTH_PAGE_GATER
+    BPSYNTH_PAGE_GATER,
+    BPSYNTH_PAGE_SEQ
 };
 
 enum bpsynth_popup {

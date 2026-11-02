@@ -7,12 +7,14 @@
 #define SEQ_EEPROM_ADDR 0x6000
 
 typedef struct {
-    uint8_t notes[16];   // 0 = REST, 1..127 = MIDI Note
-    uint16_t ties;       // bitmask of ties (1 = tied to next step)
-    uint8_t noteSize;    // 0..5 (WHO, HLF, QTR, 8TH, 16T, 32D)
-    uint8_t tempo;       // 0..127
-    uint8_t range;       // 1..16 step range limit
-    uint8_t padding;     // struct alignment padding (22 bytes total)
+    uint8_t notes[32];        // 0 = REST, 1..127 = MIDI Note
+    uint8_t velocities[32];   // 0..127 step velocity (default 100)
+    uint8_t gate_lengths[32]; // 0=25%, 1=50%, 2=75%, 3=100% TIE
+    uint32_t ties;            // 32-bit bitmask of ties (1 = tied to next step)
+    uint8_t noteSize;         // 0..5 (WHO, HLF, QTR, 8TH, 16T, 32D)
+    uint8_t tempo;            // 0..127
+    uint8_t range;            // 1..32 step range limit
+    uint8_t padding;          // struct alignment padding
 } SeqPattern;
 
 extern volatile SeqPattern customSeqPatterns[8];
@@ -26,13 +28,13 @@ extern uint8_t seq_fwd_pressed;
 extern uint8_t seq_save_state;
 extern volatile uint8_t seq_clear_state;
 extern volatile uint8_t seq_param_sel;
-extern volatile uint8_t seq_play_mode; // 0=OFF, 1=KEY, 2=FREE
+extern volatile uint8_t seq_play_mode; // 0=OFF, 1=KEY, 2=HOLD, 3=FREE
 extern volatile uint8_t seq_loop_mode; // 0=Fwd, 1=Rev, 2=Bnce, 3=Brwn
 extern volatile uint8_t seq_beat_loop; // 0=ALL, 1..4=B1..B4, 5..10=Pairs, 11..14=Triplets
 extern volatile uint8_t seq_pending_beat_loop; // 255 = none, or armed beat loop mode waiting for beat completion
 extern volatile bool seq_bl_single_mode;       // true = Single Beat Jump mode, false = Combi mode
 extern volatile uint8_t seq_pool_size;
-extern uint8_t seq_step_pool[16];
+extern uint8_t seq_step_pool[32];
 extern volatile uint8_t seq_split_mode; // Legacy/Unused
 extern volatile uint8_t seq_split_point; // Legacy/Unused
 extern volatile uint8_t seq_edit_focus; // 0=Step, 1=BPM, 2=Size, 3=BL, 4=Range
@@ -41,9 +43,23 @@ extern volatile uint8_t seq_one_shot_finished;
 extern volatile uint8_t seq_reset_flag;
 extern volatile uint8_t seq_velocity;
 extern volatile uint8_t seq_scale_idx;
+
+/* 32-Step Note Sequencer additions */
+extern uint8_t seq_cursor;
+extern uint8_t seq_tab;
+extern uint8_t seq_active_steps;
+extern uint8_t seq_rec_armed;
+extern volatile bool seq_gate_released;
+extern uint8_t seq_swing;
+
 void seq_rebuild_step_pool(void);
 void seq_set_beat_loop(uint8_t bl_mode);
 extern const uint8_t scale_lut[9][12];
+extern const char* seq_scale_names[];
+extern const char* seq_play_mode_names[];
+extern const char* seq_loop_mode_names[];
+extern const char* seq_gate_len_names[];
+
 extern uint8_t seq_root_note;
 extern volatile uint8_t last_kb_note;
 extern volatile uint8_t pending_kb_note;

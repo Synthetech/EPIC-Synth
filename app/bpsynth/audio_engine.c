@@ -1736,14 +1736,25 @@ void fill_audio_half(uint16_t* ptr, uint16_t samples) {
             }
         } else {
             uint16_t bpm = 40 + ((uint16_t)ArpTempo_LCD * 200) / 127;
-            static const float seq_note_size_beats[6] = {4.0f, 2.0f, 1.0f, 0.5f, 0.25f, 0.125f};
-            float samples_per_step = (2646000.0f / (float)bpm) * seq_note_size_beats[nsz];
+            if (bpm < 20) bpm = 120;
+            static const uint16_t seq_sizes_ms[6] = {1000, 500, 250, 125, 62, 31};
+            float samples_per_step = (5292.0f / (float)bpm) * (float)seq_sizes_ms[nsz];
             if (samples_per_step < 50.0f) samples_per_step = 50.0f;
             seq_phase += ((float)(samples / 2)) / samples_per_step;
             if (seq_phase >= 1.0f) {
                 seq_phase -= 1.0f;
                 if (seq_phase >= 1.0f) seq_phase = 0.0f;
                 seq_tick_playback();
+            }
+        }
+
+        // Gate length check: if non-tied note, release when gate fraction reached
+        if (!seq_gate_released && last_seq_midi_note > 0) {
+            uint8_t glen = customSeqPatterns[0].gate_lengths[seq_step & 31];
+            float gate_frac = (glen == 0) ? 0.25f : (glen == 1) ? 0.50f : (glen == 2) ? 0.75f : 1.0f;
+            if (glen < 3 && seq_phase >= gate_frac) {
+                audio_seq_note_off(last_seq_midi_note);
+                seq_gate_released = true;
             }
         }
     } else {

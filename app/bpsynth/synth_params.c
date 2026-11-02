@@ -538,18 +538,23 @@ void preset_serialize_from_engine(SynthPreset* p, const char* name, uint8_t cate
     p->gaterPattern_LCD  = ptn_mask;
     customGaterPatterns[0] = ptn_mask;
     p->gaterNoteSize_LCD = (gaterNoteSize_LCD <= 5) ? gaterNoteSize_LCD : 3;
-    memcpy(p->seq_velocities, gater_step_vol, 32);
-    memcpy(p->gater_lengths, gater_step_len, 32);
-    p->seq_range = gater_active_steps;
+    memcpy(p->gater_step_vol, gater_step_vol, 32);
+    memcpy(p->gater_step_len, gater_step_len, 32);
+    p->gater_active_steps = gater_active_steps;
 
     // Sequencer (Saved directly with each patch)
     for (int s = 0; s < 16; s++) {
         p->seq_notes[s] = customSeqPatterns[0].notes[s];
+        p->seq_notes_ext[s] = customSeqPatterns[0].notes[s + 16];
     }
-    p->seq_ties     = customSeqPatterns[0].ties;
+    p->seq_ties     = (uint16_t)(customSeqPatterns[0].ties & 0xFFFF);
+    p->seq_ties_ext = (uint16_t)((customSeqPatterns[0].ties >> 16) & 0xFFFF);
+    memcpy(p->seq_velocities, (void*)customSeqPatterns[0].velocities, 32);
+    memcpy(p->seq_gate_lengths, (void*)customSeqPatterns[0].gate_lengths, 32);
     p->seq_noteSize = (customSeqPatterns[0].noteSize <= 5) ? customSeqPatterns[0].noteSize : 3;
-    p->seq_range    = (customSeqPatterns[0].range >= 1 && customSeqPatterns[0].range <= 16) ? customSeqPatterns[0].range : 16;
-    p->seq_playMode = (seq_play_mode <= 2) ? seq_play_mode : 0;
+    p->seq_range    = (customSeqPatterns[0].range >= 1 && customSeqPatterns[0].range <= 32) ? customSeqPatterns[0].range : 16;
+    p->seq_active_steps = p->seq_range;
+    p->seq_playMode = (seq_play_mode <= 3) ? seq_play_mode : 0;
     p->seq_loopMode = (seq_loop_mode <= 3) ? seq_loop_mode : 0;
     p->seq_scaleIdx = (seq_scale_idx <= 8) ? seq_scale_idx : 0;
     p->seq_beatLoop = (seq_beat_loop < SEQ_BL_COUNT) ? seq_beat_loop : 0;
@@ -740,13 +745,14 @@ void preset_apply_to_engine(const SynthPreset* p) {
     gater_noteSize = (p->gaterNoteSize_LCD <= 5) ? p->gaterNoteSize_LCD : 3;
     gaterNoteSize_LCD = gater_noteSize;
     {
-        bool all_zero = true;
+        bool gater_has_data = false;
         for (int i = 0; i < 32; i++) {
-            if (p->seq_velocities[i] != 0) { all_zero = false; break; }
+            if (p->gater_step_vol[i] != 0) { gater_has_data = true; break; }
         }
-        if (!all_zero) {
-            memcpy(gater_step_vol, p->seq_velocities, 32);
-            memcpy(gater_step_len, p->gater_lengths, 32);
+        if (gater_has_data) {
+            memcpy(gater_step_vol, p->gater_step_vol, 32);
+            memcpy(gater_step_len, p->gater_step_len, 32);
+            gater_active_steps = (p->gater_active_steps >= 1 && p->gater_active_steps <= 32) ? p->gater_active_steps : 16;
         } else {
             /* Decode authentic 16-bit preset pattern */
             uint16_t ptn = p->gaterPattern_LCD;
@@ -769,41 +775,72 @@ void preset_apply_to_engine(const SynthPreset* p) {
             } else {
                 load_gater_template(0);
             }
+            gater_active_steps = 16;
         }
-    }
-    if (p->seq_range >= 1 && p->seq_range <= 32) {
-        gater_active_steps = p->seq_range;
-    } else {
-        gater_active_steps = 16;
     }
     static const uint16_t seq_sizes_ms[6] = {1000, 500, 250, 125, 62, 31};
     gater_noteLength = seq_sizes_ms[gater_noteSize];
 
     // Sequencer (Restore per-patch sequence)
     seq_stop();
-    if (p->seq_range < 1 || p->seq_range > 16 || p->seq_noteSize > 5) {
+    if (p->seq_range < 1 || p->seq_range > 32 || p->seq_noteSize > 5) {
         // Blank or uninitialized: default to clean rests
-        for (int s = 0; s < 16; s++) {
+        for (int s = 0; s < 32; s++) {
             customSeqPatterns[0].notes[s] = 0;
+            customSeqPatterns[0].velocities[s] = 100;
+            customSeqPatterns[0].gate_lengths[s] = 1; // 50%
         }
         customSeqPatterns[0].ties     = 0;
         customSeqPatterns[0].noteSize = 3; // 8th note
         customSeqPatterns[0].range    = 16;
+        seq_active_steps = 16;
         seq_play_mode = 0; // OFF
         seq_loop_mode = 0; // Fwd
         seq_scale_idx = 0; // Chromatic (OFF)
         seq_beat_loop = 0; // ALL
     } else {
-        for (int s = 0; s < 16; s++) {
-            customSeqPatterns[0].notes[s] = (p->seq_notes[s] <= 127) ? p->seq_notes[s] : 0;
-        }
-        customSeqPatterns[0].ties     = p->seq_ties;
+        uint8_t effective_range = (p->seq_range >= 1 && p->seq_range <= 32) ? p->seq_range : 16;
+        customSeqPatterns[0].range = effective_range;
+        seq_active_steps = effective_range;
         customSeqPatterns[0].noteSize = p->seq_noteSize;
-        customSeqPatterns[0].range    = p->seq_range;
-        seq_play_mode = (p->seq_playMode <= 2) ? p->seq_playMode : 0;
+        seq_play_mode = (p->seq_playMode <= 3) ? p->seq_playMode : 0;
         seq_loop_mode = (p->seq_loopMode <= 3) ? p->seq_loopMode : 0;
         seq_scale_idx = (p->seq_scaleIdx <= 8) ? p->seq_scaleIdx : 0;
         seq_beat_loop = (p->seq_beatLoop < SEQ_BL_COUNT) ? p->seq_beatLoop : 0;
+
+        bool has_vel_data = false;
+        for (int s = 0; s < 32; s++) {
+            if (p->seq_velocities[s] != 0) { has_vel_data = true; break; }
+        }
+
+        if (has_vel_data) {
+            for (int s = 0; s < 16; s++) {
+                customSeqPatterns[0].notes[s] = (p->seq_notes[s] <= 127) ? p->seq_notes[s] : 0;
+                customSeqPatterns[0].notes[s + 16] = (p->seq_notes_ext[s] <= 127) ? p->seq_notes_ext[s] : 0;
+            }
+            customSeqPatterns[0].ties = (uint32_t)p->seq_ties | ((uint32_t)p->seq_ties_ext << 16);
+            memcpy((void*)customSeqPatterns[0].velocities, p->seq_velocities, 32);
+            memcpy((void*)customSeqPatterns[0].gate_lengths, p->seq_gate_lengths, 32);
+        } else {
+            // First migration from authentic user preset sequence:
+            for (int s = 0; s < 16; s++) {
+                uint8_t n = (p->seq_notes[s] <= 127) ? p->seq_notes[s] : 0;
+                customSeqPatterns[0].notes[s] = n;
+                customSeqPatterns[0].velocities[s] = (n > 0) ? 100 : 0;
+                bool tied = (p->seq_ties & (1U << s)) != 0;
+                customSeqPatterns[0].gate_lengths[s] = tied ? 3 : 2; // 3=100% TIE, 2=75%
+                if (effective_range == 16) {
+                    customSeqPatterns[0].notes[s + 16] = n;
+                    customSeqPatterns[0].velocities[s + 16] = (n > 0) ? 100 : 0;
+                    customSeqPatterns[0].gate_lengths[s + 16] = tied ? 3 : 2;
+                } else {
+                    customSeqPatterns[0].notes[s + 16] = 0;
+                    customSeqPatterns[0].velocities[s + 16] = 100;
+                    customSeqPatterns[0].gate_lengths[s + 16] = 1;
+                }
+            }
+            customSeqPatterns[0].ties = (uint32_t)p->seq_ties | (effective_range == 16 ? ((uint32_t)p->seq_ties << 16) : 0);
+        }
     }
     selectedSeqPatternIdx = 0;
     seq_rebuild_step_pool();
@@ -1314,13 +1351,7 @@ void sanitize_synth_state(void) {
         }
     }
 
-    // 2. Super Osc sequencer restriction: not allowed with Sequencer
-    if (engineMode == 0) {
-        if (seq_play_mode > 0) {
-            seq_stop();
-            seq_play_mode = 0;
-        }
-    }
+    // 2. Super Osc sequencer restriction: allowed on high-performance engine
 
     // 3. FX combinations: ensure active mix automatically enables the effect switch
 }

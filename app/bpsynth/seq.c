@@ -27,7 +27,7 @@ volatile uint8_t seq_beat_loop = 0; // 0=ALL, 1..4=B1..B4, 5..10=Pairs, 11..14=T
 volatile uint8_t seq_pending_beat_loop = 255; // 255 = none, otherwise queued mode
 volatile bool seq_bl_single_mode = false;     // true = Single Beat Jump mode
 volatile uint8_t seq_pool_size = 16;
-uint8_t seq_step_pool[16] = {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15};
+uint8_t seq_step_pool[32] = {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31};
 static volatile uint8_t seq_virtual_step = 0;
 volatile uint8_t seq_split_mode = 0;
 volatile uint8_t seq_split_point = 60; // C4 default
@@ -39,6 +39,19 @@ volatile uint8_t seq_velocity = 100;
 volatile uint8_t seq_scale_idx = 0;
 volatile uint8_t seq_pending_save_mask = 0;
 volatile int8_t seq_pending_dump_req = -1;
+
+/* 32-Step Sequencer additions */
+uint8_t seq_cursor = 0;
+uint8_t seq_tab = 0;
+uint8_t seq_active_steps = 16;
+uint8_t seq_rec_armed = 0;
+volatile bool seq_gate_released = false;
+uint8_t seq_swing = 0; // 0..50 (50% straight to 75% max swing)
+
+const char* seq_scale_names[9] = {"OFF", "MAJ", "MIN", "P.MAJ", "P.MIN", "DOR", "PHR", "LYD", "MIX"};
+const char* seq_play_mode_names[4] = {"OFF", "KEY", "HOLD", "FREE"};
+const char* seq_loop_mode_names[4] = {"FWD", "REV", "BNCE", "BROWN"};
+const char* seq_gate_len_names[4] = {"25% STAC", "50% NORM", "75% PULS", "100% TIE"};
 
 void seq_rebuild_step_pool(void) {
     uint8_t p = 0;
@@ -204,8 +217,10 @@ const SeqStepRect seq_gap_rects[16] = {
 
 void seq_init(void) {
     for (int p = 0; p < 8; p++) {
-        for (int s = 0; s < 16; s++) {
+        for (int s = 0; s < 32; s++) {
             customSeqPatterns[p].notes[s] = 0; // REST default
+            customSeqPatterns[p].velocities[s] = 100;
+            customSeqPatterns[p].gate_lengths[s] = 1; // 50%
         }
         customSeqPatterns[p].ties = 0;
         customSeqPatterns[p].noteSize = 3; // 8th note
@@ -213,6 +228,7 @@ void seq_init(void) {
         customSeqPatterns[p].range = 16; // 16 steps default
         customSeqPatterns[p].padding = 0;
     }
+    seq_active_steps = 16;
     seq_beat_loop = 0;
     seq_rebuild_step_pool();
 }
@@ -250,7 +266,7 @@ void seq_reset_clock(void) {
     __disable_irq();
     seq_pending_beat_loop = 255;
     volatile SeqPattern* ptn = &customSeqPatterns[0];
-    uint8_t pool_lim = (seq_pool_size >= 1 && seq_pool_size <= 16) ? seq_pool_size : 16;
+    uint8_t pool_lim = (seq_pool_size >= 1 && seq_pool_size <= 32) ? seq_pool_size : 32;
     uint8_t current_range = (ptn->range >= 1 && ptn->range <= pool_lim) ? ptn->range : pool_lim;
 
     if (seq_loop_mode == 1) { // Rev (Backward)
@@ -299,7 +315,7 @@ void seq_tick_playback(void) {
     }
 
     volatile SeqPattern* ptn = &customSeqPatterns[0];
-    uint8_t pool_lim = (seq_pool_size >= 1 && seq_pool_size <= 16) ? seq_pool_size : 16;
+    uint8_t pool_lim = (seq_pool_size >= 1 && seq_pool_size <= 32) ? seq_pool_size : 32;
     uint8_t current_range = (ptn->range >= 1 && ptn->range <= pool_lim) ? ptn->range : pool_lim;
 
     if (seq_virtual_step >= current_range) {
@@ -397,11 +413,14 @@ void seq_tick_playback(void) {
 
     seq_step = seq_step_pool[seq_virtual_step % pool_lim];
 
-    uint8_t note = ptn->notes[seq_step & 15];
+    uint8_t note = ptn->notes[seq_step & 31];
     bool was_tied = false;
-    if (last_played_step != 255 && last_played_step < 16) {
-        was_tied = (ptn->ties & (1 << (last_played_step & 15))) != 0;
+    if (last_played_step != 255 && last_played_step < 32) {
+        was_tied = ((ptn->ties & (1U << (last_played_step & 31))) != 0) ||
+                   (ptn->gate_lengths[last_played_step & 31] == 3);
     }
+
+    seq_gate_released = false;
 
     if (note == 0) { // REST
         if (last_seq_midi_note > 0) {
@@ -430,7 +449,8 @@ void seq_tick_playback(void) {
             if (final_note > 127) final_note = 127;
         }
 
-        uint8_t vel = (seq_velocity > 0) ? seq_velocity : 100;
+        uint8_t vel = ptn->velocities[seq_step & 31];
+        if (vel == 0) vel = (seq_velocity > 0) ? seq_velocity : 100;
 
         if (was_tied && last_seq_midi_note > 0) {
             // SLIDE: Glide to new pitch without envelope retrigger (legato portamento)
@@ -473,12 +493,16 @@ bool handle_seq_midi_note(uint8_t status, uint8_t note, uint8_t vel) {
     __disable_irq();
 
     uint8_t msg_type = status & 0xF0;
-    if (seq_edit_mode) {
+    if (seq_rec_armed || seq_edit_mode) {
         if (msg_type == 0x90 && vel > 0) {
             seq_held_note = note;
             last_kb_note = note;
-            customSeqPatterns[0].notes[seq_edit_cursor & 15] = note;
+            customSeqPatterns[0].notes[seq_cursor & 31] = note;
+            customSeqPatterns[0].velocities[seq_cursor & 31] = vel;
             audio_note_on(note, vel);
+            uint8_t rng = customSeqPatterns[0].range;
+            if (rng < 1 || rng > 32) rng = 16;
+            seq_cursor = (seq_cursor + 1) % rng;
             screen_dirty = true;
             __set_PRIMASK(primask);
             return true;
@@ -486,9 +510,6 @@ bool handle_seq_midi_note(uint8_t status, uint8_t note, uint8_t vel) {
         if (msg_type == 0x80 || (msg_type == 0x90 && vel == 0)) {
             if (note == seq_held_note) {
                 audio_note_off(note);
-                if (seq_fwd_pressed == 0) {
-                    seq_edit_cursor = (seq_edit_cursor + 1) & 15;
-                }
                 seq_held_note = 0;
                 seq_fwd_pressed = 0;
                 screen_dirty = true;

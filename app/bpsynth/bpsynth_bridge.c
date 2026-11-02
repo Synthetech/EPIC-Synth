@@ -37,7 +37,7 @@ void HAL_Delay(uint32_t ms) {
 #include "user_presets_backup.h"
 
 #define BPSYNTH_EEPROM_FLASH_OFFSET 131072
-#define BPSYNTH_STORAGE_MAGIC 0x34534e45 /* "E2S4" - EPIC2 Synth Magic V4 */
+#define BPSYNTH_STORAGE_MAGIC 0x35534e45 /* "E2S5" - EPIC2 Synth Magic V4 */
 
 static void init_default_user_presets(void) {
     uint8_t *flash_mem = bpsynth_get_flash();
@@ -93,7 +93,7 @@ static void init_default_user_presets(void) {
         p.fm_env_mod = 0;
         p.pwm_phase_mode = 0;
 
-        /* Convert authentic 16-bit preset gaterPattern_LCD into seq_velocities and gater_lengths */
+        /* Convert authentic 16-bit preset gaterPattern_LCD into gater_step_vol and gater_step_len */
         uint16_t ptn = p.gaterPattern_LCD;
         if (ptn == 0 && p.gaterPtn_LCD < 8) {
             ptn = GATER_PATTERNS[p.gaterPtn_LCD];
@@ -102,17 +102,37 @@ static void init_default_user_presets(void) {
             for (int s = 0; s < 16; s++) {
                 bool on = (ptn & (1 << (15 - s))) != 0;
                 if (on) {
-                    p.seq_velocities[s] = 3; /* ACCENT full volume */
-                    p.gater_lengths[s] = 3;  /* 100% full length / TIE into next step */
+                    p.gater_step_vol[s] = 3; /* ACCENT full volume */
+                    p.gater_step_len[s] = 3;  /* 100% full length / TIE into next step */
                 } else {
-                    p.seq_velocities[s] = 0; /* OFF */
-                    p.gater_lengths[s] = 1;  /* 50% default */
+                    p.gater_step_vol[s] = 0; /* OFF */
+                    p.gater_step_len[s] = 1;  /* 50% default */
                 }
-                p.seq_velocities[s + 16] = p.seq_velocities[s];
-                p.gater_lengths[s + 16] = p.gater_lengths[s];
+                p.gater_step_vol[s + 16] = p.gater_step_vol[s];
+                p.gater_step_len[s + 16] = p.gater_step_len[s];
             }
         }
-        p.seq_range = 16;
+        p.gater_active_steps = 16;
+
+        /* For sequencer: translate authentic notes and ties into 32-step array preserving exact range! */
+        uint8_t rng = (p.seq_range >= 1 && p.seq_range <= 32) ? p.seq_range : 16;
+        p.seq_active_steps = rng;
+        for (int s = 0; s < 16; s++) {
+            uint8_t note = (p.seq_notes[s] <= 127) ? p.seq_notes[s] : 0;
+            p.seq_velocities[s] = (note > 0) ? 100 : 0;
+            bool tied = (p.seq_ties & (1U << s)) != 0;
+            p.seq_gate_lengths[s] = tied ? 3 : 2; // 3=100% TIE, 2=75%
+            if (rng == 16) {
+                p.seq_notes_ext[s] = note;
+                p.seq_velocities[s + 16] = p.seq_velocities[s];
+                p.seq_gate_lengths[s + 16] = p.seq_gate_lengths[s];
+            } else {
+                p.seq_notes_ext[s] = 0;
+                p.seq_velocities[s + 16] = 100;
+                p.seq_gate_lengths[s + 16] = 1;
+            }
+        }
+        p.seq_ties_ext = (rng == 16) ? p.seq_ties : 0;
 
         uint32_t addr = PRESET_EEPROM_BASE_ADDR + (PRESET_SIZE * i);
         if (addr + sizeof(SynthPreset) <= 131072) {
