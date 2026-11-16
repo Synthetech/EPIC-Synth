@@ -778,6 +778,7 @@ void bpsynth_fm1_cc(uint8_t cc, uint8_t val) {
         case 127: seq_scale_idx = (val <= 8) ? val : ((val * 9) / 128); break;
         default: break;
     }
+    screen_dirty = true;
 }
 
 
