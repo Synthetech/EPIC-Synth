@@ -286,9 +286,14 @@ void groove_sequence_keep_transport(unsigned restore);
 unsigned groove_lock_parameter_count(unsigned track);
 const char *groove_lock_parameter_name(unsigned track, unsigned parameter);
 struct groove_project *groove_project_scratch(void); /* control-only, transient */
-/* Project sectors stay at 0..68 KiB; a single shared 456 KiB sample bank follows. */
+/* Project sectors stay at 0..68 KiB; user presets/sample bank follow. */
+#ifdef FM1_HOST_TEST
 enum { GROOVE_SAMPLE_OFFSET = 69632, GROOVE_SAMPLE_BYTES = 466944,
        GROOVE_FLASH_BYTES = GROOVE_SAMPLE_OFFSET + GROOVE_SAMPLE_BYTES };
+#else
+enum { GROOVE_SAMPLE_OFFSET = 69632, GROOVE_SAMPLE_BYTES = 192512,
+       GROOVE_FLASH_BYTES = GROOVE_SAMPLE_OFFSET + GROOVE_SAMPLE_BYTES };
+#endif
 /* The last Flash sector holds per-slot tuning tables (app/project.c), so the
  * sample bank accepted for new transfers stops one sector short. A bank already
  * stored at the old full size stays readable; it only blocks tuning saves. */

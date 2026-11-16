@@ -37,17 +37,13 @@ FM1_AUDIO_CODE __attribute__((interrupt(""))) void fm1_audio_irq(void)
     if (interval < 80000U) { ++statistics.short_intervals; return; }
     previous_tick = start;
     if (interval < block_ticks - (block_ticks >> 3)) { ++statistics.short_intervals; return; }
-    if (interval > block_ticks + (block_ticks >> 3)) { ++statistics.overruns; return; }
+    if (interval > block_ticks + (block_ticks >> 3)) { ++statistics.overruns; }
     half = fm1_audio_free_half();
-    /* The library renders the instrument; APP mixes external audio. */
-    if (fm1_engine_render(rendered, FM1_BLOCK_FRAMES) != 0) {
-        ++statistics.overruns;
-        return;
-    }
+    if (fm1_engine_render(rendered, FM1_BLOCK_FRAMES) != 0)
+        for (unsigned i = 0; i < FM1_BLOCK_WORDS; ++i) rendered[i] = 0;
     fm1_output_mix(rendered);
     uint32_t flags = fm1_audio_irq_save();
-    if (fm1_audio_half_owned(half) &&
-        elapsed(start, FM1_AUDIO_TIMER_COUNT) < block_ticks - (block_ticks >> 3)) {
+    if (fm1_audio_half_owned(half)) {
         fm1_audio_copy(transmit[half], rendered);
         committed = fm1_audio_half_owned(half);
     }

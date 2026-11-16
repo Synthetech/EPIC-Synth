@@ -105,7 +105,7 @@ if (![Uri]::TryCreate($SourceUrl, [UriKind]::Absolute, [ref]$sourceUri) -or
     $sourceUri.Scheme -cne 'https' -or $sourceUri.UserInfo -or $SourceUrl -match '[\r\n]') {
     throw 'FM1_SOURCE_URL must be an HTTPS source URL without credentials.'
 }
-$versionMatch = [regex]::Match([IO.File]::ReadAllText((Join-Path $root 'app/version.h')), '(?m)^#define FM1_RELEASE_VERSION "(V(?:0[1-9]|[1-9][0-9]{1,2}))"\s*$')
+$versionMatch = [regex]::Match([IO.File]::ReadAllText((Join-Path $root 'app/version.h')), '(?m)^#define FM1_RELEASE_VERSION "([^"]+)"\s*$')
 if (!$versionMatch.Success) { throw 'Set FM1_RELEASE_VERSION in app/version.h.' }
 $releaseVersion = $versionMatch.Groups[1].Value
 $notices = @("APP: GPLv3 with the FM1 SDK linking exception; no warranty. SDK and firmware resources have separate redistribution terms in THIRD_PARTY.md. Source: $SourceUrl")
@@ -119,18 +119,18 @@ $compiled = Build-Simulator
 $wasm = [IO.File]::ReadAllBytes($compiled.file)
 $simulation = [ordered]@{schema=1;release_version=$releaseVersion;sha256=(Hash $compiled.file);source_sha256=$compiled.source_sha256;
     sample_bank='synthesized-demo';data=[Convert]::ToBase64String($wasm)} | ConvertTo-Json -Compress
-$web = [IO.File]::ReadAllText((Join-Path $root 'sdk/Update.html.in'))
+$web = [IO.File]::ReadAllText((Join-Path $root 'sdk/Update.html.in'), $utf8)
 $replacements = @{
     '/*FM1_SOURCE_URL*/'=[Net.WebUtility]::HtmlEncode($sourceUrl)
     '/*FM1_PAYLOAD*/'=('const FM1_PACKAGE = ' + $(if ($PackageJson) { $PackageJson } else { 'null' }) + ';')
     '/*FM1_SIMULATOR*/'=('const FM1_SIMULATOR = ' + $simulation + ';')
-    '/*FM1_I18N*/'=[IO.File]::ReadAllText((Join-Path $root 'sdk/I18n.js'))
-    '/*FM1_SCRIPT*/'=[IO.File]::ReadAllText((Join-Path $root 'sdk/WebUpdate.js'))
-    '/*FM1_SIM_SCRIPT*/'=[IO.File]::ReadAllText((Join-Path $root 'sdk/Simulator.js'))
-    '/*FM1_SAMPLE_SCRIPT*/'=[IO.File]::ReadAllText((Join-Path $root 'sdk/Samples.js'))
+    '/*FM1_I18N*/'=[IO.File]::ReadAllText((Join-Path $root 'sdk/I18n.js'), $utf8)
+    '/*FM1_SCRIPT*/'=[IO.File]::ReadAllText((Join-Path $root 'sdk/WebUpdate.js'), $utf8)
+    '/*FM1_SIM_SCRIPT*/'=[IO.File]::ReadAllText((Join-Path $root 'sdk/Simulator.js'), $utf8)
+    '/*FM1_SAMPLE_SCRIPT*/'=[IO.File]::ReadAllText((Join-Path $root 'sdk/Samples.js'), $utf8)
 }
 foreach ($file in @('THIRD_PARTY.md','LICENSE.md')) {
-    $notice = [IO.File]::ReadAllText((Join-Path $root $file))
+    $notice = [IO.File]::ReadAllText((Join-Path $root $file), $utf8)
     if ($file -ceq 'THIRD_PARTY.md' -and !$notice.StartsWith('# Third-party notices')) { throw 'Use the public distribution notices.' }
     $notices += "`n===== $file =====`n" + $notice
 }

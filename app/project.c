@@ -40,10 +40,16 @@ static int recover_staging(void);
 extern int groove_project_apply_edit(const struct groove_project *, unsigned) __attribute__((weak));
 static int apply_edit(const struct groove_project *p, unsigned operation)
 {
+    struct groove_project copy = *p;
+    copy.mute = 0xFF; // 100% mute all 8 stock tracks so stock engine never plays ghost voices
+    for (unsigned t = 0; t < GROOVE_TRACKS; ++t) {
+        copy.preset[t].volume = 0;
+        copy.arp[t][1] |= 0x80U; // Enable arp so live MIDI notes never trigger engine_note()
+    }
     if (groove_project_apply_edit)
-        return groove_project_apply_edit(p, operation);
+        return groove_project_apply_edit(&copy, operation);
     groove_edit_checkpoint(operation);
-    return groove_project_apply(p);
+    return groove_project_apply(&copy);
 }
 struct groove_project *groove_project_scratch(void) { return &record.project; }
 

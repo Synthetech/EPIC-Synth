@@ -1,6 +1,8 @@
 @echo off
 rem SPDX-License-Identifier: GPL-3.0-only WITH GPL-3.0-linking-exception
 setlocal
+if "%FM1_PI32_TOOLCHAIN%"=="" set "FM1_PI32_TOOLCHAIN=C:\jl\pi32"
+if "%FM1_SOURCE_URL%"=="" set "FM1_SOURCE_URL=https://open.m-vave.com/fm1-workbench"
 if "%~1"=="" goto build
 if /i "%~1"=="--help" goto help
 if /i "%~1"=="--web" goto web

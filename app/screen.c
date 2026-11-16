@@ -1,4 +1,5 @@
-﻿#include "bpsynth_ui.h"
+#include "bpsynth/bpsynth_ui.h"
+#include "bpsynth/bpsynth_bridge.h"
 /* SPDX-License-Identifier: GPL-3.0-only WITH GPL-3.0-linking-exception */
 #include "instrument.h"
 #include "fm_patch.h"
@@ -63,6 +64,12 @@ static __attribute__((noinline)) void paint_fill(unsigned x, unsigned y, unsigne
     for (unsigned row = first; row < end; ++row)
         for (unsigned col = x; col < right; ++col)
             paint_pixels[(row - paint_top) * (paint_end - paint_x) + col - paint_x] = color;
+}
+void bpsynth_get_paint_clip(unsigned *rendering, unsigned *top_row, unsigned *bot_row)
+{
+    *rendering = paint_rendering;
+    *top_row = paint_top;
+    *bot_row = paint_top + PAINT_ROWS;
 }
 static const uint8_t punctuation[][6] = {
     {33,0,0,0x5f,0,0}, {34,0,7,0,7,0}, {36,0x24,0x2a,0x7f,0x2a,0x12},
@@ -987,6 +994,7 @@ static __attribute__((noinline)) void draw_ble(const struct fm1_ble_status *stat
         paint_fill(0, 0, 240, 240, BACK);
         paint_fill(0, 29, 240, 1, PANEL);
         text(8, 8, ble_view ? "MIDI HOST" : "BLUETOOTH", 2, ACCENT, BACK);
+        text(176, 12, "FW " FM1_RELEASE_VERSION, 1, ACCENT, BACK);
     }
     const char *state = !on ? "BLUETOOTH OFF" : !frame_radio.ready ? "RADIO AVAILABLE ON DEVICE"
         : status->pending ? "APPLYING SETTINGS"
@@ -1360,8 +1368,12 @@ static __attribute__((noinline, cold, minsize)) void boot_draw(void)
 }
 static void draw_page_body(const struct fm1_ble_status *ble)
 {
-    bpsynth_ui_render(paint_fill, text);
-    return;
+    if (page != BLE) {
+        cache->shown_page = page;
+        bpsynth_ui_render(paint_fill, text);
+        return;
+    }
+    fm1_bluetooth_get_status(&frame_radio);
     unsigned visible = boot_active ? STARTUP : glo_down && glo_used ? MIX : page;
     if (visible != cache->shown_page) {
         cache->shown_page = visible;
@@ -1582,6 +1594,13 @@ static void draw_page(const struct fm1_ble_status *ble)
 }
 static void draw(const struct fm1_ble_status *ble)
 {
+    if (page != BLE) {
+        frame_ble = *ble;
+        paint_priority = 0;
+        cache = &saved_cache;
+        draw_page(&frame_ble);
+        return;
+    }
     unsigned visible = glo_down && glo_used ? MIX : page;
     frame_time = fm1_millis();
     if (boot_active) {
@@ -1774,6 +1793,10 @@ void groove_screen_init(void)
     fm1_controls_init();
     for (unsigned key = 0; key < 41; ++key) fm1_led_set(key, 0);
     fm1_screen_init();
+#ifndef FM1_HOST_TEST
+    bpsynth_fm1_init();
+    bpsynth_fm1_pump_audio();
+#endif
     boot_started = fm1_millis();
     boot_active = 1;
     struct fm1_ble_status ble = {0};
@@ -1804,6 +1827,50 @@ static void select_track(int delta)
 static int apply_controls(const struct fm1_controls *controls, uint32_t now,
                           const struct fm1_ble_status *ble)
 {
+#ifndef FM1_HOST_TEST
+    if (page != BLE) {
+        uint32_t old_buttons = previous_buttons;
+        uint32_t pressed = controls->buttons & ~old_buttons;
+        uint32_t changed_buttons = controls->buttons ^ old_buttons;
+        uint32_t old_keys = previous_keys;
+        previous_buttons = controls->buttons;
+        previous_keys = controls->keys;
+        if (pressed & BUTTON(GLO)) {
+            page = BLE;
+            glo_down = glo_used = ble_view = ble_forget = ble_action = 0;
+            ble_result = 0;
+            return 1;
+        }
+        if (!bpsynth_ui_is_save_open()) {
+            octave = clamp(octave + !!(pressed & BUTTON(OCT_UP)) - !!(pressed & BUTTON(OCT_DOWN)), -2, 2);
+        }
+        for (unsigned b = 0; b < 14; ++b) {
+            if (b != GLO && (changed_buttons & (1U << b))) {
+                bpsynth_fm1_button(b, (controls->buttons >> b) & 1U);
+            }
+        }
+        for (unsigned e = 0; e < 7; ++e) {
+            if (controls->encoders[e] != 0) {
+                bpsynth_fm1_encoder(e, controls->encoders[e]);
+            }
+        }
+        for (unsigned key = 0; key < 27; ++key) {
+            unsigned is_down = (controls->keys >> key) & 1U;
+            unsigned was_down = (old_keys >> key) & 1U;
+            if (!is_down && key_note[key] != 0xff) {
+                bpsynth_fm1_note_off(key_note[key]);
+                key_note[key] = 0xff;
+            } else if (is_down && !was_down && key_note[key] == 0xff) {
+                int n = 48 + octave * 12 + (int)key;
+                if (n < 0) n = 0;
+                if (n > 127) n = 127;
+                key_note[key] = (uint8_t)n;
+                bpsynth_fm1_note_on((uint8_t)n, 100);
+            }
+        }
+        return 1;
+    }
+#endif
     uint32_t pressed = controls->buttons & ~previous_buttons;
     uint32_t old_keys = previous_keys, key_down = controls->keys & ~old_keys;
     unsigned play_handled = 0;
@@ -1915,7 +1982,7 @@ static int apply_controls(const struct fm1_controls *controls, uint32_t now,
         unsigned tapped = !glo_used && now - glo_ms < 600U;
         glo_down = 0;
         blocked_keys |= controls->keys;
-        if (tapped) page = page == MIX ? music_page : MIX;
+        if (tapped) { page = page == BLE ? music_page : BLE; ble_view = ble_forget = ble_action = 0; ble_result = 0; }
     }
     if ((controls->buttons & (BUTTON(EDIT) | BUTTON(REC))) == (BUTTON(EDIT) | BUTTON(REC)) &&
         (pressed & (BUTTON(EDIT) | BUTTON(REC))) && groove_source_type(track) == GROOVE_DX7) {
@@ -2496,6 +2563,9 @@ controls_done:
 
 void groove_screen_control(void)
 {
+#ifndef FM1_HOST_TEST
+    bpsynth_fm1_pump_audio();
+#endif
     struct fm1_controls controls;
     fm1_controls_read(&controls);
     uint32_t now = fm1_millis(), key_down = controls.keys & ~previous_keys;
@@ -2592,11 +2662,20 @@ void groove_screen_control(void)
         return;
     /* Input changes do not wait for the animation timer. LCD work is bounded
      * separately and continues on later polls, even between animation frames. */
-    if (now - frame_ms >= 33U || page != old_page || input_changed || saved_cache.shown_page == ~0U) {
+    unsigned need_draw = (page == BLE)
+        ? (now - frame_ms >= 33U || page != old_page || input_changed || saved_cache.shown_page == ~0U)
+        : (page != old_page || saved_cache.shown_page == ~0U || bpsynth_ui_needs_redraw(now));
+    if (need_draw) {
         frame_ms = now;
         draw(&ble);
+#ifndef FM1_HOST_TEST
+        bpsynth_fm1_pump_audio();
+#endif
     }
     paint_flush();
+#ifndef FM1_HOST_TEST
+    bpsynth_fm1_pump_audio();
+#endif
 }
 
 void groove_screen_mmc(unsigned command)
@@ -2901,3 +2980,5 @@ static void algorithm_draw(unsigned algorithm, unsigned muted)
         number(x + 8, y + 3, i + 1, 1, 1, muted & (1U << i) ? DIM : BACK, bg);
     }
 }
+
+bool bpsynth_is_ble_page(void) { return page == BLE; }

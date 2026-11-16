@@ -313,6 +313,9 @@ SECTIONS
         *(.ble_att_bss)
         *(.ble_gatt_bss)
         *(.btstack_pool)
+        . = ALIGN(32);
+        fm1_exchange_begin = .;
+        KEEP(*(.bss.exchange))
         *(.bss .bss.*)
         *(COMMON)
         *(.mem_heap)

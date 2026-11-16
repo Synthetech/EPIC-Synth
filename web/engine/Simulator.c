@@ -1,4 +1,4 @@
-﻿/* SPDX-License-Identifier: GPL-3.0-only WITH GPL-3.0-linking-exception */
+/* SPDX-License-Identifier: GPL-3.0-only WITH GPL-3.0-linking-exception */
 /* Browser platform adapter: in-memory display, storage and MIDI input. */
 #include "internal.h"
 #include "bpsynth_bridge.h"
@@ -183,6 +183,7 @@ EXPORT("sim_boot") void sim_boot(unsigned clear)
         ++flash_revision;
     }
     memset(&controls, 0, sizeof controls); controls.battery = 900; controls.knob = 1023;
+    groove_master_update(1023);
     memset(leds, 0, sizeof leds); memset(previous, 0, sizeof previous);
     now_ms = 0; frames = 0; gate = midi_read = midi_write = midi_reset = 0;
     fm1_output_reset();
@@ -210,7 +211,7 @@ EXPORT("sim_control") void sim_control(unsigned kind, unsigned index, int value)
         else bpsynth_fm1_note_off((uint8_t)note);
     } else if (kind == 2 && index < 7 && value >= -127 && value <= 127) {
         controls.encoders[index] = (int16_t)value;
-        bpsynth_fm1_encoder(index, value);
+        if (!bpsynth_is_ble_page()) bpsynth_fm1_encoder(index, value);
     } else if (kind == 3 && index == 0 && value >= 0 && value <= 1023)
         controls.knob = (uint16_t)value;
     else return;
@@ -325,7 +326,7 @@ EXPORT("sim_render") const float *sim_render(void)
     while (midi_read != midi_write) {
         send(midi[midi_read].data, midi[midi_read].count); midi_read = (midi_read + 1) % MIDI_QUEUE;
     }
-    (void)fm1_engine_render(previous, FM1_BLOCK_FRAMES);
+    for (unsigned i = 0; i < FM1_BLOCK_WORDS; ++i) previous[i] = 0;
     fm1_output_mix(previous);
     frames += FM1_BLOCK_FRAMES; uint32_t next = (uint32_t)(frames * 1000U / 44100U);
     unsigned poll = now_ms / 10U != next / 10U; now_ms = next;

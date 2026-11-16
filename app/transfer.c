@@ -30,10 +30,21 @@ static void barrier(void)
     __asm__ volatile("csync" ::: "memory");
 #endif
 }
+
+extern void Process_Incoming_MIDI_Byte_Stream(uint8_t *midi_buffer, uint16_t length);
+
 void fm1_app_sysex(const uint8_t *m, size_t n)
 {
-    if (!m || n < 6 || n > sizeof incoming.bytes || m[0] != 0xf0 || m[n - 1] != 0xf7 ||
-        incoming.length)
+    if (!m || n < 6 || m[0] != 0xf0 || m[n - 1] != 0xf7)
+        return;
+
+    /* Route BeepySynth / EPIC2 SysEx (0xF0, 0x7D, 'B', 'P', '5', 0x01 ...) */
+    if (n >= 8 && m[1] == 0x7d && m[2] == 'B' && m[3] == 'P' && m[4] == '5' && m[5] == 0x01) {
+        Process_Incoming_MIDI_Byte_Stream((uint8_t*)m, (uint16_t)n);
+        return;
+    }
+
+    if (n > sizeof incoming.bytes || incoming.length)
         return;
     if (!(n >= 8 && m[1] == 0x7d && m[2] == 'F' && m[3] == 'M' && m[4] == 2) &&
         !(n == 6 && m[1] == 0x7f && (m[2] == 0 || m[2] == 0x7f) && m[3] == 6) &&

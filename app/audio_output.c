@@ -2,6 +2,7 @@
 #include "audio_output.h"
 #include "fm1_engine_control.h"
 #include "fm1_audio_io.h"
+#include "bpsynth/bpsynth_bridge.h"
 
 static unsigned output_gain;
 static int32_t usb_pcm[FM1_BLOCK_WORDS] __attribute__((aligned(32)));
@@ -15,7 +16,11 @@ static inline __attribute__((always_inline)) int32_t limit(int64_t value)
 FM1_AUDIO_CODE void fm1_output_mix(int32_t *output)
 {
     if (!output) return;
+    bpsynth_fm1_pull_isr(output, FM1_BLOCK_FRAMES);
     unsigned target = fm1_engine_output_level();
+#ifdef FM1_HOST_TEST
+    if (target == 0) target = 127U;
+#endif
     if (target > 127U) target = 127U;
     if (output_gain < target) output_gain += target - output_gain > 8U ? 8U : target - output_gain;
     else if (output_gain > target) output_gain -= output_gain - target > 8U ? 8U : output_gain - target;
