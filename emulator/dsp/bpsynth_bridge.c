@@ -524,14 +524,12 @@ void USBD_MIDI_SendReport(USBD_HandleTypeDef *pdev, uint8_t *report, uint16_t le
 void bpsynth_fm1_cc(uint8_t cc, uint8_t val) {
     val &= 0x7F;
     switch (cc) {
-        case 0:
-        case 32: activePresetBank = (val > 0) ? 1 : 0; break;
+        case 0:  activePresetBank = (val > 0) ? 1 : 0; break;
         case 1:  ModWheel_set(val); break;
         case 2:  vibr_atk = val; break;
         case 3:  vibr_sus = val; break;
         case 4:  vibr_rel = val; break;
         case 5:  portamento = val; break;
-        case 10: vibr_inv = (val > 63) ? 1 : 0; break;
         case 6: {
             uint8_t wave = (val <= 4) ? val : ((val * 5) / 128);
             if (wave > 4) wave = 4;
@@ -541,6 +539,25 @@ void bpsynth_fm1_cc(uint8_t cc, uint8_t val) {
             break;
         }
         case 7:  amp_volume = val; break;
+        case 8:  flt_link = (val > 63) ? 1 : 0; break;
+        case 9:  flt_routing = (val > 63 || val == 1) ? 1 : 0; break;
+        case 10: vibr_inv = (val > 63) ? 1 : 0; break;
+        case 11: {
+            int8_t st = (int8_t)((int)val - 64);
+            if (st < -24) st = -24;
+            if (st > 24) st = 24;
+            poly2_off1 = st;
+            mono_tune1 = (int8_t)((int)val - 64);
+            break;
+        }
+        case 12: {
+            int8_t st = (int8_t)((int)val - 64);
+            if (st < -24) st = -24;
+            if (st > 24) st = 24;
+            poly2_off2 = st;
+            mono_tune2 = (int8_t)((int)val - 64);
+            break;
+        }
         case 13: DelaySw_LCD = (val > 63) ? 1 : 0; break;
         case 14: DelayTime_LCD = val; break;
         case 15: DelayFb_LCD = val; break;
@@ -613,6 +630,19 @@ void bpsynth_fm1_cc(uint8_t cc, uint8_t val) {
             mono_pdp = d;
             break;
         }
+        case 31: pitch_atk = val; break;
+        case 32: pitch_dec = val; break;
+        case 33: pitch_sus = val; break;
+        case 34:
+            ArpSw_LCD = (val > 63) ? 1 : 0;
+            if (ArpSw_LCD == 0) arp_stop();
+            break;
+        case 35: ArpTempo_LCD = val; break;
+        case 36: midiClock = (val > 63) ? true : false; break;
+        case 37: ArpNoteSize_LCD = (val <= 7) ? val : ((val * 8) / 128); break;
+        case 38: ArpMode_LCD = (val <= 7) ? val : ((val * 8) / 128); break;
+        case 39: ArpHold_LCD = (val > 63) ? 1 : 0; break;
+        case 40: ArpOctPlus_LCD = (val > 63) ? 1 : 0; break;
         case 41: amp_atk = val; break;
         case 42: amp_dec = val; break;
         case 43: amp_sus = val; break;
@@ -628,15 +658,34 @@ void bpsynth_fm1_cc(uint8_t cc, uint8_t val) {
             flt_eg_depth = d;
             break;
         }
+        case 50: amp_velocity = val; break;
+        case 51: flt_vel = val; break;
+        case 52: fm_template = (val <= 4) ? val : ((val * 5) / 128); break;
+        case 53: fm_index = val; break;
+        case 54: fm_envdep = (int8_t)((int)val - 64); break;
+        case 55: fm_feedback = val; break;
+        case 56: fm_ratio = (int8_t)((int)val - 64); break;
+        case 57: amp_lfo_depth = val; break;
+        case 58: amp_lfo_rate = val; break;
+        case 59: vibr_depth = val; break;
+        case 60: vibr_speed = val; break;
+        case 61: key_trk_sw = (val > 63) ? 1 : 0; break;
+        case 62: key_trk_dep = val; break;
+        case 63: key_trk_exp = val; break;
+        case 64: trem_inv = (val > 63) ? 1 : 0; break;
         case 65: {
             uint8_t d = (val <= 2) ? val : ((val * 3) / 128);
             if (d > 2) d = 2;
             vibr_des = d;
             break;
         }
+        case 66: flt_lfo_speed = val; break;
+        case 67: vibr_wave = (val <= 4) ? val : ((val * 5) / 128); break;
+        case 68: flt_lfo_wave = (val <= 4) ? val : ((val * 5) / 128); break;
         case 69: pwm_depth = val; break;
         case 70: pwm_rate = val; break;
         case 71: flt_reso = val; break;
+        case 72: flt_lfo_depth = val; break;
         case 73: {
             uint8_t t = (val <= 4) ? val : ((val * 5) / 128);
             if (t > 4) t = 4;
@@ -653,6 +702,17 @@ void bpsynth_fm1_cc(uint8_t cc, uint8_t val) {
             uint8_t dc = (val <= 4) ? val : ((val * 5) / 128);
             if (dc > 4) dc = 4;
             drive_curve = dc;
+            break;
+        }
+        case 80: amp_lfo_wave = (val <= 4) ? val : ((val * 5) / 128); break;
+        case 81: trem_des = (val <= 2) ? val : ((val * 3) / 128); break;
+        case 82: trem_atk = val; break;
+        case 83: trem_sus = val; break;
+        case 84: trem_rel = val; break;
+        case 85: {
+            uint8_t rm = (val <= 3) ? val : ((val * 4) / 128);
+            if (rm > 3) rm = 3;
+            ReverbMode_LCD = rm;
             break;
         }
         case 86: ReverbSw_LCD = (val > 63) ? 1 : 0; break;
@@ -689,6 +749,12 @@ void bpsynth_fm1_cc(uint8_t cc, uint8_t val) {
         case 111: sub_oct = (val > 0) ? 1 : 0; break;
         case 112: pwm_phase_mode = (val <= 4) ? val : 0; break;
         case 113: mono_osc3_wave = (val <= 4) ? val : 0; break;
+        case 114: gaterSlew_LCD = val; break;
+        case 115: flt_lfo_atk = val; break;
+        case 116: flt_lfo_sus = val; break;
+        case 117: flt_lfo_rel = val; break;
+        case 118: flt_lfo_inv = (val > 63) ? 1 : 0; break;
+        case 119: flt_lfo_des = (val <= 2) ? val : ((val * 3) / 128); break;
         case 120:
         case 123:
             audio_all_notes_off();
@@ -697,9 +763,22 @@ void bpsynth_fm1_cc(uint8_t cc, uint8_t val) {
         case 121:
             classic_playMode = (val > 63) ? 1 : 0;
             break;
+                case 122: {
+            int r = (val <= 32) ? val : (1 + ((val * 31) / 127));
+            if (r < 1) r = 1;
+            if (r > 32) r = 32;
+            seq_active_steps = (uint8_t)r;
+            customSeqPatterns[selectedSeqPatternIdx].range = (uint8_t)r;
+            break;
+        }
+        case 124: seq_play_mode = (val <= 3) ? val : ((val * 4) / 128); break;
+        case 125: customSeqPatterns[selectedSeqPatternIdx].noteSize = (val <= 5) ? val : ((val * 6) / 128); break;
+        case 126: seq_loop_mode = (val <= 3) ? val : ((val * 4) / 128); break;
+        case 127: seq_scale_idx = (val <= 8) ? val : ((val * 9) / 128); break;
         default: break;
     }
 }
+
 
 void bpsynth_fm1_init(void) {
     fifo_head = 0;

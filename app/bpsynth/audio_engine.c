@@ -1144,6 +1144,7 @@ typedef struct {
     DSPfilter vcf;
     DSPfilter vcf2;
     DCBlock_t osc_dcblock;
+    float duty;
     uint32_t timestamp;
 } PolyVoice_t;
 
@@ -1994,7 +1995,7 @@ EPIC2_DSP_CODE void fill_audio_half(uint16_t* ptr, uint16_t samples) {
     // --- PWM Duty Cycle Computation (block-rate) ---
     // Each call processes (samples/2) stereo frames. samples = AUDIO_BUFF_SIZE/2 = 1000.
     // Frames per call = 1000/2 = 500. Call rate = 44100/500 = 88.2 Hz.
-    float current_duty;
+    float current_duty = 0.5f;
     if (pwm_wav > 0) {
         // Manual mode: pwm_wav 1..127 maps smoothly to safe musical range 0.05..0.95
         current_duty = 0.05f + ((float)(pwm_wav - 1) / 126.0f) * 0.90f;
@@ -2006,13 +2007,6 @@ EPIC2_DSP_CODE void fill_audio_half(uint16_t* ptr, uint16_t samples) {
         if (pwm_lfo_phase >= 1.0f) pwm_lfo_phase -= 1.0f;
         float lfo_depth = ((float)pwm_depth / 127.0f) * 0.44f;
         current_duty = 0.5f + sinf(pwm_lfo_phase * 6.28318530f) * lfo_depth;
-        if (current_duty < 0.05f) current_duty = 0.05f;
-        if (current_duty > 0.95f) current_duty = 0.95f;
-    } else {
-        // EG mode (depth=0): filter flt_env drives duty 0.5..0.95
-        float eg_depth = 0.44f * ((float)flt_eg_depth / 127.0f);
-        float eg_val = (voices[0].active) ? voices[0].flt_env.value : 0.0f;
-        current_duty = 0.5f + eg_val * eg_depth;
         if (current_duty < 0.05f) current_duty = 0.05f;
         if (current_duty > 0.95f) current_duty = 0.95f;
     }
@@ -2283,6 +2277,18 @@ EPIC2_DSP_CODE void fill_audio_half(uint16_t* ptr, uint16_t samples) {
             voices[v].flt_env.releaseRate = (voices[v].is_seq ? g_seq_flt_releaseRate : g_flt_releaseRate) * block_scale;
 
             ADSR_computeSample(&voices[v].flt_env);
+
+            if (pwm_wav > 0 || pwm_depth > 0) {
+                voices[v].duty = current_duty;
+            } else {
+                // EG Mode: Per-voice envelope modulation following this voice's envelope
+                float eg_val = voices[v].flt_env.value;
+                float sweep_depth = (flt_eg_depth != 0) ? (((float)flt_eg_depth / 63.0f) * 0.40f) : 0.38f;
+                float d = 0.50f + eg_val * sweep_depth;
+                if (d < 0.05f) d = 0.05f;
+                if (d > 0.95f) d = 0.95f;
+                voices[v].duty = d;
+            }
 
             float pitch_mod = 1.0f;
             if (!is_sync) {
@@ -2556,10 +2562,10 @@ EPIC2_DSP_CODE void fill_audio_half(uint16_t* ptr, uint16_t samples) {
                 if (engineMode == 1 || engineMode == 3) {
                     if (classic_playMode == 0 && engineMode != 3) {
                         // --- CLASSIC POLY: Osc 1, Osc 2, HardSync, Sub-Osc ---
-                        y2 = render_osc_fast(poly2_wave2, voices[v].phase2, voices[v].dt2, voices[v].inv_dt2, current_duty, &noise_rng_seed);
+                        y2 = render_osc_fast(poly2_wave2, voices[v].phase2, voices[v].dt2, voices[v].inv_dt2, voices[v].duty, &noise_rng_seed);
                         y2 = process_DCBlock(&voices[v].osc2_dcblock, y2);
 
-                        y1 = render_osc_fast(poly2_wave1, voices[v].phase, voices[v].dt, voices[v].inv_dt, current_duty, &noise_rng_seed);
+                        y1 = render_osc_fast(poly2_wave1, voices[v].phase, voices[v].dt, voices[v].inv_dt, voices[v].duty, &noise_rng_seed);
                         y1 = process_DCBlock(&voices[v].osc_dcblock, y1);
 
                         if (mono_sync == 1) {
@@ -2587,20 +2593,20 @@ EPIC2_DSP_CODE void fill_audio_half(uint16_t* ptr, uint16_t samples) {
                         // --- CLASSIC MONO: 3-OSC Stack / HardSync (HQ 4-point PolyBLEP) ---
                         if (mono_sync == 1) {
                             // HardSync ON: 2-Osc HardSync (Osc 1 is Master trigger, Osc 2 is Slave audio)
-                            y2 = render_osc_hq(mono_wave2, voices[v].phase2, voices[v].dt2, voices[v].inv_dt2, current_duty, &noise_rng_seed);
+                            y2 = render_osc_hq(mono_wave2, voices[v].phase2, voices[v].dt2, voices[v].inv_dt2, voices[v].duty, &noise_rng_seed);
                             y2 = process_DCBlock(&voices[v].osc2_dcblock, y2);
-                            y1 = render_osc_hq(mono_wave1, voices[v].phase, voices[v].dt, voices[v].inv_dt, current_duty, &noise_rng_seed);
+                            y1 = render_osc_hq(mono_wave1, voices[v].phase, voices[v].dt, voices[v].inv_dt, voices[v].duty, &noise_rng_seed);
                             y1 = process_DCBlock(&voices[v].osc_dcblock, y1);
                             osc_out = y2;
                         } else {
                             // HardSync OFF: 3-Osc Stack (Osc 1 + Osc 2 + Osc 3)
-                            y1 = render_osc_hq(mono_wave1, voices[v].phase, voices[v].dt, voices[v].inv_dt, current_duty, &noise_rng_seed);
+                            y1 = render_osc_hq(mono_wave1, voices[v].phase, voices[v].dt, voices[v].inv_dt, voices[v].duty, &noise_rng_seed);
                             y1 = process_DCBlock(&voices[v].osc_dcblock, y1);
 
-                            y2 = render_osc_hq(mono_wave2, voices[v].phase2, voices[v].dt2, voices[v].inv_dt2, current_duty, &noise_rng_seed);
+                            y2 = render_osc_hq(mono_wave2, voices[v].phase2, voices[v].dt2, voices[v].inv_dt2, voices[v].duty, &noise_rng_seed);
                             y2 = process_DCBlock(&voices[v].osc2_dcblock, y2);
 
-                            y3 = render_osc_hq(mono_wave3, voices[v].phase3, voices[v].dt3, voices[v].inv_dt3, current_duty, &noise_rng_seed);
+                            y3 = render_osc_hq(mono_wave3, voices[v].phase3, voices[v].dt3, voices[v].inv_dt3, voices[v].duty, &noise_rng_seed);
                             y3 = process_DCBlock(&voices[v].osc3_dcblock, y3);
 
                             if (total_fm > 0.001f) {
@@ -2618,7 +2624,7 @@ EPIC2_DSP_CODE void fill_audio_half(uint16_t* ptr, uint16_t samples) {
                     int n_oscs = get_super_osc_count();
                     float super_sum = 0.0f;
                     for (int k = 0; k < n_oscs; k++) {
-                        float s = render_osc_fast(super_wave, voices[v].super_phase[k], voices[v].super_dt[k], voices[v].super_inv_dt[k], current_duty, &noise_rng_seed);
+                        float s = render_osc_fast(super_wave, voices[v].super_phase[k], voices[v].super_dt[k], voices[v].super_inv_dt[k], voices[v].duty, &noise_rng_seed);
                         super_sum += s;
                     }
                     float inv_n = (n_oscs == 3) ? (1.0f / 3.0f) : ((n_oscs == 4) ? 0.25f : 0.20f);
@@ -2737,7 +2743,7 @@ EPIC2_DSP_CODE void fill_audio_half(uint16_t* ptr, uint16_t samples) {
                             float fm_src_sig;
                             switch (flt_fm_src) {
                                 case 0:  fm_src_sig = y1; break;
-                                case 1:  fm_src_sig = (engineMode == 1) ? y2 : ((engineMode == 0) ? render_osc_fast(super_wave, voices[v].super_phase[0], voices[v].super_dt[0], voices[v].super_inv_dt[0], current_duty, &noise_rng_seed) : y1); break;
+                                case 1:  fm_src_sig = (engineMode == 1) ? y2 : ((engineMode == 0) ? render_osc_fast(super_wave, voices[v].super_phase[0], voices[v].super_dt[0], voices[v].super_inv_dt[0], voices[v].duty, &noise_rng_seed) : y1); break;
                                 case 2:  fm_src_sig = (engineMode == 1) ? ((classic_playMode == 1) ? y3 : sub_s) : y1; break;
                                 case 3:
                                 default: fm_src_sig = FastNoise(&noise_rng_seed); break;

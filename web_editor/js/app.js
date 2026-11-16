@@ -1491,10 +1491,10 @@ function setupDropdownCCs() {
             if (tremInvertVal) tremInvertVal.textContent = isChecked ? 'ON' : 'OFF';
             if (tremInvContainer) tremInvContainer.classList.toggle('active', isChecked);
             if (window.visualizers) window.visualizers.setInvert('trem', isChecked);
-            if (window.synthMidi) window.synthMidi.sendCC(95, isChecked ? 127 : 0);
+            if (window.synthMidi) window.synthMidi.sendCC(64, isChecked ? 127 : 0);
         });
         if (window.synthMidi) {
-            window.synthMidi.registerCCListener(95, (val) => {
+            window.synthMidi.registerCCListener(64, (val) => {
                 const isOn = val > 63;
                 tremInvertSwitch.checked = isOn;
                 if (tremInvertVal) tremInvertVal.textContent = isOn ? 'ON' : 'OFF';
