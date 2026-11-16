@@ -324,8 +324,13 @@ static bool eeprom_write_safe(uint16_t addr, const uint8_t* data, uint16_t len) 
 void preset_init_cache(void) {
     // Fill RAM cache with clean defaults first
     for (int i = 0; i < TOTAL_PRESETS_PER_BANK; i++) {
-        format_preset_name(user_preset_names[i], "USER", i + 1);
-        user_preset_categories[i] = CAT_INIT;
+        if (i < 36) {
+            format_preset_name(user_preset_names[i], "USER", i + 1);
+            user_preset_categories[i] = factory_presets[i].category;
+        } else {
+            format_preset_name(user_preset_names[i], "INIT", i + 1);
+            user_preset_categories[i] = CAT_INIT;
+        }
     }
 
     if (!eeprom_present || eeprom_h2c == NULL) {
@@ -339,14 +344,15 @@ void preset_init_cache(void) {
         uint16_t addr = PRESET_EEPROM_BASE_ADDR + (PRESET_SIZE * i);
         __HAL_I2C_CLEAR_FLAG(eeprom_h2c, I2C_FLAG_AF | I2C_FLAG_BERR | I2C_FLAG_ARLO | I2C_FLAG_OVR);
         if (HAL_I2C_Mem_Read(eeprom_h2c, eeprom_addr, addr, I2C_MEMADD_SIZE_16BIT, hdr, 14, 20) == HAL_OK) {
-            if (hdr[0] != 0xFF && hdr[0] != '\0') {
+            // Strictly validate: printable ASCII name, valid category < CAT_COUNT, and not erased (0xFF)
+            if (hdr[0] >= 32 && hdr[0] <= 126 && hdr[1] >= 32 && hdr[1] <= 126 && hdr[13] < CAT_COUNT) {
                 hdr[12] = '\0';
                 for (int c = 0; c < 12; c++) {
                     if (hdr[c] < 32 || hdr[c] > 126) hdr[c] = ' ';
                 }
                 strncpy(user_preset_names[i], (char*)hdr, 13);
                 user_preset_names[i][12] = '\0';
-                user_preset_categories[i] = (hdr[13] < CAT_COUNT) ? hdr[13] : CAT_INIT;
+                user_preset_categories[i] = hdr[13];
             }
         }
     }
@@ -580,12 +586,12 @@ void preset_apply_to_engine(const SynthPreset* p) {
     } else if (raw_eng == 4) {
         engineMode = 2; // 4-OP FM
     } else {
-        // Legacy Poly-1 (1), Poly-2 (2), or Mono (3) -> Unified CLASSIC (1)
+        // Unified CLASSIC (1): Poly-1 (1), Poly-2 (2), or Mono (3)
         engineMode = 1;
         if (raw_eng == 3 || p->classic_playMode == 1) {
             classic_playMode = 1; // MONO
         } else {
-            classic_playMode = 0; // POLY
+            classic_playMode = 0; // POLY (raw_eng 1 or 2)
         }
     }
     poly1_wave1  = p->poly1_wave1;
@@ -753,6 +759,11 @@ void preset_apply_to_engine(const SynthPreset* p) {
             memcpy(gater_step_vol, p->gater_step_vol, 32);
             memcpy(gater_step_len, p->gater_step_len, 32);
             gater_active_steps = (p->gater_active_steps >= 1 && p->gater_active_steps <= 32) ? p->gater_active_steps : 16;
+            uint16_t ptn_m = 0;
+            for (int i = 0; i < 16; i++) {
+                if (gater_step_vol[i] > 0) ptn_m |= (1 << (15 - i));
+            }
+            customGaterPatterns[0] = ptn_m;
         } else {
             /* Decode authentic 16-bit preset pattern */
             uint16_t ptn = p->gaterPattern_LCD;
@@ -775,14 +786,13 @@ void preset_apply_to_engine(const SynthPreset* p) {
             } else {
                 load_gater_template(0);
             }
-            gater_active_steps = 16;
+            gater_active_steps = (p->gater_active_steps >= 1 && p->gater_active_steps <= 32) ? p->gater_active_steps : 16;
         }
     }
     static const uint16_t seq_sizes_ms[6] = {1000, 500, 250, 125, 62, 31};
     gater_noteLength = seq_sizes_ms[gater_noteSize];
 
     // Sequencer (Restore per-patch sequence)
-    seq_stop();
     if (p->seq_range < 1 || p->seq_range > 32 || p->seq_noteSize > 5) {
         // Blank or uninitialized: default to clean rests
         for (int s = 0; s < 32; s++) {
@@ -798,12 +808,20 @@ void preset_apply_to_engine(const SynthPreset* p) {
         seq_loop_mode = 0; // Fwd
         seq_scale_idx = 0; // Chromatic (OFF)
         seq_beat_loop = 0; // ALL
+        if (last_seq_midi_note > 0) {
+            audio_seq_note_off(last_seq_midi_note);
+            last_seq_midi_note = 0;
+        }
     } else {
         uint8_t effective_range = (p->seq_range >= 1 && p->seq_range <= 32) ? p->seq_range : 16;
         customSeqPatterns[0].range = effective_range;
         seq_active_steps = effective_range;
         customSeqPatterns[0].noteSize = p->seq_noteSize;
         seq_play_mode = (p->seq_playMode <= 3) ? p->seq_playMode : 0;
+        if (seq_play_mode == 0 && last_seq_midi_note > 0) {
+            audio_seq_note_off(last_seq_midi_note);
+            last_seq_midi_note = 0;
+        }
         seq_loop_mode = (p->seq_loopMode <= 3) ? p->seq_loopMode : 0;
         seq_scale_idx = (p->seq_scaleIdx <= 8) ? p->seq_scaleIdx : 0;
         seq_beat_loop = (p->seq_beatLoop < SEQ_BL_COUNT) ? p->seq_beatLoop : 0;
@@ -885,12 +903,16 @@ bool preset_load(uint8_t bank, uint8_t slot, SynthPreset* out_preset) {
         }
 
         if (read_ok) {
-            if ((uint8_t)out_preset->name[0] != 0xFF && out_preset->name[0] != '\0') {
+            // Strictly validate: printable ASCII name, valid category, and valid filter cutoff/volume
+            if ((uint8_t)out_preset->name[0] >= 32 && (uint8_t)out_preset->name[0] <= 126 &&
+                (uint8_t)out_preset->name[1] >= 32 && (uint8_t)out_preset->name[1] <= 126 &&
+                out_preset->category < CAT_COUNT &&
+                out_preset->flt_cutoff <= 127 && out_preset->amp_volume <= 127) {
                 out_preset->name[12] = '\0';
                 for (int i = 0; i < 9; i++) {
                     if (out_preset->name[i] < 32 || out_preset->name[i] > 126) out_preset->name[i] = ' ';
                 }
-                activePresetCategory = (out_preset->category < CAT_COUNT) ? out_preset->category : CAT_INIT;
+                activePresetCategory = out_preset->category;
                 preset_apply_to_engine(out_preset);
                 return true;
             }
@@ -905,6 +927,10 @@ bool preset_load(uint8_t bank, uint8_t slot, SynthPreset* out_preset) {
     } else {
         memcpy(out_preset, &factory_presets[36], sizeof(SynthPreset));
         format_preset_name(out_preset->name, "INIT", slot + 1);
+        out_preset->flt2_cutoff = 127;
+        out_preset->amp_volume = 100;
+        out_preset->flt_cutoff = 100;
+        out_preset->classic_playMode = 0;
         activePresetCategory = CAT_INIT;
     }
     preset_apply_to_engine(out_preset);
@@ -941,7 +967,11 @@ bool preset_read(uint8_t bank, uint8_t slot, SynthPreset* out_preset) {
         }
 
         if (read_ok) {
-            if ((uint8_t)out_preset->name[0] != 0xFF && out_preset->name[0] != '\0') {
+            // Strictly validate: printable ASCII name, valid category, and valid filter cutoff/volume
+            if ((uint8_t)out_preset->name[0] >= 32 && (uint8_t)out_preset->name[0] <= 126 &&
+                (uint8_t)out_preset->name[1] >= 32 && (uint8_t)out_preset->name[1] <= 126 &&
+                out_preset->category < CAT_COUNT &&
+                out_preset->flt_cutoff <= 127 && out_preset->amp_volume <= 127) {
                 out_preset->name[12] = '\0';
                 for (int i = 0; i < 9; i++) {
                     if (out_preset->name[i] < 32 || out_preset->name[i] > 126) out_preset->name[i] = ' ';
@@ -960,10 +990,16 @@ bool preset_read(uint8_t bank, uint8_t slot, SynthPreset* out_preset) {
     } else {
         memcpy(out_preset, &factory_presets[36], sizeof(SynthPreset));
         format_preset_name(out_preset->name, "INIT", slot + 1);
+        out_preset->flt2_cutoff = 127;
+        out_preset->amp_volume = 100;
+        out_preset->flt_cutoff = 100;
+        out_preset->classic_playMode = 0;
         out_preset->category = CAT_INIT;
         return true;
     }
 }
+
+extern volatile bool screen_dirty;
 
 bool preset_save_user(uint8_t slot, const SynthPreset* in_preset) {
     if (!in_preset) return false;
@@ -976,6 +1012,12 @@ bool preset_save_user(uint8_t slot, const SynthPreset* in_preset) {
         strncpy(user_preset_names[slot], in_preset->name, 13);
         user_preset_names[slot][12] = '\0';
         user_preset_categories[slot] = in_preset->category;
+        if (activePresetBank == 1 && activePresetSlot == slot) {
+            strncpy(psMemCopy, in_preset->name, 12);
+            psMemCopy[12] = '\0';
+            activePresetCategory = (in_preset->category < CAT_COUNT) ? in_preset->category : CAT_INIT;
+            screen_dirty = true;
+        }
     }
     return ok;
 }
@@ -1345,10 +1387,12 @@ bool can_enable_fx(int target_fx) {
 
 void sanitize_synth_state(void) {
     // 1. 4-OP FM filter restriction: only LowPassLT, HighPassLT, or OFF
-    if (engineMode == 4) {
+    if (engineMode == 2 || engineMode == 4) {
         if (flt_type == 1 || flt_type == 2) {
             flt_type = 3; // Default to LowPassLT
         }
+        flt2_type = 0; // Disable 2nd filter in FM to prevent DSP budget overrun
+        drive_amt = 0; // Disable heavy pre-drive in FM
     }
 
     // 2. Super Osc sequencer restriction: allowed on high-performance engine

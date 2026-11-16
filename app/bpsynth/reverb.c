@@ -41,18 +41,18 @@ float tank_hp_filter = 0.0f;
 float reverb_er_gain = 0.08f;
 
 // Buffers allocated in SRAM2 (64KB at 0x20030000)
-__attribute__((section(".sram2"), aligned(4))) int16_t predelay_buf[REVERB_PREDELAY_LEN + 2];
+__attribute__((aligned(4))) int16_t predelay_buf[REVERB_PREDELAY_LEN + 2];
 uint16_t predelay_ptr = 0;
 
-__attribute__((section(".sram2"), aligned(4))) int16_t ap1_buf[REVERB_AP1_LEN + 2]; uint16_t ap1_ptr = 0;
-__attribute__((section(".sram2"), aligned(4))) int16_t ap2_buf[REVERB_AP2_LEN + 2]; uint16_t ap2_ptr = 0;
-__attribute__((section(".sram2"), aligned(4))) int16_t ap3_buf[REVERB_AP3_LEN + 2]; uint16_t ap3_ptr = 0;
-__attribute__((section(".sram2"), aligned(4))) int16_t ap4_buf[REVERB_AP4_LEN + 2]; uint16_t ap4_ptr = 0;
+__attribute__((aligned(4))) int16_t ap1_buf[REVERB_AP1_LEN + 2]; uint16_t ap1_ptr = 0;
+__attribute__((aligned(4))) int16_t ap2_buf[REVERB_AP2_LEN + 2]; uint16_t ap2_ptr = 0;
+__attribute__((aligned(4))) int16_t ap3_buf[REVERB_AP3_LEN + 2]; uint16_t ap3_ptr = 0;
+__attribute__((aligned(4))) int16_t ap4_buf[REVERB_AP4_LEN + 2]; uint16_t ap4_ptr = 0;
 
-__attribute__((section(".sram2"), aligned(4))) int16_t tank_ap1_buf[REVERB_TANK_AP1_LEN + 2]; uint16_t tank_ap1_ptr = 0;
-__attribute__((section(".sram2"), aligned(4))) int16_t tank_dly1_buf[REVERB_TANK_DLY1_LEN + 2]; uint16_t tank_dly1_ptr = 0;
-__attribute__((section(".sram2"), aligned(4))) int16_t tank_ap2_buf[REVERB_TANK_AP2_LEN + 2]; uint16_t tank_ap2_ptr = 0;
-__attribute__((section(".sram2"), aligned(4))) int16_t tank_dly2_buf[REVERB_TANK_DLY2_LEN + 2]; uint16_t tank_dly2_ptr = 0;
+__attribute__((aligned(4))) int16_t tank_ap1_buf[REVERB_TANK_AP1_LEN + 2]; uint16_t tank_ap1_ptr = 0;
+__attribute__((aligned(4))) int16_t tank_dly1_buf[REVERB_TANK_DLY1_LEN + 2]; uint16_t tank_dly1_ptr = 0;
+__attribute__((aligned(4))) int16_t tank_ap2_buf[REVERB_TANK_AP2_LEN + 2]; uint16_t tank_ap2_ptr = 0;
+__attribute__((aligned(4))) int16_t tank_dly2_buf[REVERB_TANK_DLY2_LEN + 2]; uint16_t tank_dly2_ptr = 0;
 
 float tank_damp_filter = 0.0f;
 float tank_fb_out = 0.0f;

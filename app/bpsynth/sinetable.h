@@ -16,6 +16,6 @@
 #define _PI             3.14159265f
 #define ALPHA           (SINETABLE_SIZE / _2PI)
 
-extern const float sinetable[1025];
+extern float sinetable[1025];
 
 #endif /* __SINETABLE_H__ */

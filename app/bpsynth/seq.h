@@ -28,6 +28,7 @@ extern uint8_t seq_fwd_pressed;
 extern uint8_t seq_save_state;
 extern volatile uint8_t seq_clear_state;
 extern volatile uint8_t seq_param_sel;
+extern volatile uint8_t seq_virtual_step;
 extern volatile uint8_t seq_play_mode; // 0=OFF, 1=KEY, 2=HOLD, 3=FREE
 extern volatile uint8_t seq_loop_mode; // 0=Fwd, 1=Rev, 2=Bnce, 3=Brwn
 extern volatile uint8_t seq_beat_loop; // 0=ALL, 1..4=B1..B4, 5..10=Pairs, 11..14=Triplets

@@ -5,7 +5,7 @@
 #include <stdbool.h>
 #include <stddef.h>
 
-#define SYSEX_MAX_LEN           512
+#define SYSEX_MAX_LEN           1152
 
 /* SysEx Framing Constants */
 #define SYSEX_START_BYTE        0xF0
@@ -35,6 +35,7 @@ bool midi_sysex_is_usb_active(void);
 void midi_sysex_send(const uint8_t *sysex_bytes, uint16_t len);
 void send_patch_names_sysex_chunk(uint8_t bank, uint8_t chunk);
 void send_single_patch_dump(uint8_t bank, uint8_t slot);
+void midi_sysex_process_save_queue(void);
 
 typedef enum {
     PRESET_SAVE_NONE = 0,
@@ -50,7 +51,7 @@ typedef struct {
     uint8_t bank;
     uint8_t slot;
     uint8_t cat;
-    char name[10];
+    char name[14];
     SynthPreset full_patch;
 } PresetSaveItem;
 

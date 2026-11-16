@@ -57,7 +57,13 @@ extern int fm_ratio;
 
 extern int super_wave;
 extern int super_spread;        // Detune amount (0..127)
-extern int super_stereo_width; // Stereo Pan & Phase Spreading (0..127)
+extern int super_stereo_width; // Super Osc Count mapping (0..127): 0..42 -> 3, 43..85 -> 4, 86..127 -> 5
+
+static inline int get_super_osc_count(void) {
+    if (super_stereo_width <= 42) return 3;
+    if (super_stereo_width <= 85) return 4;
+    return 5;
+}
 
 extern int mono_sync;
 extern int mono_wave1;

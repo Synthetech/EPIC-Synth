@@ -315,6 +315,48 @@ void handle_gater_sysex_stream(uint8_t gater_cmd, uint8_t *payload, uint16_t pay
             break;
         }
 
+        // Case 0x17: Gater Active Steps 1..32 (expects 2 nibbles)
+        case 0x17: {
+            if (payload_len >= 2) {
+                uint8_t byte_val = (uint8_t)(((payload[0] & 0x0F) << 4) | (payload[1] & 0x0F));
+                if (byte_val >= 1 && byte_val <= 32) {
+                    gater_active_steps = byte_val;
+                    if (gater_step >= gater_active_steps) {
+                        gater_step = 0;
+                    }
+                }
+            }
+            break;
+        }
+
+        // Case 0x18: Single Step Volume & Gate Length (expects 6 nibbles: stepIdx, vol, len)
+        case 0x18: {
+            if (payload_len >= 6) {
+                uint8_t s_idx = (uint8_t)(((payload[0] & 0x0F) << 4) | (payload[1] & 0x0F));
+                uint8_t vol   = (uint8_t)(((payload[2] & 0x0F) << 4) | (payload[3] & 0x0F));
+                uint8_t len   = (uint8_t)(((payload[4] & 0x0F) << 4) | (payload[5] & 0x0F));
+                if (s_idx < 32) {
+                    gater_step_vol[s_idx] = vol & 3;
+                    gater_step_len[s_idx] = len & 3;
+                }
+            }
+            break;
+        }
+
+        // Case 0x19: Full 32-step Sync (expects 128 nibbles: 32 * [vol, len])
+        case 0x19: {
+            if (payload_len >= 128) {
+                for (int s = 0; s < 32; s++) {
+                    int p = s * 4;
+                    uint8_t vol = (uint8_t)(((payload[p] & 0x0F) << 4) | (payload[p + 1] & 0x0F));
+                    uint8_t len = (uint8_t)(((payload[p + 2] & 0x0F) << 4) | (payload[p + 3] & 0x0F));
+                    gater_step_vol[s] = vol & 3;
+                    gater_step_len[s] = len & 3;
+                }
+            }
+            break;
+        }
+
         default:
             break;
     }

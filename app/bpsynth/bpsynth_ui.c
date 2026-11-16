@@ -1,4 +1,4 @@
-﻿#include "bpsynth_ui.h"
+#include "bpsynth_ui.h"
 #include "bpsynth_fonts.h"
 #include "synth_params.h"
 #include "ModWheel.h"
@@ -17,9 +17,9 @@ extern int presetNum;
 #define COL_BG          0x0000
 #define COL_PANEL       0x18e3
 #define COL_PANEL_HI    0x2965
-#define COL_BORDER      0x39a7
-#define COL_TEXT        0xef5d
-#define COL_DIM         0x738e
+#define COL_BORDER      0x4a49
+#define COL_TEXT        0xffff
+#define COL_DIM         0xad55
 #define COL_ACCENT      0x07ff  /* Cyan */
 #define COL_CYAN        0x07ff
 #define COL_AMBER       0xfd20  /* Amber / Orange */
@@ -115,8 +115,46 @@ static inline bool is_charset_sym(char c) {
 static uint32_t toast_until = 0;
 static const char *toast_msg = "";
 
+extern volatile bool screen_dirty;
+static bool ui_dirty = true;
+
+void bpsynth_ui_show_toast(const char *msg) {
+    toast_msg = msg ? msg : "";
+    toast_until = HAL_GetTick() + 1500;
+    ui_dirty = true;
+    screen_dirty = true;
+}
+static bool was_popup_visible = false;
+static bool was_toast_visible = false;
+static uint32_t last_cursor_blink = 0;
+static uint8_t last_seq_step_drawn = 0xFF;
+static uint8_t last_gater_step_drawn = 0xFF;
+static uint32_t last_arp_anim_ms = 0;
+static unsigned ui_paint_rendering = 1, ui_clip_top = 0, ui_clip_bot = 240;
+
+static inline bool ui_band_overlaps(unsigned y, unsigned h) {
+    return !(y + h <= ui_clip_top || y >= ui_clip_bot);
+}
+
+void bpsynth_ui_mark_dirty(void) {
+    ui_dirty = true;
+}
+
+bool bpsynth_ui_needs_redraw(uint32_t now) {
+    if (ui_dirty || screen_dirty) return true;
+    bool popup_vis = (active_popup != POPUP_NONE && (int32_t)(popup_until - now) > 0);
+    if (popup_vis != was_popup_visible) return true;
+    bool toast_vis = (toast_msg && toast_msg[0] && (int32_t)(toast_until - now) > 0);
+    if (toast_vis != was_toast_visible) return true;
+    if (save_dialog_open && ((now / 350U) & 1U) != last_cursor_blink) return true;
+    if (current_page == BPSYNTH_PAGE_SEQ && seq_tab == 0 && seq_play_mode > 0 && seq_step != last_seq_step_drawn) return true;
+    if (current_page == BPSYNTH_PAGE_GATER && gater_tab == 0 && gaterSw_LCD > 0 && gater_step != last_gater_step_drawn) return true;
+    if (current_page == BPSYNTH_PAGE_ARP && ArpSw_LCD > 0 && (now - last_arp_anim_ms >= 150U)) return true;
+    return false;
+}
+
 static void (*draw_fill)(unsigned x, unsigned y, unsigned w, unsigned h, uint16_t col) = 0;
-static void (*draw_text)(unsigned x, unsigned y, const char *s, unsigned scale, uint16_t col, uint16_t bg) = 0;
+static void (*raw_draw_text)(unsigned x, unsigned y, const char *s, unsigned scale, uint16_t col, uint16_t bg) = 0;
 
 static inline int clamp_val(int v, int min, int max) {
     if (v < min) return min;
@@ -180,12 +218,15 @@ static uint16_t get_category_color(uint8_t cat) {
 }
 
 static void draw_char_7x10(unsigned x, unsigned y, char ch, uint16_t col, uint16_t bg) {
+    if (!ui_band_overlaps(y, 10)) return;
     if (ch < 32 || ch > 126) ch = ' ';
     const uint16_t *glyph = &Font7x10[(ch - 32) * 10];
     if (bg != col && bg != 0) {
-        draw_fill(x, y, 8, 10, bg);
+        draw_fill(x, y, 7, 10, bg);
     }
     for (int r = 0; r < 10; r++) {
+        unsigned ry = y + (unsigned)r;
+        if (ry < ui_clip_top || ry >= ui_clip_bot) continue;
         uint16_t row_bits = glyph[r];
         if (!row_bits) continue;
         int run_start = -1;
@@ -194,34 +235,36 @@ static void draw_char_7x10(unsigned x, unsigned y, char ch, uint16_t col, uint16
                 if (run_start < 0) run_start = col_idx;
             } else {
                 if (run_start >= 0) {
-                    draw_fill(x + run_start, y + r, col_idx - run_start, 1, col);
+                    draw_fill(x + run_start, ry, col_idx - run_start, 1, col);
                     run_start = -1;
                 }
             }
         }
         if (run_start >= 0) {
-            draw_fill(x + run_start, y + r, 7 - run_start, 1, col);
+            draw_fill(x + run_start, ry, 7 - run_start, 1, col);
         }
     }
 }
 
 static void draw_text_7x10(unsigned x, unsigned y, const char *s, uint16_t col, uint16_t bg) {
-    if (!s) return;
+    if (!s || !ui_band_overlaps(y, 10)) return;
     while (*s) {
         draw_char_7x10(x, y, *s, col, bg);
-        x += 8;
+        x += 7;
         s++;
     }
 }
 
 static void draw_char_11x18(unsigned x, unsigned y, char ch, uint16_t col, uint16_t bg) {
+    if (!ui_band_overlaps(y, 18)) return;
     if (ch < 32 || ch > 126) ch = ' ';
     const uint16_t *glyph = &Font11x18[(ch - 32) * 18];
     if (bg != col && bg != 0) {
         draw_fill(x, y, 12, 18, bg);
     }
     for (int r = 0; r < 18; r++) {
-        // full 18-row rendering
+        unsigned ry = y + (unsigned)r;
+        if (ry < ui_clip_top || ry >= ui_clip_bot) continue;
         uint16_t row_bits = glyph[r];
         if (!row_bits) continue;
         int run_start = -1;
@@ -230,23 +273,73 @@ static void draw_char_11x18(unsigned x, unsigned y, char ch, uint16_t col, uint1
                 if (run_start < 0) run_start = col_idx;
             } else {
                 if (run_start >= 0) {
-                    draw_fill(x + run_start, y + r, col_idx - run_start, 1, col);
+                    draw_fill(x + run_start, ry, col_idx - run_start, 1, col);
                     run_start = -1;
                 }
             }
         }
         if (run_start >= 0) {
-            draw_fill(x + run_start, y + r, 11 - run_start, 1, col);
+            draw_fill(x + run_start, ry, 11 - run_start, 1, col);
         }
     }
 }
 
 static void draw_text_11x18(unsigned x, unsigned y, const char *s, uint16_t col, uint16_t bg) {
-    if (!s) return;
+    if (!s || !ui_band_overlaps(y, 18)) return;
     while (*s) {
         draw_char_11x18(x, y, *s, col, bg);
         x += 12;
         s++;
+    }
+}
+
+static void draw_text_11x18_tight(unsigned x, unsigned y, const char *s, uint16_t col, uint16_t bg) {
+    if (!s || !ui_band_overlaps(y, 18)) return;
+    while (*s) {
+        draw_char_11x18(x, y, *s, col, bg);
+        x += 11;
+        s++;
+    }
+}
+
+static void draw_text(unsigned x, unsigned y, const char *s, unsigned scale, uint16_t col, uint16_t bg) {
+    if (!s) return;
+    if (scale >= 2) {
+        if (raw_draw_text && ui_band_overlaps(y, 8 * scale)) {
+            raw_draw_text(x, y, s, scale, col, bg);
+        }
+        return;
+    }
+    unsigned ry_base = (y > 0) ? (y - 1) : y;
+    if (!ui_band_overlaps(ry_base, 10)) return;
+    while (*s) {
+        char ch = *s++;
+        if (ch < 32 || ch > 126) ch = ' ';
+        const uint16_t *glyph = &Font7x10[(ch - 32) * 10];
+        if (bg != col && bg != 0) {
+            draw_fill(x, ry_base, 6, 10, bg);
+        }
+        for (int r = 0; r < 10; r++) {
+            unsigned ry = ry_base + (unsigned)r;
+            if (ry < ui_clip_top || ry >= ui_clip_bot) continue;
+            uint16_t row_bits = (uint16_t)((glyph[r] << 1) & 0xF800U);
+            if (!row_bits) continue;
+            int run_start = -1;
+            for (int col_idx = 0; col_idx < 5; col_idx++) {
+                if (row_bits & (0x8000U >> col_idx)) {
+                    if (run_start < 0) run_start = col_idx;
+                } else {
+                    if (run_start >= 0) {
+                        draw_fill(x + (unsigned)run_start, ry, (unsigned)(col_idx - run_start), 1, col);
+                        run_start = -1;
+                    }
+                }
+            }
+            if (run_start >= 0) {
+                draw_fill(x + (unsigned)run_start, ry, (unsigned)(5 - run_start), 1, col);
+            }
+        }
+        x += 6;
     }
 }
 
@@ -256,6 +349,7 @@ static void trigger_popup(enum bpsynth_popup type, const char *title, const char
     popup_sub = sub;
     popup_param_val = val;
     popup_until = HAL_GetTick() + 1200;
+    ui_dirty = true;
 }
 
 static const char *get_mw_name(uint8_t sel) {
@@ -282,6 +376,7 @@ static const char *get_wave_name(int w) {
         case 1: return "PULSE";
         case 2: return "WAVESHPR";
         case 3: return "NOISE";
+        case 4: return "TRI";
         default: return "SAW";
     }
 }
@@ -330,10 +425,12 @@ void bpsynth_ui_init(void) {
     save_dialog_open = false;
     save_confirm_prompt = false;
     active_popup = POPUP_NONE;
+    ui_dirty = true;
 }
 
 void bpsynth_ui_button(unsigned button_idx, int is_down) {
     if (!is_down) return;
+    ui_dirty = true;
 
     /* When Save Dialog is open: OCT+ / OCT- character helpers */
     if (save_dialog_open && !save_confirm_prompt) {
@@ -542,6 +639,7 @@ static const char *get_pwm_mode_sub(int is_rate) {
 }
 
 void bpsynth_ui_encoder(unsigned encoder_idx, int delta) {
+    ui_dirty = true;
     if (save_dialog_open) {
         if (save_confirm_prompt) {
             return;
@@ -854,19 +952,19 @@ void bpsynth_ui_encoder(unsigned encoder_idx, int delta) {
                 switch (encoder_idx) {
                     case 2:
                         if (classic_playMode == 0) {
-                            poly2_wave1 = clamp_val(poly2_wave1 + delta, 0, 3);
+                            poly2_wave1 = clamp_val(poly2_wave1 + delta, 0, 4);
                             trigger_popup(POPUP_WAVE, "OSC 1 WAVE", get_wave_name(poly2_wave1), poly2_wave1);
                         } else {
-                            mono_wave1 = clamp_val(mono_wave1 + delta, 0, 3);
+                            mono_wave1 = clamp_val(mono_wave1 + delta, 0, 4);
                             trigger_popup(POPUP_WAVE, "OSC 1 WAVE", get_wave_name(mono_wave1), mono_wave1);
                         }
                         break;
                     case 3:
                         if (classic_playMode == 0) {
-                            poly2_wave2 = clamp_val(poly2_wave2 + delta, 0, 3);
+                            poly2_wave2 = clamp_val(poly2_wave2 + delta, 0, 4);
                             trigger_popup(POPUP_WAVE, "OSC 2 WAVE", get_wave_name(poly2_wave2), poly2_wave2);
                         } else {
-                            mono_wave2 = clamp_val(mono_wave2 + delta, 0, 3);
+                            mono_wave2 = clamp_val(mono_wave2 + delta, 0, 4);
                             trigger_popup(POPUP_WAVE, "OSC 2 WAVE", get_wave_name(mono_wave2), mono_wave2);
                         }
                         break;
@@ -937,7 +1035,7 @@ void bpsynth_ui_encoder(unsigned encoder_idx, int delta) {
                         if (classic_playMode == 0) {
                             sub_vol = clamp_val((int)sub_vol + delta * 2, 0, 127);
                         } else {
-                            mono_wave3 = clamp_val(mono_wave3 + delta, 0, 3);
+                            mono_wave3 = clamp_val(mono_wave3 + delta, 0, 4);
                             trigger_popup(POPUP_WAVE, "OSC 3 WAVE", get_wave_name(mono_wave3), mono_wave3);
                         }
                         break;
@@ -1003,8 +1101,10 @@ void bpsynth_ui_encoder(unsigned encoder_idx, int delta) {
                         portamento = clamp_val(portamento + delta * 2, 0, 127);
                         break;
                     case 5:
-                        super_stereo_width = clamp_val(super_stereo_width + delta * 2, 0, 127);
-                        trigger_popup(POPUP_SPREAD, "STEREO WIDTH", "SPREAD", super_stereo_width);
+                        super_stereo_width = clamp_val(super_stereo_width + delta * 4, 0, 127);
+                        int osc_cnt = get_super_osc_count();
+                        const char* osc_str = (osc_cnt == 3) ? "3 OSC" : ((osc_cnt == 4) ? "4 OSC" : "5 OSC");
+                        trigger_popup(POPUP_SLIDER, "OSC COUNT", osc_str, super_stereo_width);
                         break;
                 }
             } else if (engine_tab == 1) {
@@ -1571,28 +1671,38 @@ void bpsynth_ui_encoder(unsigned encoder_idx, int delta) {
 static void draw_slider(unsigned x, unsigned y, unsigned w, unsigned h,
                         const char *label, int val, int min, int max,
                         bool disabled, const char *tag) {
+    if (y == 135 && h == 40) { y = 128; h = 54; }
+    else if (y == 130 && h == 40) { y = 126; h = 48; }
+    else if (y == 55 && h == 40) { y = 128; h = 54; }
+
+    if (!ui_band_overlaps(y, h)) return;
+
     draw_fill(x, y, w, h, disabled ? COL_PANEL : COL_PANEL_HI);
     draw_fill(x, y, w, 1, COL_BORDER);
     draw_fill(x, y + h - 1, w, 1, COL_BORDER);
 
     /* Label */
-    draw_text(x + 4, y + 3, label, 1, disabled ? COL_DIM : COL_TEXT, disabled ? COL_PANEL : COL_PANEL_HI);
+    if (strlen(label) <= 7) {
+        draw_text_7x10(x + 3, y + 3, label, disabled ? COL_DIM : COL_TEXT, 0);
+    } else {
+        draw_text(x + 3, y + 4, label, 1, disabled ? COL_DIM : COL_TEXT, 0);
+    }
 
     if (disabled) {
-        if (tag) draw_text(x + 4, y + 15, tag, 1, COL_DIM, COL_PANEL);
+        if (tag) draw_text(x + 3, y + 24, tag, 1, COL_DIM, 0);
         return;
     }
 
     /* Bar Track */
     unsigned bar_w = w - 8;
-    draw_fill(x + 4, y + 17, bar_w, 6, COL_BG);
+    draw_fill(x + 4, y + 15, bar_w, 8, COL_BG);
 
     /* Filled Level */
     int span = max - min;
     if (span > 0) {
         int fill = ((val - min) * (int)bar_w) / span;
         if (fill > (int)bar_w) fill = bar_w;
-        if (fill > 0) draw_fill(x + 4, y + 17, (unsigned)fill, 6, COL_ACCENT);
+        if (fill > 0) draw_fill(x + 4, y + 15, (unsigned)fill, 8, COL_ACCENT);
     }
 
     /* Numeric / Tag Value */
@@ -1603,20 +1713,45 @@ static void draw_slider(unsigned x, unsigned y, unsigned w, unsigned h,
     } else {
         int_to_str(buf, val);
     }
-    draw_text(x + 4, y + 26, buf, 1, COL_AMBER, COL_PANEL_HI);
+    unsigned blen = (unsigned)strlen(buf);
+    if (blen <= 4) {
+        draw_text_11x18_tight(x + 4, y + 26, buf, COL_AMBER, 0);
+    } else if (blen <= 7) {
+        draw_text_7x10(x + 3, y + 31, buf, COL_AMBER, 0);
+    } else {
+        draw_text(x + 3, y + 31, buf, 1, COL_AMBER, 0);
+    }
 }
 
 
 static void draw_mode_card(unsigned x, unsigned y, unsigned w, unsigned h,
                            const char *label, const char *mode_str, uint16_t val_col) {
+    if (y == 135 && h == 40) { y = 128; h = 54; }
+    else if (y == 130 && h == 40) { y = 126; h = 48; }
+    else if (y == 55 && h == 40) { y = 128; h = 54; }
+
+    if (!ui_band_overlaps(y, h)) return;
+
     draw_fill(x, y, w, h, COL_PANEL_HI);
     draw_fill(x, y, w, 1, COL_BORDER);
     draw_fill(x, y + h - 1, w, 1, COL_BORDER);
-    draw_text(x + 4, y + 4, label, 1, COL_TEXT, COL_PANEL_HI);
-    draw_text(x + 4, y + 20, mode_str, 1, val_col, COL_PANEL_HI);
+    if (strlen(label) <= 7) {
+        draw_text_7x10(x + 3, y + 3, label, COL_TEXT, 0);
+    } else {
+        draw_text(x + 3, y + 4, label, 1, COL_TEXT, 0);
+    }
+    unsigned mlen = (unsigned)strlen(mode_str);
+    if (mlen <= 4) {
+        draw_text_11x18_tight(x + 4, y + 25, mode_str, val_col, 0);
+    } else if (mlen <= 7) {
+        draw_text_7x10(x + 3, y + 30, mode_str, val_col, 0);
+    } else {
+        draw_text(x + 3, y + 30, mode_str, 1, val_col, 0);
+    }
 }
 
 static void render_pulse_wave(unsigned cx, unsigned cy, unsigned w, unsigned h, int duty_idx, uint16_t col) {
+    if (!ui_band_overlaps(cy, h)) return;
     draw_fill(cx, cy, w, h, COL_BG);
     draw_fill(cx, cy + h / 2, w, 1, COL_DIM);
 
@@ -1650,6 +1785,7 @@ static void render_pulse_wave(unsigned cx, unsigned cy, unsigned w, unsigned h, 
 }
 
 static void render_waveshaper_wave(unsigned cx, unsigned cy, unsigned w, unsigned h, int duty_idx, uint16_t col) {
+    if (!ui_band_overlaps(cy, h)) return;
     draw_fill(cx, cy, w, h, COL_BG);
     draw_fill(cx, cy + h / 2, w, 1, COL_DIM);
 
@@ -1723,6 +1859,7 @@ static void render_waveshaper_wave(unsigned cx, unsigned cy, unsigned w, unsigne
 }
 
 static void render_lfo_sine_graphic(unsigned cx, unsigned cy, unsigned w, unsigned h, int rate_val) {
+    if (!ui_band_overlaps(cy, h)) return;
     draw_fill(cx, cy, w, h, COL_BG);
     draw_fill(cx, cy + h / 2, w, 1, COL_DIM);
 
@@ -1752,6 +1889,7 @@ static void render_lfo_sine_graphic(unsigned cx, unsigned cy, unsigned w, unsign
 }
 
 static void render_wave_graphic(unsigned cx, unsigned cy, unsigned w, unsigned h, int wave, int pw_val) {
+    if (!ui_band_overlaps(cy, h)) return;
     if (wave == 0) { /* SAW */
         draw_fill(cx, cy, w, h, COL_BG);
         draw_fill(cx, cy + h / 2, w, 1, COL_DIM);
@@ -1810,6 +1948,7 @@ static void render_wave_graphic(unsigned cx, unsigned cy, unsigned w, unsigned h
 }
 
 static void render_detune_graphic(unsigned cx, unsigned cy, unsigned w, unsigned h, int detune) {
+    if (!ui_band_overlaps(cy, h)) return;
     draw_fill(cx, cy, w, h, COL_BG);
     draw_fill(cx, cy + h / 2, w, 1, COL_DIM);
 
@@ -1824,6 +1963,7 @@ static void render_detune_graphic(unsigned cx, unsigned cy, unsigned w, unsigned
 }
 
 static void render_spread_graphic(unsigned cx, unsigned cy, unsigned w, unsigned h, int spread) {
+    if (!ui_band_overlaps(cy, h)) return;
     draw_fill(cx, cy, w, h, COL_BG);
     draw_fill(cx, cy + h / 2, w, 1, COL_DIM);
 
@@ -1840,6 +1980,7 @@ static void render_spread_graphic(unsigned cx, unsigned cy, unsigned w, unsigned
 
 
 static void render_filter_curve(unsigned cx, unsigned cy, unsigned w, unsigned h, int type, int cutoff, int reso) {
+    if (!ui_band_overlaps(cy, h)) return;
     draw_fill(cx, cy, w, h, COL_BG);
     draw_fill(cx, cy, w, 1, COL_BORDER);
     draw_fill(cx, cy + h - 1, w, 1, COL_BORDER);
@@ -1919,6 +2060,7 @@ static void render_filter_curve(unsigned cx, unsigned cy, unsigned w, unsigned h
 }
 
 static void render_filter2_curve(unsigned cx, unsigned cy, unsigned w, unsigned h, int type, int cutoff, int reso) {
+    if (!ui_band_overlaps(cy, h)) return;
     draw_fill(cx, cy, w, h, COL_BG);
     draw_fill(cx, cy, w, 1, COL_BORDER);
     draw_fill(cx, cy + h - 1, w, 1, COL_BORDER);
@@ -2002,6 +2144,7 @@ static inline float ui_fast_tanh(float x) {
 }
 
 static void render_drive_curve(unsigned cx, unsigned cy, unsigned w, unsigned h, int curve, int amt) {
+    if (!ui_band_overlaps(cy, h)) return;
     draw_fill(cx, cy, w, h, COL_BG);
     draw_fill(cx, cy, w, 1, COL_BORDER);
     draw_fill(cx, cy + h - 1, w, 1, COL_BORDER);
@@ -2072,6 +2215,7 @@ static void render_drive_curve(unsigned cx, unsigned cy, unsigned w, unsigned h,
 }
 
 static void render_key_track_graphic(unsigned cx, unsigned cy, unsigned w, unsigned h, int sw, int dep, int exp_val) {
+    if (!ui_band_overlaps(cy, h)) return;
     draw_fill(cx, cy, w, h, COL_BG);
     draw_fill(cx, cy, w, 1, COL_BORDER);
     draw_fill(cx, cy + h - 1, w, 1, COL_BORDER);
@@ -2165,6 +2309,7 @@ static void render_key_track_graphic(unsigned cx, unsigned cy, unsigned w, unsig
 }
 
 static void render_adsr_graphic(unsigned cx, unsigned cy, unsigned w, unsigned h, const char* title, int atk, int dec, int sus, int rel, int eg_depth, const char* extra_badge) {
+    if (!ui_band_overlaps(cy, h)) return;
     draw_fill(cx, cy, w, h, COL_BG);
     draw_fill(cx, cy, w, 1, COL_BORDER);
     draw_fill(cx, cy + h - 1, w, 1, COL_BORDER);
@@ -2316,6 +2461,7 @@ static void render_adsr_graphic(unsigned cx, unsigned cy, unsigned w, unsigned h
 
 static void render_asr_graphic(unsigned cx, unsigned cy, unsigned w, unsigned h,
                                const char* title, int atk, int sus, int rel, int inv, int des, const char* des_name) {
+    if (!ui_band_overlaps(cy, h)) return;
     draw_fill(cx, cy, w, h, COL_BG);
     draw_fill(cx, cy, w, 1, COL_BORDER);
     draw_fill(cx, cy + h - 1, w, 1, COL_BORDER);
@@ -2420,6 +2566,7 @@ static void render_asr_graphic(unsigned cx, unsigned cy, unsigned w, unsigned h,
 }
 
 static void render_pitch_eg_graphic(unsigned cx, unsigned cy, unsigned w, unsigned h, int atk, int dec, int sus, int depth, int bend_range) {
+    if (!ui_band_overlaps(cy, h)) return;
     draw_fill(cx, cy, w, h, COL_BG);
     draw_fill(cx, cy, w, 1, COL_BORDER);
     draw_fill(cx, cy + h - 1, w, 1, COL_BORDER);
@@ -2531,6 +2678,7 @@ static void render_pitch_eg_graphic(unsigned cx, unsigned cy, unsigned w, unsign
 
 static void render_lfo_wave_graphic(unsigned cx, unsigned cy, unsigned w, unsigned h,
                                     const char *title, int wave, int speed, int depth) {
+    if (!ui_band_overlaps(cy, h)) return;
     draw_fill(cx, cy, w, h, COL_BG);
     draw_fill(cx, cy, w, 1, COL_BORDER);
     draw_fill(cx, cy + h - 1, w, 1, COL_BORDER);
@@ -2622,6 +2770,7 @@ static void midi_note_to_str(char *dest, uint8_t note) {
 }
 
 static void render_arp_graphic(unsigned cx, unsigned cy, unsigned w, unsigned h) {
+    if (!ui_band_overlaps(cy, h)) return;
     draw_fill(cx, cy, w, h, COL_BG);
     draw_fill(cx, cy, w, 1, COL_BORDER);
     draw_fill(cx, cy + h - 1, w, 1, COL_BORDER);
@@ -2768,6 +2917,7 @@ static void render_arp_graphic(unsigned cx, unsigned cy, unsigned w, unsigned h)
 }
 
 static void render_delay_graphic(unsigned cx, unsigned cy, unsigned w, unsigned h) {
+    if (!ui_band_overlaps(cy, h)) return;
     draw_fill(cx, cy, w, h, COL_BG);
     draw_fill(cx, cy, w, 1, COL_BORDER);
     draw_fill(cx, cy + h - 1, w, 1, COL_BORDER);
@@ -2849,6 +2999,7 @@ static void render_delay_graphic(unsigned cx, unsigned cy, unsigned w, unsigned 
 }
 
 static void render_reverb_graphic(unsigned cx, unsigned cy, unsigned w, unsigned h) {
+    if (!ui_band_overlaps(cy, h)) return;
     draw_fill(cx, cy, w, h, COL_BG);
     draw_fill(cx, cy, w, 1, COL_BORDER);
     draw_fill(cx, cy + h - 1, w, 1, COL_BORDER);
@@ -2918,6 +3069,7 @@ static void render_reverb_graphic(unsigned cx, unsigned cy, unsigned w, unsigned
 }
 
 static void render_chorus_graphic(unsigned cx, unsigned cy, unsigned w, unsigned h) {
+    if (!ui_band_overlaps(cy, h)) return;
     draw_fill(cx, cy, w, h, COL_BG);
     draw_fill(cx, cy, w, 1, COL_BORDER);
     draw_fill(cx, cy + h - 1, w, 1, COL_BORDER);
@@ -2969,6 +3121,7 @@ static void render_chorus_graphic(unsigned cx, unsigned cy, unsigned w, unsigned
 }
 
 static void render_phaser_graphic(unsigned cx, unsigned cy, unsigned w, unsigned h) {
+    if (!ui_band_overlaps(cy, h)) return;
     draw_fill(cx, cy, w, h, COL_BG);
     draw_fill(cx, cy, w, 1, COL_BORDER);
     draw_fill(cx, cy + h - 1, w, 1, COL_BORDER);
@@ -3035,6 +3188,7 @@ static void render_phaser_graphic(unsigned cx, unsigned cy, unsigned w, unsigned
 }
 
 static void render_ringmod_graphic(unsigned cx, unsigned cy, unsigned w, unsigned h) {
+    if (!ui_band_overlaps(cy, h)) return;
     draw_fill(cx, cy, w, h, COL_BG);
     draw_fill(cx, cy, w, 1, COL_BORDER);
     draw_fill(cx, cy + h - 1, w, 1, COL_BORDER);
@@ -3098,6 +3252,7 @@ static void render_ringmod_graphic(unsigned cx, unsigned cy, unsigned w, unsigne
 }
 
 static void render_seq_grid(unsigned x, unsigned y, unsigned w, unsigned h) {
+    if (!ui_band_overlaps(y, h)) return;
     draw_fill(x, y, w, h, COL_BG);
     draw_fill(x, y, w, 1, COL_BORDER);
     draw_fill(x, y + h - 1, w, 1, COL_BORDER);
@@ -3170,6 +3325,7 @@ static void render_seq_grid(unsigned x, unsigned y, unsigned w, unsigned h) {
 }
 
 static void render_gater_grid(unsigned x, unsigned y, unsigned w, unsigned h) {
+    if (!ui_band_overlaps(y, h)) return;
     draw_fill(x, y, w, h, COL_BG);
     draw_fill(x, y, w, 1, COL_BORDER);
     draw_fill(x, y + h - 1, w, 1, COL_BORDER);
@@ -3230,9 +3386,30 @@ static void render_gater_grid(unsigned x, unsigned y, unsigned w, unsigned h) {
 void bpsynth_ui_render(void (*fill_fn)(unsigned x, unsigned y, unsigned w, unsigned h, uint16_t col),
                        void (*text_fn)(unsigned x, unsigned y, const char *s, unsigned scale, uint16_t col, uint16_t bg)) {
     draw_fill = fill_fn;
-    draw_text = text_fn;
+    raw_draw_text = text_fn;
 
     uint32_t now = HAL_GetTick();
+
+#ifndef FM1_HOST_TEST
+    bpsynth_get_paint_clip(&ui_paint_rendering, &ui_clip_top, &ui_clip_bot);
+#else
+    ui_paint_rendering = 1;
+    ui_clip_top = 0;
+    ui_clip_bot = 240;
+#endif
+
+    if (!ui_paint_rendering) {
+        ui_dirty = false;
+        screen_dirty = false;
+        was_popup_visible = (active_popup != POPUP_NONE && (int32_t)(popup_until - now) > 0);
+        was_toast_visible = (toast_msg && toast_msg[0] && (int32_t)(toast_until - now) > 0);
+        last_cursor_blink = (now / 350U) & 1U;
+        last_seq_step_drawn = seq_step;
+        last_gater_step_drawn = gater_step;
+        last_arp_anim_ms = now;
+        draw_fill(0, 0, 240, 240, COL_BG);
+        return;
+    }
 
     /* 1. Clear Screen */
     draw_fill(0, 0, 240, 240, COL_BG);
@@ -3721,14 +3898,36 @@ void bpsynth_ui_render(void (*fill_fn)(unsigned x, unsigned y, unsigned w, unsig
                 }
             }
         } else {
+            /* Engine Overview Hero Graphic in upper zone (y=48..122) */
+            if (ui_band_overlaps(48, 75)) {
+                draw_fill(12, 48, 216, 75, COL_BG);
+                draw_fill(12, 48, 216, 1, COL_BORDER);
+                draw_fill(12, 122, 216, 1, COL_BORDER);
+                if (engineMode == 1) {
+                    int w1 = (classic_playMode == 0) ? poly2_wave1 : mono_wave1;
+                    int w2 = (classic_playMode == 0) ? poly2_wave2 : mono_wave2;
+                    draw_text_7x10(18, 52, (classic_playMode == 0) ? "CLASSIC 4V POLY" : "CLASSIC 3-OSC MONO", COL_AMBER, 0);
+                    render_wave_graphic(18, 66, 96, 50, w1, pwm_wav);
+                    render_wave_graphic(126, 66, 96, 50, w2, pwm_wav);
+                } else if (engineMode == 0) {
+                    draw_text_7x10(18, 52, get_super_wave_name(super_wave), COL_AMBER, 0);
+                    render_spread_graphic(18, 66, 204, 50, super_spread);
+                } else {
+                    draw_text_7x10(18, 52, "4-OP FM SYNTHESIS", COL_AMBER, 0);
+                    draw_text_11x18(24, 72, get_fm_template_name(fm_template), COL_ACCENT, 0);
+                    draw_text(24, 98, "SELECT: CHANGE ENGINE   ALGO: TABS", 1, COL_DIM, 0);
+                }
+            }
+        }
+        {
             /* Parameter Sliders depending on Engine and Tab */
             if (engineMode == 1) { /* CLASSIC MODE (POLY / MONO) */
                 if (engine_tab == 0) { /* 1.OSC */
                     int w1 = (classic_playMode == 0) ? poly2_wave1 : mono_wave1;
                     int w2 = (classic_playMode == 0) ? poly2_wave2 : mono_wave2;
                     int det = (classic_playMode == 0) ? poly2_detune : mono_detune;
-                    draw_slider(6,   55, 54, 40, "OSC 1", w1, 0, 3, false, get_wave_name(w1));
-                    draw_slider(65,  55, 54, 40, "OSC 2", w2, 0, 3, false, get_wave_name(w2));
+                    draw_slider(6,   55, 54, 40, "OSC 1", w1, 0, 4, false, get_wave_name(w1));
+                    draw_slider(65,  55, 54, 40, "OSC 2", w2, 0, 4, false, get_wave_name(w2));
                     draw_slider(124, 55, 54, 40, "DETUNE", det, 0, 127, false, 0);
                     draw_slider(183, 55, 54, 40, "GLIDE", portamento, 0, 127, false, 0);
                 } else if (engine_tab == 1) { /* 2.PWM */
@@ -3758,7 +3957,7 @@ void bpsynth_ui_render(void (*fill_fn)(unsigned x, unsigned y, unsigned w, unsig
                         draw_mode_card(124, 55, 54, 40, "SUB OCT", sub_oct_names[sub_oct % 2], (sub_vol > 0) ? COL_CYAN : COL_DIM);
                         draw_mode_card(183, 55, 54, 40, "VOICE", "POLY (4)", COL_GREEN);
                     } else {
-                        draw_slider(6,   55, 54, 40, "OSC 3", mono_wave3, 0, 3, false, get_wave_name(mono_wave3));
+                        draw_slider(6,   55, 54, 40, "OSC 3", mono_wave3, 0, 4, false, get_wave_name(mono_wave3));
                         draw_slider(65,  55, 54, 40, "OSC1 T", mono_tune1 + 63, 0, 126, false, 0);
                         draw_slider(124, 55, 54, 40, "OSC2 T", mono_tune2 + 63, 0, 126, false, 0);
                         draw_mode_card(183, 55, 54, 40, "VOICE", "MONO (1)", COL_AMBER);
@@ -3776,7 +3975,9 @@ void bpsynth_ui_render(void (*fill_fn)(unsigned x, unsigned y, unsigned w, unsig
                     draw_slider(6,   55, 54, 40, "WAVE", super_wave, 0, 2, false, get_super_wave_name(super_wave));
                     draw_slider(65,  55, 54, 40, "DETUNE", super_spread, 0, 127, false, 0);
                     draw_slider(124, 55, 54, 40, "GLIDE", portamento, 0, 127, false, 0);
-                    draw_slider(183, 55, 54, 40, "WIDTH", super_stereo_width, 0, 127, false, 0);
+                    int osc_cnt = get_super_osc_count();
+                    const char* osc_str = (osc_cnt == 3) ? "3 OSC" : ((osc_cnt == 4) ? "4 OSC" : "5 OSC");
+                    draw_slider(183, 55, 54, 40, "OSCS", super_stereo_width, 0, 127, false, osc_str);
                 } else if (engine_tab == 1) {
                     bool has_p = false, has_w = false;
                     get_engine_pwm_targets(&has_p, &has_w);

@@ -21,10 +21,10 @@ extern "C" {
 #include "main.h"
 
 /*--------------------- Global Defines ------------------------ */
-#define DELAYLINE_LEN           88200   // 2.0s buffer at 44.1kHz (88200 samples * 2 bytes = ~176KB)
-#define DELAY                   22050   // default 500ms
+#define DELAYLINE_LEN           66150   // 1.5s buffer at 44.1kHz (66150 samples * 2 bytes = ~132KB, leaves 60KB heap on hardware)
+#define DELAY                   16537   // default 375ms
 #define MIN_DELAY               250     // min delay in samples (~5.6ms)
-#define PP_HALF                 44100   // half buffer for Ping-Pong stereo channels (1.0s max per channel)
+#define PP_HALF                 33075   // half buffer for Ping-Pong stereo channels (750ms max per channel)
 #define INIT_FEEDB              0.3f
 #define INIT_WET                0.7f
 

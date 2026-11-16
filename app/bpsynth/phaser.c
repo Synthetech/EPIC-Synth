@@ -22,7 +22,7 @@ float phaser_lfoInc = 0.0f;
 float phaser_zm1 = 0.0f;
 
 // History buffer placed in SRAM2
-__attribute__((section(".sram2"), aligned(4))) float phaser_old[PH_MAX_STAGES];
+__attribute__((aligned(4))) float phaser_old[PH_MAX_STAGES];
 
 static uint8_t last_PhaserSw = 255;
 static uint8_t last_PhaserRate = 255;

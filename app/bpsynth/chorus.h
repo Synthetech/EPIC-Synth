@@ -47,30 +47,27 @@ void Chorus_sync_params(void);
 
 // --- Fast Static Inline Roland BBD Chorus DSP Loop (DSP Rule #1) ---
 
-static inline float cho_int16_to_float(int16_t val) {
+static inline __attribute__((always_inline)) float cho_int16_to_float(int16_t val) {
     return (float)val * 0.000030517578125f;
 }
 
-static inline int16_t cho_float_to_int16(float val) {
+static inline __attribute__((always_inline)) int16_t cho_float_to_int16(float val) {
     if (val > 1.0f) val = 1.0f;
     if (val < -1.0f) val = -1.0f;
     return (int16_t)(val * 32767.0f);
 }
 
-static inline float cho_read_delay_interp(const int16_t *buf, uint16_t write_ptr, float delay_samples) {
-    if (isnan(delay_samples) || isinf(delay_samples) || delay_samples < 1.0f) delay_samples = 1.0f;
-    if (delay_samples > (float)(CHORUS_BUF_LEN - 2)) delay_samples = (float)(CHORUS_BUF_LEN - 2);
+static inline __attribute__((always_inline)) float cho_read_delay_interp(const int16_t *buf, uint16_t write_ptr, float delay_samples) {
+    if (delay_samples < 1.0f) delay_samples = 1.0f;
+    else if (delay_samples > (float)(CHORUS_BUF_LEN - 2)) delay_samples = (float)(CHORUS_BUF_LEN - 2);
 
     float read_pos = (float)write_ptr - delay_samples;
     if (read_pos < 0.0f) read_pos += (float)CHORUS_BUF_LEN;
-    if (read_pos >= (float)CHORUS_BUF_LEN) read_pos -= (float)CHORUS_BUF_LEN;
-    if (isnan(read_pos) || isinf(read_pos) || read_pos < 0.0f || read_pos >= (float)CHORUS_BUF_LEN) {
-        read_pos = 0.0f;
-    }
+    else if (read_pos >= (float)CHORUS_BUF_LEN) read_pos -= (float)CHORUS_BUF_LEN;
 
     int i0 = (int)read_pos & CHORUS_MASK;
     int i1 = (i0 + 1) & CHORUS_MASK;
-    float frac = read_pos - (float)i0;
+    float frac = read_pos - (float)(int)read_pos;
 
     float s0 = cho_int16_to_float(buf[i0]);
     float s1 = cho_int16_to_float(buf[i1]);
@@ -78,7 +75,7 @@ static inline float cho_read_delay_interp(const int16_t *buf, uint16_t write_ptr
     return s0 + frac * (s1 - s0);
 }
 
-static inline void Chorus_compute(float inL, float inR, float *outL, float *outR) {
+static inline __attribute__((always_inline)) void Chorus_compute(float inL, float inR, float *outL, float *outR) {
     if (!chorusON) {
         *outL = inL;
         *outR = inR;

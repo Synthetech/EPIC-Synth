@@ -51,13 +51,13 @@ void Phaser_sync_params(void);
 
 // --- Fast Static Inline Phaser DSP Loop (DSP Rule #1) ---
 
-static inline float phaser_allpass(float yin, int ind, float a1) {
+static inline __attribute__((always_inline)) float phaser_allpass(float yin, int ind, float a1) {
     float yout = -yin * a1 + phaser_old[ind];
     phaser_old[ind] = yout * a1 + yin;
     return yout;
 }
 
-static inline float Phaser_compute(float xin) {
+static inline __attribute__((always_inline)) float Phaser_compute(float xin) {
     if (!phaserON) return xin;
 
     // Fast table-lookup LFO (0 calls to sinf!)
@@ -83,6 +83,36 @@ static inline float Phaser_compute(float xin) {
 
     // Mix dry and phase-shifted signal (matching F411 full wet/dry mix)
     return (1.0f - phaser_wet) * xin + phaser_wet * yout;
+}
+
+static inline __attribute__((always_inline)) void Phaser_compute_stereo(float *sigL, float *sigR) {
+    if (!phaserON) return;
+
+    // Fast table-lookup LFO (0 calls to sinf!)
+    int idx = (int)(ALPHA * phaser_lfoPhase) & 1023;
+    float lfo = (sinetable[idx] + 1.0f) * 0.5f;
+
+    float d_range = (phaser_dmax - phaser_dmin) * phaser_depth;
+    float d = phaser_dmin + d_range * lfo;
+
+    phaser_lfoPhase += phaser_lfoInc;
+    if (phaser_lfoPhase >= _2PI) phaser_lfoPhase -= _2PI;
+
+    // Fast 2nd-order reciprocal for 1/(1+d) where d is in [0.009, 0.127]
+    float inv_1pd = 1.0f - d * (1.0f - d);
+    float a1 = (1.0f - d) * inv_1pd;
+
+    float xin = 0.5f * (*sigL + *sigR);
+    float yout = phaser_allpass(xin + phaser_zm1 * phaser_fb, 0, a1);
+    for (int i = 1; i < phaser_stages; i++) {
+        yout = phaser_allpass(yout, i, a1);
+    }
+    phaser_zm1 = yout;
+
+    float dry_gain = 1.0f - phaser_wet;
+    float wet_sig = phaser_wet * yout;
+    *sigL = dry_gain * (*sigL) + wet_sig;
+    *sigR = dry_gain * (*sigR) + wet_sig;
 }
 
 #ifdef __cplusplus

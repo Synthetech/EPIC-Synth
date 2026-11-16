@@ -102,17 +102,17 @@ void Reverb_sync_params(void);
 
 // --- Fast Static Inline DSP Loop (DSP Rule #1) ---
 
-static inline float rvb_int16_to_float(int16_t val) {
+static inline __attribute__((always_inline)) float rvb_int16_to_float(int16_t val) {
     return (float)val * 0.000030517578125f;
 }
 
-static inline int16_t rvb_float_to_int16(float val) {
+static inline __attribute__((always_inline)) int16_t rvb_float_to_int16(float val) {
     if (val > 1.0f) val = 1.0f;
     if (val < -1.0f) val = -1.0f;
     return (int16_t)(val * 32767.0f);
 }
 
-static inline float rvb_process_allpass(int16_t *buf, uint16_t *ptr, uint16_t len, float input, float coeff) {
+static inline __attribute__((always_inline)) float rvb_process_allpass(int16_t *buf, uint16_t *ptr, uint16_t len, float input, float coeff) {
     float buf_out = rvb_int16_to_float(buf[*ptr]);
     float output = -input * coeff + buf_out;
     buf[*ptr] = rvb_float_to_int16(input + output * coeff);
@@ -122,7 +122,7 @@ static inline float rvb_process_allpass(int16_t *buf, uint16_t *ptr, uint16_t le
     return output;
 }
 
-static inline float rvb_process_delay_write_read(int16_t *buf, uint16_t *ptr, uint16_t len, float input) {
+static inline __attribute__((always_inline)) float rvb_process_delay_write_read(int16_t *buf, uint16_t *ptr, uint16_t len, float input) {
     float output = rvb_int16_to_float(buf[*ptr]);
     buf[*ptr] = rvb_float_to_int16(input);
     uint16_t next_ptr = *ptr + 1;
@@ -131,9 +131,9 @@ static inline float rvb_process_delay_write_read(int16_t *buf, uint16_t *ptr, ui
     return output;
 }
 
-static inline float rvb_read_delay_interp_abs(const int16_t *buf, float read_pos, uint16_t len) {
-    while (read_pos < 0.0f) read_pos += (float)len;
-    while (read_pos >= (float)len) read_pos -= (float)len;
+static inline __attribute__((always_inline)) float rvb_read_delay_interp_abs(const int16_t *buf, float read_pos, uint16_t len) {
+    if (read_pos < 0.0f) read_pos += (float)len;
+    else if (read_pos >= (float)len) read_pos -= (float)len;
     int idx0 = (int)read_pos;
     int idx1 = idx0 + 1;
     if (idx1 >= (int)len) idx1 = 0;
@@ -143,13 +143,13 @@ static inline float rvb_read_delay_interp_abs(const int16_t *buf, float read_pos
     return s0 + frac * (s1 - s0);
 }
 
-static inline float rvb_read_delay_tap(const int16_t *buf, uint16_t ptr, uint16_t len, uint16_t tap_offset) {
+static inline __attribute__((always_inline)) float rvb_read_delay_tap(const int16_t *buf, uint16_t ptr, uint16_t len, uint16_t tap_offset) {
     int tap_index = (int)ptr - (int)tap_offset;
     if (tap_index < 0) tap_index += len;
     return rvb_int16_to_float(buf[tap_index]);
 }
 
-static inline void Reverb_compute(float inL, float inR, float *outL, float *outR) {
+static inline __attribute__((always_inline)) void Reverb_compute(float inL, float inR, float *outL, float *outR) {
     if (!reverbON) {
         *outL = inL;
         *outR = inR;

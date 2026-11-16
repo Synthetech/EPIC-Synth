@@ -15,8 +15,8 @@ float chorus_depth = 0.50f;  // Depth: 0.0 .. 1.0
 float chorus_wet = 0.50f;    // Wet mix: 0.0 .. 1.0
 
 // Buffers placed in SRAM2 (64KB at 0x20030000)
-__attribute__((section(".sram2"), aligned(4))) int16_t chorus_bufL[CHORUS_BUF_LEN];
-__attribute__((section(".sram2"), aligned(4))) int16_t chorus_bufR[CHORUS_BUF_LEN];
+__attribute__((aligned(4))) int16_t chorus_bufL[CHORUS_BUF_LEN];
+__attribute__((aligned(4))) int16_t chorus_bufR[CHORUS_BUF_LEN];
 
 uint16_t chorus_write_ptr = 0;
 float chorus_lfo_phase = 0.0f;

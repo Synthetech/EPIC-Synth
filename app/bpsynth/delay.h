@@ -21,10 +21,10 @@ extern "C" {
 #include "main.h"
 
 /*--------------------- Global Defines ------------------------ */
-#define DELAYLINE_LEN           38000
-#define DELAY                   15000
-#define MIN_DELAY               250     // min delay in samples
-#define PP_HALF                 19000   // half buffer for Ping-Pong stereo channels
+#define DELAYLINE_LEN           66150   // 1.5s buffer at 44.1kHz (66150 samples * 2 bytes = ~132KB, leaves 60KB heap on hardware)
+#define DELAY                   16537   // default 375ms
+#define MIN_DELAY               250     // min delay in samples (~5.6ms)
+#define PP_HALF                 33075   // half buffer for Ping-Pong stereo channels (750ms max per channel)
 #define INIT_FEEDB              0.3f
 #define INIT_WET                0.7f
 
@@ -45,6 +45,12 @@ extern float     delay_coeff_a1;
 extern float     old_dy;
 extern float     old_dy_L;
 extern float     old_dy_R;
+extern float     delay_hp_x;
+extern float     delay_hp_y;
+extern float     delay_hp_x_L;
+extern float     delay_hp_y_L;
+extern float     delay_hp_x_R;
+extern float     delay_hp_y_R;
 extern float     delay_fdb;
 extern float     delay_wet;
 extern float     Ldelay;
@@ -159,9 +165,14 @@ static inline void Delay_compute(float x)
 
         float dy = (1.0f - delay_coeff_a1) * read_sample + delay_coeff_a1 * old_dy;
         old_dy = dy;
-        float y = x + delay_fdb * dy;
-        if (y > 1.0f)  y = 1.0f;
-        if (y < -1.0f) y = -1.0f;
+
+        // 120Hz high-pass filter (subsonic/DC block)
+        float hp_in = dy;
+        float hp_out = 0.983f * (delay_hp_y + hp_in - delay_hp_x);
+        delay_hp_x = hp_in;
+        delay_hp_y = hp_out;
+
+        float y = tape_saturate(x + delay_fdb * hp_out);
 
         *writepos = (int16_t)(y * 32767.0f);
 
@@ -212,8 +223,19 @@ static inline void Delay_compute(float x)
         float dy_R = (1.0f - delay_coeff_a1) * sample_R + delay_coeff_a1 * old_dy_R;
         old_dy_R = dy_R;
 
-        float in_L = tape_saturate(x + delay_fdb * dy_R);
-        float in_R = tape_saturate(delay_fdb * dy_L);
+        // 120Hz high-pass filter per channel (keeps low-end tight, prevents bass mud)
+        float hp_in_L = dy_L;
+        float hp_out_L = 0.983f * (delay_hp_y_L + hp_in_L - delay_hp_x_L);
+        delay_hp_x_L = hp_in_L;
+        delay_hp_y_L = hp_out_L;
+
+        float hp_in_R = dy_R;
+        float hp_out_R = 0.983f * (delay_hp_y_R + hp_in_R - delay_hp_x_R);
+        delay_hp_x_R = hp_in_R;
+        delay_hp_y_R = hp_out_R;
+
+        float in_L = tape_saturate(x + delay_fdb * hp_out_R);
+        float in_R = tape_saturate(delay_fdb * hp_out_L);
 
         *writepos_L = (int16_t)(in_L * 32767.0f);
         *writepos_R = (int16_t)(in_R * 32767.0f);
@@ -246,8 +268,19 @@ static inline void Delay_compute(float x)
         float dy_R = (1.0f - delay_coeff_a1) * sample_R + delay_coeff_a1 * old_dy_R;
         old_dy_R = dy_R;
 
-        float in_L = tape_saturate(x + delay_fdb * dy_R);
-        float in_R = tape_saturate(x + delay_fdb * dy_L);
+        // 120Hz high-pass filter per channel
+        float hp_in_L = dy_L;
+        float hp_out_L = 0.983f * (delay_hp_y_L + hp_in_L - delay_hp_x_L);
+        delay_hp_x_L = hp_in_L;
+        delay_hp_y_L = hp_out_L;
+
+        float hp_in_R = dy_R;
+        float hp_out_R = 0.983f * (delay_hp_y_R + hp_in_R - delay_hp_x_R);
+        delay_hp_x_R = hp_in_R;
+        delay_hp_y_R = hp_out_R;
+
+        float in_L = tape_saturate(x + delay_fdb * hp_out_R);
+        float in_R = tape_saturate(x + delay_fdb * hp_out_L);
 
         *writepos_L = (int16_t)(in_L * 32767.0f);
         *writepos_R = (int16_t)(in_R * 32767.0f);
@@ -286,12 +319,12 @@ static inline void Delay_compute(float x)
         float feedback_tap = 0.0f;
 
         if (delay_mode == 3) { // SPACE 1 (Heads 1+2)
-            head_mix_L = h1 + 0.5f * h2;
-            head_mix_R = 0.5f * h2;
+            head_mix_L = 0.85f * h1 + 0.45f * h2;
+            head_mix_R = 0.45f * h1 + 0.85f * h2;
             feedback_tap = (h1 + h2) * 0.65f;
         } else if (delay_mode == 4) { // SPACE 2 (Heads 2+3)
-            head_mix_L = 0.5f * h2;
-            head_mix_R = 0.5f * h2 + h3;
+            head_mix_L = 0.85f * h2 + 0.45f * h3;
+            head_mix_R = 0.45f * h2 + 0.85f * h3;
             feedback_tap = (h2 + h3) * 0.65f;
         } else { // SPACE 3 (Heads 1+2+3)
             head_mix_L = h1 + 0.5f * h2;

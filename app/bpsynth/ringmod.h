@@ -42,7 +42,7 @@ void RingMod_Trk_set(uint8_t val);
 void RingMod_sync_params(float pitchEG_val, float note_freq, float lfo_val);
 
 // --- Fast Static Inline Ring Modulator DSP Loop (DSP Rule #1) ---
-static inline float RingMod_compute(float xin) {
+static inline __attribute__((always_inline)) float RingMod_compute(float xin) {
     if (!ringmodON || rm_mix <= 0.001f) {
         return xin;
     }
@@ -62,6 +62,28 @@ static inline float RingMod_compute(float xin) {
     // Multiply and dry/wet mix
     float wet = xin * carrier;
     return (1.0f - rm_mix) * xin + rm_mix * wet;
+}
+
+static inline __attribute__((always_inline)) void RingMod_compute_stereo(float *sigL, float *sigR) {
+    if (!ringmodON || rm_mix <= 0.001f) {
+        return;
+    }
+
+    rm_carrier_phase += rm_carrier_phase_inc;
+    if (rm_carrier_phase >= _2PI) {
+        rm_carrier_phase -= _2PI;
+    } else if (rm_carrier_phase < 0.0f) {
+        rm_carrier_phase += _2PI;
+    }
+
+    int idx = (int)(ALPHA * rm_carrier_phase) & 1023;
+    float carrier = sinetable[idx];
+    float dry_gain = 1.0f - rm_mix;
+    float wet_gain = rm_mix * carrier;
+    float total_gain = dry_gain + wet_gain;
+
+    *sigL *= total_gain;
+    *sigR *= total_gain;
 }
 
 #ifdef __cplusplus

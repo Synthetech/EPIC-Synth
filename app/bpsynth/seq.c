@@ -26,9 +26,9 @@ volatile uint8_t seq_loop_mode = 0;
 volatile uint8_t seq_beat_loop = 0; // 0=ALL, 1..4=B1..B4, 5..10=Pairs, 11..14=Triplets
 volatile uint8_t seq_pending_beat_loop = 255; // 255 = none, otherwise queued mode
 volatile bool seq_bl_single_mode = false;     // true = Single Beat Jump mode
-volatile uint8_t seq_pool_size = 16;
+volatile uint8_t seq_pool_size = 32;
 uint8_t seq_step_pool[32] = {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31};
-static volatile uint8_t seq_virtual_step = 0;
+volatile uint8_t seq_virtual_step = 0;
 volatile uint8_t seq_split_mode = 0;
 volatile uint8_t seq_split_point = 60; // C4 default
 volatile uint8_t seq_edit_focus = 0;
@@ -103,9 +103,9 @@ void seq_rebuild_step_pool(void) {
             for (int i = 0; i < 4; i++) seq_step_pool[p++] = i;
             for (int i = 8; i < 16; i++) seq_step_pool[p++] = i;
             break;
-        case SEQ_BL_ALL: // All 4 beats (steps 0..15)
+        case SEQ_BL_ALL: // All beats (steps 0..31)
         default:
-            for (int i = 0; i < 16; i++) seq_step_pool[p++] = i;
+            for (int i = 0; i < 32; i++) seq_step_pool[p++] = i;
             break;
     }
     seq_pool_size = p;
@@ -119,7 +119,7 @@ void seq_set_beat_loop(uint8_t bl_mode) {
     if (bl_mode >= SEQ_BL_COUNT) bl_mode = 0;
     
     // Check if sequencer is currently actively playing
-    bool is_playing = (engineMode > 0 && seq_play_mode > 0 && 
+    bool is_playing = (seq_play_mode > 0 && 
                       (seq_play_mode != 1 || seq_keys_held > 0));
 
     if (is_playing) {
@@ -285,7 +285,7 @@ void seq_tick_playback(void) {
     uint32_t primask = __get_PRIMASK();
     __disable_irq();
 
-    if (engineMode == 0 || seq_play_mode == 0) {
+    if (seq_play_mode == 0) {
         if (last_seq_midi_note > 0) {
             audio_seq_note_off(last_seq_midi_note);
             last_seq_midi_note = 0;
@@ -339,7 +339,7 @@ void seq_tick_playback(void) {
         seq_beat_loop = seq_pending_beat_loop;
         seq_pending_beat_loop = 255;
         seq_rebuild_step_pool();
-        pool_lim = (seq_pool_size >= 1 && seq_pool_size <= 16) ? seq_pool_size : 16;
+        pool_lim = (seq_pool_size >= 1 && seq_pool_size <= 32) ? seq_pool_size : 32;
         if (ptn->range > pool_lim) {
             ptn->range = pool_lim;
         }
@@ -488,7 +488,6 @@ void seq_clear_key_stack(void) {
 }
 
 bool handle_seq_midi_note(uint8_t status, uint8_t note, uint8_t vel) {
-    if (engineMode == 0) return false;
     uint32_t primask = __get_PRIMASK();
     __disable_irq();
 
@@ -643,16 +642,22 @@ void handle_sequencer_sysex_stream(uint8_t seq_cmd, uint8_t *payload, uint16_t p
             if (payload_len >= 4) {
                 uint8_t step_target = (uint8_t)(((payload[0] & 0x0F) << 4) | (payload[1] & 0x0F));
                 uint8_t pitch_val   = (uint8_t)(((payload[2] & 0x0F) << 4) | (payload[3] & 0x0F));
-                if (step_target < 16 && pitch_val <= 127) {
+                if (step_target < 32 && pitch_val <= 127) {
                     ptn->notes[step_target] = pitch_val;
                 }
             }
             break;
         }
 
-        // Case 0x21: Legato Slide Tie Mask (expects 4 nibbles -> 2 bytes)
+        // Case 0x21: Legato Slide Tie Mask (expects 4 or 8 nibbles)
         case 0x21: {
-            if (payload_len >= 4) {
+            if (payload_len >= 8) {
+                uint8_t b3 = (uint8_t)(((payload[0] & 0x0F) << 4) | (payload[1] & 0x0F));
+                uint8_t b2 = (uint8_t)(((payload[2] & 0x0F) << 4) | (payload[3] & 0x0F));
+                uint8_t b1 = (uint8_t)(((payload[4] & 0x0F) << 4) | (payload[5] & 0x0F));
+                uint8_t b0 = (uint8_t)(((payload[6] & 0x0F) << 4) | (payload[7] & 0x0F));
+                ptn->ties = ((uint32_t)b3 << 24) | ((uint32_t)b2 << 16) | ((uint32_t)b1 << 8) | (uint32_t)b0;
+            } else if (payload_len >= 4) {
                 uint8_t high_byte = (uint8_t)(((payload[0] & 0x0F) << 4) | (payload[1] & 0x0F));
                 uint8_t low_byte  = (uint8_t)(((payload[2] & 0x0F) << 4) | (payload[3] & 0x0F));
                 ptn->ties = ((uint16_t)high_byte << 8) | low_byte;
@@ -664,8 +669,10 @@ void handle_sequencer_sysex_stream(uint8_t seq_cmd, uint8_t *payload, uint16_t p
         case 0x22: {
             if (payload_len >= 2) {
                 uint8_t val1 = (uint8_t)(((payload[0] & 0x0F) << 4) | (payload[1] & 0x0F));
-                if (val1 >= 1 && val1 <= 16) {
+                if (val1 >= 1 && val1 <= 32) {
                     ptn->range = val1;
+                    seq_active_steps = val1;
+                    seq_rebuild_step_pool();
                     if (seq_virtual_step >= val1) {
                         seq_virtual_step = 0;
                     }
@@ -680,7 +687,6 @@ void handle_sequencer_sysex_stream(uint8_t seq_cmd, uint8_t *payload, uint16_t p
         case 0x23: {
             if (payload_len >= 2) {
                 uint8_t val1 = (uint8_t)(((payload[0] & 0x0F) << 4) | (payload[1] & 0x0F));
-                if (engineMode == 0) val1 = 0;
                 if (val1 <= 3) {
                     seq_play_mode = val1;
                     if (last_seq_midi_note > 0) {
@@ -841,6 +847,35 @@ void handle_sequencer_sysex_stream(uint8_t seq_cmd, uint8_t *payload, uint16_t p
             break;
         }
 
+        // Case 0x40: Single Step Velocity (expects 4 nibbles: step_target, vel_val)
+        case 0x40: {
+            if (payload_len >= 4) {
+                uint8_t step_target = (uint8_t)(((payload[0] & 0x0F) << 4) | (payload[1] & 0x0F));
+                uint8_t vel_val     = (uint8_t)(((payload[2] & 0x0F) << 4) | (payload[3] & 0x0F));
+                if (step_target < 32 && vel_val <= 127) {
+                    ptn->velocities[step_target] = vel_val;
+                }
+            }
+            break;
+        }
+
+        // Case 0x41: Single Step Gate Length (expects 4 nibbles: step_target, glen_val)
+        case 0x41: {
+            if (payload_len >= 4) {
+                uint8_t step_target = (uint8_t)(((payload[0] & 0x0F) << 4) | (payload[1] & 0x0F));
+                uint8_t glen_val    = (uint8_t)(((payload[2] & 0x0F) << 4) | (payload[3] & 0x0F));
+                if (step_target < 32 && glen_val <= 3) {
+                    ptn->gate_lengths[step_target] = glen_val;
+                    if (glen_val == 3) {
+                        ptn->ties |= (1U << step_target);
+                    } else {
+                        ptn->ties &= ~(1U << step_target);
+                    }
+                }
+            }
+            break;
+        }
+
         default:
             break;
     }
@@ -892,8 +927,8 @@ void send_seq_sysex_dump(uint8_t ptn_idx) {
     msg[idx++] = (nsz >> 4) & 0x0F;
     msg[idx++] = nsz & 0x0F;
 
-    // Range / Active Steps 1..16 (2 nibbles)
-    uint8_t rng = (ptn->range >= 1 && ptn->range <= 16) ? ptn->range : 16;
+    // Range / Active Steps 1..32 (2 nibbles)
+    uint8_t rng = (ptn->range >= 1 && ptn->range <= 32) ? ptn->range : 32;
     msg[idx++] = (rng >> 4) & 0x0F;
     msg[idx++] = rng & 0x0F;
 
