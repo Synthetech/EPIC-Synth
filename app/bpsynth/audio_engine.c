@@ -1241,25 +1241,16 @@ static inline int get_engine_max_voices(void) {
     bool dual_flt = (flt2_type != 0);
 
     if (flt_type == 0 && !dual_flt) {
-        // Filter OFF:
-        if (poly2_wave1 == 1 && poly2_wave2 == 1) {
-            return heavy_fx ? 6 : 7; // Dual Pulse with heavy PWM
-        }
-        return heavy_fx ? 6 : 8;     // All other wave combinations
-    } else if ((flt_type == 3 || flt_type == 4) && !dual_flt) {
-        // Single 2-pole SVF (Lowpass LT / Highpass LT):
+        // Filter OFF: 6 voices max (clean, zero audio cutting)
         return heavy_fx ? 5 : 6;
+    } else if ((flt_type == 3 || flt_type == 4) && !dual_flt) {
+        // Single 2-pole SVF (Lowpass LT / Highpass LT): 5 voices clean, 4 with heavy FX
+        return heavy_fx ? 4 : 5;
     } else {
         // 4-pole Ladder Filter OR Dual Filters (Filter 1 + Filter 2):
-        if (dual_flt) {
-            // Dual Filter engaged: 4 voices with light FX, 3 voices only if Reverb + Delay (heavy_fx)
-            return (heavy_fx) ? 3 : 4;
-        } else {
-            // Single 4-pole Ladder Filter (Mono):
-            // With mono filtering, 4 voices with Reverb is rock solid!
-            // Clean / Light FX allows a 5th voice!
-            return (heavy_fx || rev) ? 4 : 5;
-        }
+        // Standard baseline: 4 solid voices for chords & leads!
+        // Only drops to 3 voices under extreme worst-case (Heavy FX: Reverb + Space Delay) to prevent DMA starvation
+        return (heavy_fx && (dual_flt || delay_mode >= 3)) ? 3 : 4;
     }
 }
 
