@@ -15,6 +15,7 @@
 #ifndef FM1_HOST_TEST
 #include "fm1.h"
 #include "fm1_engine_control.h"
+#include "instrument.h"
 #include <stdarg.h>
 
 FM1_AUDIO_CODE long lrintf(float x) {
@@ -224,7 +225,7 @@ int presetNum = 1;
 
 static uint64_t sample_total_frames = 0;
 
-uint32_t HAL_GetTick(void) {
+FM1_AUDIO_CODE uint32_t HAL_GetTick(void) {
     return (uint32_t)((sample_total_frames * 1000ULL) / 44100ULL);
 }
 
@@ -457,6 +458,10 @@ HAL_StatusTypeDef HAL_I2C_Mem_Write(I2C_HandleTypeDef *hi2c, uint16_t DevAddress
         uint32_t rel = (uint32_t)MemAddress - PRESET_EEPROM_BASE_ADDR;
         uint32_t off_in_preset = rel & (PRESET_SIZE - 1U);
         if (off_in_preset + Size <= PRESET_SIZE) {
+            if (off_in_preset == 0 && Size < PRESET_SIZE) {
+                uint32_t preset_flash_addr = BPSYNTH_EEPROM_FLASH_OFFSET + ((uint32_t)MemAddress - off_in_preset);
+                fm1_flash_read(preset_flash_addr, preset_stage_buf, PRESET_SIZE);
+            }
             memcpy(preset_stage_buf + off_in_preset, pData, Size);
             if (off_in_preset + Size < PRESET_SIZE) {
                 return HAL_OK;
@@ -519,6 +524,8 @@ void USBD_MIDI_SendReport(USBD_HandleTypeDef *pdev, uint8_t *report, uint16_t le
 void bpsynth_fm1_cc(uint8_t cc, uint8_t val) {
     val &= 0x7F;
     switch (cc) {
+        case 0:
+        case 32: activePresetBank = (val > 0) ? 1 : 0; break;
         case 1:  ModWheel_set(val); break;
         case 2:  vibr_atk = val; break;
         case 3:  vibr_sus = val; break;
@@ -577,6 +584,12 @@ void bpsynth_fm1_cc(uint8_t cc, uint8_t val) {
             break;
         }
         case 23: mono_sync = (val > 63) ? 1 : 0; break;
+        case 24: {
+            uint8_t w = (val <= 2) ? val : ((val * 3) / 128);
+            if (w > 2) w = 2;
+            super_wave = w;
+            break;
+        }
         case 25: {
             uint8_t stg = (val <= 2) ? val : ((val * 3) / 128);
             if (stg > 2) stg = 2;
@@ -593,8 +606,7 @@ void bpsynth_fm1_cc(uint8_t cc, uint8_t val) {
         case 27: PhaserRate_LCD = val; break;
         case 28: PhaserDepth_LCD = val; break;
         case 29: PhaserFb_LCD = val; break;
-        case 30:
-        case 31: {
+        case 30: {
             int d = (int)val - 63;
             if (d > 63) d = 63;
             if (d < -63) d = -63;
@@ -622,6 +634,8 @@ void bpsynth_fm1_cc(uint8_t cc, uint8_t val) {
             vibr_des = d;
             break;
         }
+        case 69: pwm_depth = val; break;
+        case 70: pwm_rate = val; break;
         case 71: flt_reso = val; break;
         case 73: {
             uint8_t t = (val <= 4) ? val : ((val * 5) / 128);
@@ -692,12 +706,35 @@ void bpsynth_fm1_init(void) {
     fifo_tail = 0;
     fifo_count = 0;
 #ifndef FM1_HOST_TEST
+    extern int groove_source_set(unsigned track, unsigned type);
+    extern void groove_arp_set(unsigned track, unsigned enabled);
+    extern void groove_clock_set(unsigned mode);
+    extern void groove_sends_edit(unsigned track, unsigned parameter, int delta);
+    extern void groove_control_edit(unsigned track, int program_steps, int volume_steps, int cutoff_steps);
+    extern void groove_effects_edit(unsigned parameter, int delta);
+    extern void groove_mix_toggle(unsigned track, int solo);
+    extern void groove_get_view(unsigned track, unsigned step, struct groove_view *view);
     hw_fifo_w = 0;
     hw_fifo_r = 0;
     isr_midi_w = 0;
     isr_midi_r = 0;
     fm1_engine_pause();
     fm1_engine_stop();
+    groove_clock_set(1U); /* GROOVE_CLOCK_MIDI: prevent groove_arp_render from running on internal clock */
+    /* Mute all stock tracks, enable arp (to block live engine_note), and zero sends so fm1_engine_render consumes near-zero CPU */
+    for (unsigned t = 0; t < 8U; ++t) {
+        groove_source_set(t, 3U); /* GROOVE_PSG */
+        groove_arp_set(t, 1U);    /* Block live USB-MIDI Note-On/Off from calling engine_note() */
+        groove_sends_edit(t, 0U, -127);
+        groove_sends_edit(t, 1U, -127);
+        groove_control_edit(t, 0, -127, 0);
+        struct groove_view v;
+        groove_get_view(t, 0, &v);
+        if (!v.muted) {
+            groove_mix_toggle(t, 0); /* Explicitly mute track */
+        }
+    }
+    groove_effects_edit(3U, -127);
     fm1_engine_resume();
 #endif
     sample_total_frames = 0;
@@ -726,7 +763,7 @@ void bpsynth_fm1_init(void) {
     }
 }
 
-void bpsynth_fm1_realtime(uint8_t status) {
+FM1_AUDIO_CODE void bpsynth_fm1_realtime(uint8_t status) {
     midi_queue_push(status, 0, 0);
 }
 
@@ -739,11 +776,11 @@ void bpsynth_fm1_panic(void) {
 #endif
 }
 
-void bpsynth_fm1_note_on(uint8_t note, uint8_t vel) {
+FM1_AUDIO_CODE void bpsynth_fm1_note_on(uint8_t note, uint8_t vel) {
     midi_queue_push(0x90, note & 0x7F, vel & 0x7F);
 }
 
-void bpsynth_fm1_note_off(uint8_t note) {
+FM1_AUDIO_CODE void bpsynth_fm1_note_off(uint8_t note) {
     midi_queue_push(0x80, note & 0x7F, 0);
 }
 
@@ -793,12 +830,24 @@ FM1_AUDIO_CODE void bpsynth_fm1_pull_isr(int32_t *output, unsigned frames) {
     if (mcount > 32U) mcount = 32U;
     for (uint32_t m = 0; m < mcount; ++m) {
         const volatile uint8_t *pkt = fm1_exchange_begin + 68 + m * 4;
-        uint8_t len = pkt[0];
-        if (len >= 1U) {
+        if (pkt[1] == 0xFFU) continue; /* SDK queue overflow marker, not MIDI */
+        uint8_t cin = pkt[0] & 0x0F;
+        if (pkt[1] >= 0xF8) {
+            // Realtime clock / transport
+            midi_queue_push(pkt[1], 0, 0);
+            if (pkt[1] == 0xFA || pkt[1] == 0xFB) {
+                fm1_engine_stop(); /* Keep stock groove sequencer stopped */
+            }
+        } else if (cin == 0x04 || cin == 0x06 || cin == 0x07 ||
+                   (pkt[1] == 0xF0) ||
+                   (midi_sysex_is_usb_active() && cin == 0x05)) {
+            // USB SysEx packet: starts (4), continues (4), or ends (5/6/7)
+            midi_sysex_feed_usb_packet(cin, pkt[1], pkt[2], pkt[3]);
+        } else if (pkt[0] >= 1U) {
+            uint8_t len = pkt[0];
             midi_queue_push(pkt[1], (len >= 2U) ? pkt[2] : 0, (len >= 3U) ? pkt[3] : 0);
         }
     }
-    *(volatile uint32_t *)(fm1_exchange_begin + 64) = 0;
 #endif
 
     if (frames > MAX_RENDER_FRAMES) frames = MAX_RENDER_FRAMES;

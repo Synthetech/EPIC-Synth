@@ -584,6 +584,12 @@ void bpsynth_fm1_cc(uint8_t cc, uint8_t val) {
             break;
         }
         case 23: mono_sync = (val > 63) ? 1 : 0; break;
+        case 24: {
+            uint8_t w = (val <= 2) ? val : ((val * 3) / 128);
+            if (w > 2) w = 2;
+            super_wave = w;
+            break;
+        }
         case 25: {
             uint8_t stg = (val <= 2) ? val : ((val * 3) / 128);
             if (stg > 2) stg = 2;
@@ -628,6 +634,8 @@ void bpsynth_fm1_cc(uint8_t cc, uint8_t val) {
             vibr_des = d;
             break;
         }
+        case 69: pwm_depth = val; break;
+        case 70: pwm_rate = val; break;
         case 71: flt_reso = val; break;
         case 73: {
             uint8_t t = (val <= 4) ? val : ((val * 5) / 128);
