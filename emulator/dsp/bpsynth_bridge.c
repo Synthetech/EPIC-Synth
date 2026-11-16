@@ -628,6 +628,7 @@ void bpsynth_fm1_cc(uint8_t cc, uint8_t val) {
             if (d > 63) d = 63;
             if (d < -63) d = -63;
             mono_pdp = d;
+            pitch_pdp = d;
             break;
         }
         case 31: pitch_atk = val; break;
