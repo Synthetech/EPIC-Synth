@@ -23,13 +23,13 @@ class StepSequencerModule {
         this.noteSize = 3;      // default 1/8 (index 3)
         this.loopMode = 0;      // 0=Fwd, 1=Rev, 2=Bnce, 3=Brwn
         this.scaleIdx = 0;      // 0=OFF..8=MIX
-        this.beatLoopMode = 0;  // 0=ALL, 1..4=B1..B4, 5..10=Pairs, 11..14=Triplets
+        this.beatLoopMode = 0;  // 0=ALL, 1..14=Legacy B1..B4, 15=B1-4, 16..254=8-bit beatmask (B1..B8)
         this.isSingleMode = true; // true = SINGLE (Beat Jump), false = MULTI (Combi)
         this.pendingBeatLoopTimer = null;
-        this.activeBeats = [1, 2, 3, 4];
+        this.activeBeats = [1, 2, 3, 4, 5, 6, 7, 8];
         this.userRangePreference = 16;
         this.beatLoopNames = [
-            "ALL (1-16)",
+            "ALL (1-32)",
             "B1 (1-4)",
             "B2 (5-8)",
             "B3 (9-12)",
@@ -43,7 +43,8 @@ class StepSequencerModule {
             "1-3 (1-12)",
             "2-4 (5-16)",
             "1,2,4 (1-8, 13-16)",
-            "1,3,4 (1-4, 9-16)"
+            "1,3,4 (1-4, 9-16)",
+            "B1-4 (1-16)"
         ];
         this.isSyncing = false;
 
@@ -53,14 +54,10 @@ class StepSequencerModule {
 
         this.noteNames = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"];
         this._syncTimer = null;
+        this._lastPlayheadStep = -1;
     }
 
     init() {
-        const btnP1 = document.getElementById('seq-tab-p1');
-        const btnP2 = document.getElementById('seq-tab-p2');
-        if (btnP1) btnP1.addEventListener('click', () => this.setActivePage(0));
-        if (btnP2) btnP2.addEventListener('click', () => this.setActivePage(1));
-
         this.renderStepCards();
         this.attachGlobalEvents();
         this.updateUI();
@@ -87,26 +84,17 @@ class StepSequencerModule {
     }
 
     setActivePage(page) {
-        this.activePage = (page === 1) ? 1 : 0;
-        const btnP1 = document.getElementById('seq-tab-p1');
-        const btnP2 = document.getElementById('seq-tab-p2');
-        if (btnP1) btnP1.classList.toggle('active', this.activePage === 0);
-        if (btnP2) btnP2.classList.toggle('active', this.activePage === 1);
-        this.renderStepCards();
-        this.updateStepCards();
-        this.updateUI();
-        this.updateRecCursorUI();
+        // Obsolete: All 32 steps are permanently visible across 2 rows.
     }
 
     renderStepCards() {
         const container = document.getElementById('seq-grid-container');
         if (!container) return;
         container.innerHTML = '';
-        const pageOffset = this.activePage * 16;
         const gateLabels = ['25%', '50%', '75%', 'TIE'];
 
         for (let i = 0; i < 32; i++) {
-            const stepIdx = pageOffset + i;
+            const stepIdx = i;
             const card = document.createElement('div');
             card.className = 'seq-step-card' + (stepIdx < this.stepRange ? ' active-step' : ' inactive-step');
             card.dataset.step = stepIdx;
@@ -254,13 +242,12 @@ class StepSequencerModule {
     }
 
     updateStepCards() {
-        const selects = document.querySelectorAll('.seq-note-select');
-        const pageOffset = this.activePage * 16;
         const gateLabels = ['25%', '50%', '75%', 'TIE'];
 
-        selects.forEach((sel, i) => {
-            const stepIdx = pageOffset + i;
-            if (this.notes[stepIdx] !== undefined) {
+        const selects = document.querySelectorAll('.seq-note-select');
+        selects.forEach((sel) => {
+            const stepIdx = parseInt(sel.dataset.step, 10);
+            if (!isNaN(stepIdx) && this.notes[stepIdx] !== undefined) {
                 sel.value = this.notes[stepIdx];
                 if (window.glassDropdowns) {
                     window.glassDropdowns.syncSelect(sel);
@@ -269,25 +256,29 @@ class StepSequencerModule {
         });
 
         const velSliders = document.querySelectorAll('.seq-vel-slider');
-        velSliders.forEach((sl, i) => {
-            const stepIdx = pageOffset + i;
-            const v = (this.velocities[stepIdx] !== undefined) ? this.velocities[stepIdx] : 100;
-            sl.value = v;
-            const card = sl.closest('.seq-step-card');
-            if (card) {
-                const valDisp = card.querySelector('.seq-vel-val');
-                if (valDisp) valDisp.textContent = v;
+        velSliders.forEach((sl) => {
+            const stepIdx = parseInt(sl.dataset.step, 10);
+            if (!isNaN(stepIdx)) {
+                const v = (this.velocities[stepIdx] !== undefined) ? this.velocities[stepIdx] : 100;
+                sl.value = v;
+                const card = sl.closest('.seq-step-card');
+                if (card) {
+                    const valDisp = card.querySelector('.seq-vel-val');
+                    if (valDisp) valDisp.textContent = v;
+                }
             }
         });
 
         const gatePills = document.querySelectorAll('.seq-step-gate-pill');
-        gatePills.forEach((gp, i) => {
-            const stepIdx = pageOffset + i;
-            const g = (this.gateLengths[stepIdx] !== undefined) ? (this.gateLengths[stepIdx] & 3) : 1;
-            gp.textContent = gateLabels[g];
-            const isTied = (g === 3) || ((this.tieMask & (1 << stepIdx)) !== 0);
-            gp.classList.toggle('is-tied', isTied);
-            gp.classList.toggle('active', isTied);
+        gatePills.forEach((gp) => {
+            const stepIdx = parseInt(gp.dataset.step, 10);
+            if (!isNaN(stepIdx)) {
+                const g = (this.gateLengths[stepIdx] !== undefined) ? (this.gateLengths[stepIdx] & 3) : 1;
+                gp.textContent = gateLabels[g];
+                const isTied = (g === 3) || ((this.tieMask & (1 << stepIdx)) !== 0);
+                gp.classList.toggle('is-tied', isTied);
+                gp.classList.toggle('active', isTied);
+            }
         });
     }
 
@@ -307,8 +298,24 @@ class StepSequencerModule {
             case 12: return [4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]; // 2-3-4 (5-16)
             case 13: return [0, 1, 2, 3, 4, 5, 6, 7, 12, 13, 14, 15]; // 1-2-4
             case 14: return [0, 1, 2, 3, 8, 9, 10, 11, 12, 13, 14, 15]; // 1-3-4
+            case 15: return [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]; // B1-4 (1-16)
             case 0:
+            case 255:
+                return [
+                    0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15,
+                    16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31
+                ];
             default:
+                if (blMode >= 16 && blMode < 255) {
+                    const pool = [];
+                    for (let b = 0; b < 8; b++) {
+                        if (blMode & (1 << b)) {
+                            const base = b * 4;
+                            pool.push(base, base + 1, base + 2, base + 3);
+                        }
+                    }
+                    if (pool.length > 0) return pool;
+                }
                 return [
                     0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15,
                     16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31
@@ -332,42 +339,68 @@ class StepSequencerModule {
             case 12: return [2, 3, 4];
             case 13: return [1, 2, 4];
             case 14: return [1, 3, 4];
+            case 15: return [1, 2, 3, 4];
             case 0:
+            case 255:
+                return [1, 2, 3, 4, 5, 6, 7, 8];
             default:
-                return [1, 2, 3, 4];
+                if (mode >= 16 && mode < 255) {
+                    const beats = [];
+                    for (let b = 0; b < 8; b++) {
+                        if (mode & (1 << b)) beats.push(b + 1);
+                    }
+                    if (beats.length > 0) return beats;
+                }
+                return [1, 2, 3, 4, 5, 6, 7, 8];
         }
     }
 
     beatsToMode(beats) {
-        if (!beats || beats.length === 0 || beats.length >= 4) return 0;
+        if (!beats || beats.length === 0) return 0;
+        const sorted = [...new Set(beats.filter(b => b >= 1 && b <= 8))].sort((a, b) => a - b);
+        if (sorted.length === 0 || sorted.length >= 8) return 0;
+        if (sorted.every(b => b <= 4)) {
+            if (sorted.length === 1) return sorted[0];
+            if (sorted.length === 4) return 15; // B1-4 (1-16)
+            const k = sorted.join('-');
+            const map = {
+                '1-2': 5,
+                '2-3': 6,
+                '3-4': 7,
+                '1-3': 8,
+                '2-4': 9,
+                '1-4': 10,
+                '1-2-3': 11,
+                '2-3-4': 12,
+                '1-2-4': 13,
+                '1-3-4': 14
+            };
+            return map[k] !== undefined ? map[k] : 15;
+        }
+        let mask = 0;
+        for (const b of sorted) mask |= (1 << (b - 1));
+        return (mask === 0 || mask === 255) ? 0 : mask;
+    }
+
+    getBeatLoopLabel(mode) {
+        if (mode === 0 || mode === 255) return 'ALL (1-32)';
+        if (mode < this.beatLoopNames.length) return this.beatLoopNames[mode];
+        const beats = this.modeToBeats(mode);
         if (beats.length === 1) {
             const b = beats[0];
-            if (b >= 1 && b <= 4) return b;
-            return 0;
+            return `B${b} (${(b - 1) * 4 + 1}-${b * 4})`;
         }
-        const sorted = [...beats].sort((a, b) => a - b);
-        const k = sorted.join('-');
-        const map = {
-            '1-2': 5,
-            '2-3': 6,
-            '3-4': 7,
-            '1-3': 8,
-            '2-4': 9,
-            '1-4': 10,
-            '1-2-3': 11,
-            '2-3-4': 12,
-            '1-2-4': 13,
-            '1-3-4': 14
-        };
-        return map[k] !== undefined ? map[k] : 0;
+        return `B${beats.join(',')} (${beats.length * 4} stp)`;
     }
 
     updateModeUI() {
         const btn = document.getElementById('seq-beatloop-mode-btn');
         const text = document.getElementById('seq-bl-mode-text');
+        const isAll = (this.beatLoopMode === 0);
         if (btn) {
-            btn.classList.toggle('single-mode', this.isSingleMode);
-            btn.classList.toggle('multi-mode', !this.isSingleMode);
+            btn.classList.toggle('single-mode', !isAll && this.isSingleMode);
+            btn.classList.toggle('multi-mode', !isAll && !this.isSingleMode);
+            btn.classList.toggle('inactive-all', isAll);
         }
         if (text) text.textContent = this.isSingleMode ? 'SINGLE' : 'MULTI';
     }
@@ -396,7 +429,7 @@ class StepSequencerModule {
      */
     applyBeatSelection(targetBeats) {
         if (!Array.isArray(targetBeats) || targetBeats.length === 0) {
-            targetBeats = [1, 2, 3, 4];
+            targetBeats = [1, 2, 3, 4, 5, 6, 7, 8];
         }
         const newMode = this.beatsToMode(targetBeats);
 
@@ -411,10 +444,17 @@ class StepSequencerModule {
             this.pendingBeatLoopTimer = null;
         }
 
-        // 1. Immediately reflect ALL BEATS master button state (grey out if single/combi)
+        // 1. Immediately reflect ALL BEATS master button and SINGLE/MULTI mode button state
         const allBtn = document.getElementById('seq-beatloop-all-btn');
         if (allBtn) {
             allBtn.classList.toggle('active', newMode === 0);
+        }
+        const modeBtn = document.getElementById('seq-beatloop-mode-btn');
+        if (modeBtn) {
+            const willBeAll = (newMode === 0);
+            modeBtn.classList.toggle('single-mode', !willBeAll && this.isSingleMode);
+            modeBtn.classList.toggle('multi-mode', !willBeAll && !this.isSingleMode);
+            modeBtn.classList.toggle('inactive-all', willBeAll);
         }
 
         // 2. Transmit armed mode and appropriate range to STM32 hardware via SysEx
@@ -432,13 +472,13 @@ class StepSequencerModule {
         // - Badge indicates target queued
         const badge = document.getElementById('seq-beatloop-badge');
         if (badge) {
-            badge.textContent = (newMode === 0) ? 'ALL (1-16)' : `QUEUED: ${this.beatLoopNames[newMode] || newMode}`;
+            badge.textContent = (newMode === 0) ? 'ALL (1-32)' : `QUEUED: ${this.getBeatLoopLabel(newMode)}`;
         }
 
         // - Target beats start glowing/pulsing amber (.cued).
         // - Currently active beats stay lit solid cyan (.active) until downbeat.
         const beatBars = document.querySelectorAll('.seq-beat-bar');
-        const fromAll = (this.activeBeats.length === 4);
+        const fromAll = (this.beatLoopMode === 0);
         beatBars.forEach(bar => {
             const b = parseInt(bar.dataset.beat, 10);
             const isTarget = targetBeats.includes(b);
@@ -476,9 +516,15 @@ class StepSequencerModule {
         const prevPoolSize = prevPool.length;
         const wasAtFull = (this.stepRange >= prevPoolSize);
 
-        const m = (typeof mode === 'number' && mode >= 0 && mode <= 14) ? mode : 0;
+        const m = (typeof mode === 'number' && mode >= 0 && mode < 255) ? mode : 0;
         this.beatLoopMode = m;
         this.activeBeats = this.modeToBeats(m);
+        if (m === 0) {
+            this.isSingleMode = true;
+        } else {
+            this.isSingleMode = (this.activeBeats.length <= 1);
+        }
+        this.updateModeUI();
 
         // Clear all cued animations & lock into active
         const beatBars = document.querySelectorAll('.seq-beat-bar');
@@ -490,7 +536,7 @@ class StepSequencerModule {
 
         // Update badge & buttons
         const badge = document.getElementById('seq-beatloop-badge');
-        if (badge) badge.textContent = this.beatLoopNames[m] || 'ALL (1-16)';
+        if (badge) badge.textContent = this.getBeatLoopLabel(m);
 
         const allBtn = document.getElementById('seq-beatloop-all-btn');
         if (allBtn) allBtn.classList.toggle('active', m === 0);
@@ -627,12 +673,7 @@ class StepSequencerModule {
         // 3. Silently advance cursor to next step within range
         const maxRange = Math.max(1, Math.min(32, this.stepRange));
         this.recCursor = (this.recCursor + 1) % maxRange;
-        const targetPage = Math.floor(this.recCursor / 16);
-        if (targetPage !== this.activePage) {
-            this.setActivePage(targetPage);
-        } else {
-            this.updateRecCursorUI();
-        }
+        this.updateRecCursorUI();
         this.syncToPatch();
     }
 
@@ -660,12 +701,7 @@ class StepSequencerModule {
 
         const maxRange = Math.max(1, Math.min(32, this.stepRange));
         this.recCursor = (this.recCursor + 1) % maxRange;
-        const targetPage = Math.floor(this.recCursor / 16);
-        if (targetPage !== this.activePage) {
-            this.setActivePage(targetPage);
-        } else {
-            this.updateRecCursorUI();
-        }
+        this.updateRecCursorUI();
         this.syncToPatch();
     }
 
@@ -718,8 +754,8 @@ class StepSequencerModule {
         const patch = window.presetManager.getActivePreset();
         if (!patch || !patch.data || patch.data.length < 512) return;
 
-        // Legacy / Embedded Sequencer bytes (131..154)
-        for (let i = 0; i < 32; i++) {
+        // Legacy / Embedded Sequencer bytes (131..146: 16 notes)
+        for (let i = 0; i < 16; i++) {
             patch.data[131 + i] = (typeof this.notes[i] === 'number') ? (this.notes[i] & 0x7F) : 0;
         }
         const tiesLow = this.tieMask & 0xFFFF;
@@ -730,7 +766,7 @@ class StepSequencerModule {
         patch.data[151] = this.playMode & 0x03;
         patch.data[152] = this.loopMode & 0x03;
         patch.data[153] = this.scaleIdx & 0x0F;
-        patch.data[154] = this.beatLoopMode & 0x0F;
+        patch.data[154] = this.beatLoopMode & 0xFF;
 
         // 32-Step Extension (250..332)
         for (let s = 0; s < 16; s++) {
@@ -965,13 +1001,13 @@ class StepSequencerModule {
 
                 if (this.isSingleMode) {
                     // Switching to SINGLE (Beat Jump) mode: isolate 1 beat
-                    const targetBeat = (this.activeBeats.length > 0 && this.activeBeats[0] >= 1 && this.activeBeats[0] <= 4)
+                    const targetBeat = (this.activeBeats.length > 0 && this.activeBeats[0] >= 1 && this.activeBeats[0] <= 8)
                         ? this.activeBeats[0] : 1;
                     this.applyBeatSelection([targetBeat]);
                 } else {
                     // Switching to MULTI (Combinations) mode:
                     // If coming from ALL BEATS, engage Beats 1 & 2 directly
-                    if (this.activeBeats.length >= 4) {
+                    if (this.beatLoopMode === 0 || this.activeBeats.length >= 8) {
                         this.userRangePreference = Math.max(8, this.stepRange);
                         this.applyBeatSelection([1, 2]);
                     } else if (this.activeBeats.length === 1) {
@@ -989,6 +1025,8 @@ class StepSequencerModule {
                 const targetRange = Math.max(16, this.userRangePreference || 32);
                 this.stepRange = targetRange;
                 this.userRangePreference = targetRange;
+                this.isSingleMode = true;
+                this.updateModeUI();
                 const stepsKnobEl = document.querySelector('.knob-container[data-cc="122"]');
                 if (stepsKnobEl && window.ccToKnobs && window.ccToKnobs.has(122)) {
                     window.ccToKnobs.get(122).forEach(k => {
@@ -997,23 +1035,23 @@ class StepSequencerModule {
                         k.setValue(targetRange, false);
                     });
                 }
-                this.applyBeatSelection([1, 2, 3, 4]);
+                this.applyBeatSelection([1, 2, 3, 4, 5, 6, 7, 8]);
             });
         }
 
-        // BeatLoop 4-beat bars (Single Beat Jump & Pure Multi-Beat Combi with Quantized cueing)
+        // BeatLoop 8-beat bars (Single Beat Jump & Pure Multi-Beat Combi with Quantized cueing)
         const beatBars = document.querySelectorAll('.seq-beat-bar');
         beatBars.forEach(bar => {
             bar.addEventListener('click', () => {
                 const beatNum = parseInt(bar.dataset.beat, 10);
-                if (isNaN(beatNum) || beatNum < 1 || beatNum > 4) return;
+                if (isNaN(beatNum) || beatNum < 1 || beatNum > 8) return;
 
                 if (this.isSingleMode) {
                     // SINGLE (BEAT JUMP) MODE:
                     // Radio button jump behavior!
                     if (this.activeBeats.length === 1 && this.activeBeats[0] === beatNum) {
                         // Clicking active beat toggles back to ALL
-                        this.applyBeatSelection([1, 2, 3, 4]);
+                        this.applyBeatSelection([1, 2, 3, 4, 5, 6, 7, 8]);
                     } else {
                         // Jump directly to this single beat
                         this.applyBeatSelection([beatNum]);
@@ -1029,21 +1067,12 @@ class StepSequencerModule {
                             newBeats.splice(idx, 1);
                         }
                     } else {
-                        // Inactive beat clicked: user wants to add it!
-                        const currentPref = this.userRangePreference || this.stepRange;
-                        let maxBeats = Math.max(1, Math.min(4, Math.ceil(currentPref / 4)));
-
-                        // If user currently has 1 beat and clicks a 2nd beat,
-                        // open range preference to 8 so they aren't trapped at 4 steps!
-                        if (newBeats.length === 1 && maxBeats === 1) {
-                            maxBeats = 2;
-                            this.userRangePreference = 8;
+                        // Inactive beat clicked: add it and expand range preference if needed
+                        newBeats.push(beatNum);
+                        const neededSteps = Math.min(32, newBeats.length * 4);
+                        if ((this.userRangePreference || 0) < neededSteps) {
+                            this.userRangePreference = neededSteps;
                         }
-
-                        if (newBeats.length >= maxBeats) {
-                            newBeats.pop(); // Close old fractured beat
-                        }
-                        newBeats.push(beatNum); // Open new fractured beat
                     }
                     this.applyBeatSelection(newBeats);
                 }
@@ -1053,7 +1082,7 @@ class StepSequencerModule {
             bar.addEventListener('dblclick', (e) => {
                 e.preventDefault();
                 const beatNum = parseInt(bar.dataset.beat, 10);
-                if (!isNaN(beatNum) && beatNum >= 1 && beatNum <= 4) {
+                if (!isNaN(beatNum) && beatNum >= 1 && beatNum <= 8) {
                     this.applyBeatSelection([beatNum]);
                 }
             });
@@ -1062,9 +1091,9 @@ class StepSequencerModule {
 
     updateUI() {
         const cards = document.querySelectorAll('.seq-step-card');
-        const pageOffset = this.activePage * 16;
-        cards.forEach((card, i) => {
-            const stepIdx = pageOffset + i;
+        cards.forEach((card) => {
+            const stepIdx = parseInt(card.dataset.step, 10);
+            if (isNaN(stepIdx)) return;
             const isTied = (this.tieMask & (1 << stepIdx)) !== 0;
             const tieBtn = card.querySelector('.btn-tie');
             if (tieBtn) {
@@ -1073,6 +1102,34 @@ class StepSequencerModule {
             card.classList.toggle('active-step', stepIdx < this.stepRange);
             card.classList.toggle('inactive-step', stepIdx >= this.stepRange);
         });
+    }
+
+    setLivePlayhead(step) {
+        if (this._lastPlayheadStep === step) return;
+        this._lastPlayheadStep = step;
+
+        if (window.virtualKeybed) {
+            if (step >= 0 && step < 32) {
+                window.virtualKeybed.seqVirtualStep = step;
+                window.virtualKeybed.lastSeqTime = performance.now();
+                const rawNote = (this.notes && this.notes[step] !== undefined) ? this.notes[step] : 0;
+                let finalNote = rawNote;
+                if (rawNote > 0 && (this.playMode === 1 || this.playMode === 2)) {
+                    const rootHeld = window.virtualKeybed.getLastHeldNote() || 60;
+                    finalNote = rawNote + (rootHeld - 60);
+                    finalNote = Math.max(1, Math.min(127, finalNote));
+                }
+                window.virtualKeybed.setSeqActiveNote(rawNote > 0 ? finalNote : null, step);
+            } else {
+                window.virtualKeybed.clearSeqHighlight();
+            }
+        } else {
+            document.querySelectorAll('.seq-step-card.playing-step').forEach(c => c.classList.remove('playing-step'));
+            if (step >= 0 && step < 32) {
+                const curCard = document.querySelector(`.seq-step-card[data-step="${step}"]`);
+                if (curCard) curCard.classList.add('playing-step');
+            }
+        }
     }
 }
 

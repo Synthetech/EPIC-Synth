@@ -28,6 +28,10 @@ class BpSynthWorkletProcessor extends AudioWorkletProcessor {
         this.fnGetSysexIn = null;
         this.fnGetEeprom = null;
         this.fnRenderAudio = null;
+        this.fnGetSeqStep = null;
+        this.fnGetGaterStep = null;
+        this.lastSeqStep = -1;
+        this.lastGaterStep = -1;
 
         this.port.onmessage = (e) => this.handleMessage(e.data);
 
@@ -67,6 +71,8 @@ class BpSynthWorkletProcessor extends AudioWorkletProcessor {
             this.fnGetSysexIn  = exports._wasm_get_sysex_input_buffer || exports.wasm_get_sysex_input_buffer || exports.j;
             this.fnGetEeprom   = exports._wasm_get_eeprom_pointer || exports.wasm_get_eeprom_pointer || exports.k;
             this.fnRenderAudio = exports._wasm_render_audio || exports.wasm_render_audio || exports.l;
+            this.fnGetSeqStep  = exports._wasm_get_seq_step || exports.wasm_get_seq_step || exports.m;
+            this.fnGetGaterStep = exports._wasm_get_gater_step || exports.wasm_get_gater_step || exports.n;
 
             // 1. Initialize C runtime data segments
             if (typeof this.fnInitRuntime === 'function') {
@@ -173,6 +179,20 @@ class BpSynthWorkletProcessor extends AudioWorkletProcessor {
         const frames = outL.length; // 128 frames (2.9ms)
 
         this.fnRenderAudio(frames);
+
+        if (typeof this.fnGetSeqStep === 'function' || typeof this.fnGetGaterStep === 'function') {
+            const curSeq = (typeof this.fnGetSeqStep === 'function') ? this.fnGetSeqStep() : -1;
+            const curGater = (typeof this.fnGetGaterStep === 'function') ? this.fnGetGaterStep() : -1;
+            if (curSeq !== this.lastSeqStep || curGater !== this.lastGaterStep) {
+                this.lastSeqStep = curSeq;
+                this.lastGaterStep = curGater;
+                this.port.postMessage({
+                    type: 'playhead',
+                    seqStep: curSeq,
+                    gaterStep: curGater
+                });
+            }
+        }
 
         const heapF32 = new Float32Array(this.memory.buffer);
         outL.set(heapF32.subarray(this.leftOffset, this.leftOffset + frames));

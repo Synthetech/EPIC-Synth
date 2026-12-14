@@ -59,6 +59,12 @@ class VirtualKeybed {
         this.seqDir = 1;
         this.lastSeqTime = 0;
 
+        // Trance Gater tracking state
+        this.currentGaterStep = -1;
+        this.gaterRunning = false;
+        this.gaterVirtualStep = 0;
+        this.lastGaterTime = 0;
+
         // Arpeggiator tracking state
         this.arpRunning = false;
         this.arpStepIdx = 0;
@@ -219,10 +225,15 @@ class VirtualKeybed {
         }
 
         // Immediately align sequencer on cold-start in KEY mode
-        if (window.stepSequencer && window.stepSequencer.playMode === 1 && !this.seqRunning) {
+        if (window.stepSequencer && (window.stepSequencer.playMode === 1 || window.stepSequencer.playMode === 2) && !this.seqRunning) {
             this.seqRunning = true;
             this.triggerSeqStep(true);
             this.lastSeqTime = performance.now();
+        }
+        if (window.tranceGater && window.tranceGater.isEnabled === 1) {
+            this.gaterVirtualStep = 0;
+            this.lastGaterTime = performance.now();
+            this.setGaterActiveStep(0);
         }
     }
 
@@ -650,10 +661,15 @@ class VirtualKeybed {
                     keyEl.classList.add('active');
                 }
                 // Immediately align sequencer on cold-start in KEY mode
-                if (window.stepSequencer && window.stepSequencer.playMode === 1 && !this.seqRunning) {
+                if (window.stepSequencer && (window.stepSequencer.playMode === 1 || window.stepSequencer.playMode === 2) && !this.seqRunning) {
                     this.seqRunning = true;
                     this.triggerSeqStep(true);
                     this.lastSeqTime = performance.now();
+                }
+                if (window.tranceGater && window.tranceGater.isEnabled === 1) {
+                    this.gaterVirtualStep = 0;
+                    this.lastGaterTime = performance.now();
+                    this.setGaterActiveStep(0);
                 }
             } else if (event.type === 'noteoff' || (event.type === 'noteon' && event.velocity === 0)) {
                 this.externalNotes.delete(note);
@@ -747,28 +763,7 @@ class VirtualKeybed {
         }
     }
 
-    setSeqActiveNote(note, stepIdx) {
-        if (this.currentSeqNote !== note) {
-            this.clearSeqHighlight();
-            this.currentSeqNote = note;
-            if (note !== null) {
-                const keyEl = document.querySelector(`.piano-key[data-note="${note}"]`);
-                if (keyEl) {
-                    keyEl.classList.add('seq-active', 'active');
-                }
-            }
-        }
-        if (this.currentSeqStep !== stepIdx) {
-            document.querySelectorAll('.seq-step-card.playing-step').forEach(c => c.classList.remove('playing-step'));
-            this.currentSeqStep = stepIdx;
-            if (stepIdx !== -1) {
-                const curCard = document.querySelector(`.seq-step-card[data-step="${stepIdx}"]`);
-                if (curCard) curCard.classList.add('playing-step');
-            }
-        }
-    }
-
-    clearSeqHighlight() {
+    clearSeqNoteHighlight() {
         if (this.currentSeqNote !== null) {
             const keyEl = document.querySelector(`.piano-key[data-note="${this.currentSeqNote}"]`);
             if (keyEl) {
@@ -779,18 +774,68 @@ class VirtualKeybed {
             }
             this.currentSeqNote = null;
         }
+    }
+
+    clearSeqStepHighlight() {
         if (this.currentSeqStep !== -1) {
             document.querySelectorAll('.seq-step-card.playing-step').forEach(c => c.classList.remove('playing-step'));
             this.currentSeqStep = -1;
         }
     }
 
+    clearSeqHighlight() {
+        this.clearSeqNoteHighlight();
+        this.clearSeqStepHighlight();
+    }
+
+    setSeqActiveNote(note, stepIdx) {
+        if (this.currentSeqNote !== note) {
+            this.clearSeqNoteHighlight();
+            this.currentSeqNote = note;
+            if (note !== null) {
+                const keyEl = document.querySelector(`.piano-key[data-note="${note}"]`);
+                if (keyEl) {
+                    keyEl.classList.add('seq-active', 'active');
+                }
+            }
+        }
+        if (this.currentSeqStep !== stepIdx) {
+            this.clearSeqStepHighlight();
+            this.currentSeqStep = stepIdx;
+            if (stepIdx !== -1) {
+                const curCard = document.querySelector(`.seq-step-card[data-step="${stepIdx}"]`);
+                if (curCard) curCard.classList.add('playing-step');
+            }
+        }
+    }
+
+    setGaterActiveStep(stepIdx) {
+        if (this.currentGaterStep !== stepIdx) {
+            this.clearGaterHighlight();
+            this.currentGaterStep = stepIdx;
+            if (stepIdx !== -1) {
+                const curCol = document.querySelector(`.gater-step-col[data-step="${stepIdx}"]`);
+                if (curCol) curCol.classList.add('playing-step');
+            }
+        }
+    }
+
+    clearGaterHighlight() {
+        if (this.currentGaterStep !== -1) {
+            document.querySelectorAll('.gater-step-col.playing-step').forEach(c => c.classList.remove('playing-step'));
+            this.currentGaterStep = -1;
+        }
+    }
+
     resetArpSeqVisualizer() {
         this.clearArpHighlight();
         this.clearSeqHighlight();
+        this.clearGaterHighlight();
         this.seqRunning = false;
         this.seqVirtualStep = 0;
         this.seqDir = 1;
+        this.gaterRunning = false;
+        this.gaterVirtualStep = 0;
         this.arpRunning = false;
         this.arpStepIdx = 0;
         this.arpDirectionUp = true;
@@ -803,6 +848,9 @@ class VirtualKeybed {
         });
         document.querySelectorAll('.seq-step-card.playing-step').forEach(card => {
             card.classList.remove('playing-step');
+        });
+        document.querySelectorAll('.gater-step-col.playing-step').forEach(col => {
+            col.classList.remove('playing-step');
         });
     }
 
@@ -1050,16 +1098,23 @@ class VirtualKeybed {
                         this.arpRunning = true;
                         this.triggerArpStep(true);
                         this.lastArpTime = now;
-                    } else if (now - this.lastArpTime >= stepMs) {
-                        this.lastArpTime = now;
-                        this.triggerArpStep(false);
+                    } else {
+                        const elapsed = now - this.lastArpTime;
+                        if (elapsed >= stepMs) {
+                            const steps = Math.floor(elapsed / stepMs);
+                            this.lastArpTime += steps * stepMs;
+                            if (now - this.lastArpTime > stepMs * 2) {
+                                this.lastArpTime = now;
+                            }
+                            this.triggerArpStep(false);
+                        }
                     }
                 }
             }
 
             // 2. SEQUENCER REAL-TIME KEYBED & STEP LIGHTING
             const seq = window.stepSequencer;
-            const seqPlayMode = seq ? seq.playMode : 0; // 0=OFF, 1=KEY, 2=FREE
+            const seqPlayMode = seq ? seq.playMode : 0; // 0=OFF, 1=KEY, 2=HOLD, 3=FREE
 
             if (!seq || seqPlayMode === 0) {
                 if (this.seqRunning || this.currentSeqNote !== null || this.currentSeqStep !== -1) {
@@ -1067,7 +1122,7 @@ class VirtualKeybed {
                     this.seqRunning = false;
                     this.seqVirtualStep = 0;
                 }
-            } else if (seqPlayMode === 2) { // FREE mode
+            } else if (seqPlayMode === 2 || seqPlayMode === 3) { // 2=HOLD, 3=FREE mode
                 const bpm = (typeof seq.getBpm === 'function') ? seq.getBpm() : 120;
                 const nsz = (seq.noteSize !== undefined) ? seq.noteSize : 3;
                 const divBeat = noteSizeBeats[Math.min(5, Math.max(0, nsz))] || 0.5;
@@ -1077,11 +1132,20 @@ class VirtualKeybed {
                     this.seqRunning = true;
                     this.triggerSeqStep(true);
                     this.lastSeqTime = now;
-                } else if (now - this.lastSeqTime >= stepMs) {
-                    this.lastSeqTime = now;
-                    this.triggerSeqStep(false);
+                } else {
+                    const elapsed = now - this.lastSeqTime;
+                    if (elapsed >= stepMs) {
+                        const steps = Math.floor(elapsed / stepMs);
+                        this.lastSeqTime += steps * stepMs;
+                        if (now - this.lastSeqTime > stepMs * 2) {
+                            this.lastSeqTime = now;
+                        }
+                        for (let s = 0; s < Math.min(steps, 4); s++) {
+                            this.triggerSeqStep(false);
+                        }
+                    }
                 }
-            } else if (seqPlayMode === 1) { // KEY mode
+            } else if (seqPlayMode === 1) { // 1=KEY mode
                 const heldNotes = this.getAllHeldNotes();
                 if (heldNotes.length === 0) {
                     if (this.seqRunning || this.currentSeqNote !== null || this.currentSeqStep !== -1) {
@@ -1099,9 +1163,56 @@ class VirtualKeybed {
                         this.seqRunning = true;
                         this.triggerSeqStep(true);
                         this.lastSeqTime = now;
-                    } else if (now - this.lastSeqTime >= stepMs) {
-                        this.lastSeqTime = now;
-                        this.triggerSeqStep(false);
+                    } else {
+                        const elapsed = now - this.lastSeqTime;
+                        if (elapsed >= stepMs) {
+                            const steps = Math.floor(elapsed / stepMs);
+                            this.lastSeqTime += steps * stepMs;
+                            if (now - this.lastSeqTime > stepMs * 2) {
+                                this.lastSeqTime = now;
+                            }
+                            for (let s = 0; s < Math.min(steps, 4); s++) {
+                                this.triggerSeqStep(false);
+                            }
+                        }
+                    }
+                }
+            }
+
+            // 3. TRANCE GATER REAL-TIME STEP LIGHTING
+            const gater = window.tranceGater;
+            const isGaterOn = gater && (gater.isEnabled === 1);
+
+            if (!isGaterOn) {
+                if (this.gaterRunning || this.currentGaterStep !== -1) {
+                    this.clearGaterHighlight();
+                    this.gaterRunning = false;
+                    this.gaterVirtualStep = 0;
+                }
+            } else {
+                const bpm = (window.stepSequencer && typeof window.stepSequencer.getBpm === 'function')
+                    ? window.stepSequencer.getBpm()
+                    : 120;
+                const nsz = (gater.noteSize !== undefined) ? gater.noteSize : 4;
+                const divBeat = noteSizeBeats[Math.min(5, Math.max(0, nsz))] || 0.25;
+                const stepMs = Math.max(20, (60000 / bpm) * divBeat);
+                const activeSteps = Math.max(1, Math.min(32, gater.activeSteps || 16));
+
+                if (!this.gaterRunning) {
+                    this.gaterRunning = true;
+                    this.gaterVirtualStep = 0;
+                    this.lastGaterTime = now;
+                    this.setGaterActiveStep(0);
+                } else {
+                    const elapsed = now - this.lastGaterTime;
+                    if (elapsed >= stepMs) {
+                        const steps = Math.floor(elapsed / stepMs);
+                        this.lastGaterTime += steps * stepMs;
+                        if (now - this.lastGaterTime > stepMs * 2) {
+                            this.lastGaterTime = now;
+                        }
+                        this.gaterVirtualStep = (this.gaterVirtualStep + steps) % activeSteps;
+                        this.setGaterActiveStep(this.gaterVirtualStep);
                     }
                 }
             }

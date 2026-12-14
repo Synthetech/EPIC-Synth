@@ -21,6 +21,7 @@ extern volatile SeqPattern customSeqPatterns[8];
 extern volatile uint8_t selectedSeqPatternIdx;
 extern uint8_t seq_edit_cursor;
 extern volatile uint8_t seq_step;
+extern volatile bool seq_step_was_tied;
 extern volatile uint8_t seq_enabled; // 0 = OFF, 1 = FREE, 2 = KEY
 extern uint8_t seq_edit_mode;
 extern uint8_t seq_held_note;
@@ -55,6 +56,10 @@ extern uint8_t seq_swing;
 
 void seq_rebuild_step_pool(void);
 void seq_set_beat_loop(uint8_t bl_mode);
+void seq_set_beat_loop_chop(uint8_t bl_mode);
+uint8_t seq_beat_loop_to_mask(uint8_t bl_mode);
+uint8_t seq_mask_to_beat_loop(uint8_t mask);
+void seq_format_beat_loop_name(uint8_t mode, char *buf, int buf_len);
 extern const uint8_t scale_lut[9][12];
 extern const char* seq_scale_names[];
 extern const char* seq_play_mode_names[];

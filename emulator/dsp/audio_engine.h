@@ -17,6 +17,7 @@ void audio_note_on(uint8_t note, uint8_t velocity);
 void audio_note_off(uint8_t note);
 void audio_seq_note_on(uint8_t note, uint8_t velocity);
 void audio_seq_note_off(uint8_t note);
+void audio_seq_all_notes_off(void);
 void audio_all_notes_off(void);
 bool audio_note_slide(uint8_t old_note, uint8_t new_note);
 void audio_pitch_bend(uint8_t lsb, uint8_t msb);

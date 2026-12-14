@@ -33,7 +33,7 @@ class GlassDropdownManager {
     closeAll() {
         document.querySelectorAll('.glass-dropdown.open').forEach(el => {
             el.classList.remove('open');
-            const group = el.closest('.modwheel-group') || el.closest('.arp-select-group');
+            const group = el.closest('.modwheel-group') || el.closest('.arp-select-group') || el.closest('.pan-mode-wrap') || el.closest('.pan-selectors-row');
             if (group) group.classList.remove('dropdown-open');
             const card = el.closest('.glass-panel') || el.closest('.utility-card');
             if (card) card.classList.remove('dropdown-open');
@@ -156,7 +156,7 @@ class GlassDropdownManager {
             this.closeAll();
             if (!isOpen) {
                 wrapper.classList.add('open');
-                const group = wrapper.closest('.modwheel-group') || wrapper.closest('.arp-select-group');
+                const group = wrapper.closest('.modwheel-group') || wrapper.closest('.arp-select-group') || wrapper.closest('.pan-mode-wrap') || wrapper.closest('.pan-selectors-row');
                 if (group) group.classList.add('dropdown-open');
                 const card = wrapper.closest('.glass-panel') || wrapper.closest('.utility-card');
                 if (card) card.classList.add('dropdown-open');

@@ -4,6 +4,7 @@
 #include "instrument.h"
 #include "fm_patch.h"
 #include "version.h"
+#include "epic_logo_rle.h"
 #include "fm1_engine_control.h"
 #include <string.h>
 enum {
@@ -1351,23 +1352,43 @@ static __attribute__((noinline)) void edit_page_draw(unsigned visible)
 }
 static __attribute__((noinline, cold, minsize)) void boot_draw(void)
 {
-    if (cache->title_cache != 0) {
-        cache->title_cache = 0;
-        text(86, 48, "FM1", 4, TEXT, BACK);
-        text(81, 98, "OFFICIAL OPEN", 1, ACCENT, BACK);
-        text((240 - 12 * (sizeof FM1_RELEASE_VERSION - 1)) / 2, 120,
-             FM1_RELEASE_VERSION, 2, TEXT, BACK);
-        text(102, 208, "M-VAVE", 1, DIM, BACK);
+    paint_fill(0, 0, FM1_SCREEN_WIDTH, FM1_SCREEN_HEIGHT, BACK);
+    if (!paint_rendering) return;
+
+    unsigned y_start = EPIC_LOGO_Y0 > paint_top ? EPIC_LOGO_Y0 : paint_top;
+    unsigned y_end = EPIC_LOGO_Y0 + EPIC_LOGO_H;
+    if (y_end > paint_top + PAINT_ROWS) y_end = paint_top + PAINT_ROWS;
+
+    for (unsigned y = y_start; y < y_end; ++y) {
+        const uint8_t *p = &epic_logo_rle[epic_logo_row_off[y - EPIC_LOGO_Y0]];
+        unsigned x = EPIC_LOGO_X0;
+        unsigned x_limit = EPIC_LOGO_X0 + EPIC_LOGO_W;
+        uint16_t *dst_row = &paint_pixels[(y - paint_top) * (paint_end - paint_x)];
+        while (x < x_limit) {
+            uint8_t b = *p++;
+            unsigned count = (unsigned)(b & 0x7FU) + 1U;
+            if (b & 0x80U) {
+                x += count;
+            } else {
+                uint16_t col = epic_logo_pal[*p++];
+                unsigned end = x + count;
+                unsigned cx0 = x < paint_x ? paint_x : x;
+                unsigned cx1 = end > paint_end ? paint_end : end;
+                for (unsigned cx = cx0; cx < cx1; ++cx)
+                    dst_row[cx - paint_x] = col;
+                x = end;
+            }
+        }
     }
-    if (cache->middle_cache == boot_phase) return;
-    cache->middle_cache = boot_phase;
-    static const uint8_t height[8] = {8, 18, 30, 42, 42, 30, 18, 8};
-    for (unsigned i = 0; i < 8; ++i)
-        paint_fill(58 + 16 * i, 166 - height[i] / 2, 12, height[i],
-                   i < boot_phase ? colors[i] : PANEL);
+    bpsynth_ui_draw_splash_credits(paint_fill);
 }
 static void draw_page_body(const struct fm1_ble_status *ble)
 {
+    if (boot_active) {
+        cache->shown_page = STARTUP;
+        boot_draw();
+        return;
+    }
     if (page != BLE) {
         cache->shown_page = page;
         bpsynth_ui_render(paint_fill, text);
@@ -1657,6 +1678,9 @@ static void paint_flush(void)
     uint32_t started = fm1_millis();
     paint_rendering = 1;
     cache = &band_cache;
+#ifdef __wasm__
+    unsigned wasm_bands = 0;
+#endif
     for (unsigned visited = 0; visited < PAINT_BANDS; ++visited) {
         int pending = fm1_screen_pending();
         if (pending) {
@@ -1691,6 +1715,9 @@ static void paint_flush(void)
         /* The DMA borrows paint_pixels. The next iteration/poll must observe
          * completion before composing another band into that same buffer. */
         if (fm1_millis() - started >= 4U) break;
+#ifdef __wasm__
+        if (++wasm_bands >= 2U) break;
+#endif
     }
     paint_rendering = 0;
     cache = &saved_cache;
@@ -1854,18 +1881,23 @@ static int apply_controls(const struct fm1_controls *controls, uint32_t now,
                 bpsynth_fm1_encoder(e, controls->encoders[e]);
             }
         }
+        bool beat_shift = bpsynth_ui_is_beat_shift_active();
         for (unsigned key = 0; key < 27; ++key) {
             unsigned is_down = (controls->keys >> key) & 1U;
             unsigned was_down = (old_keys >> key) & 1U;
             if (!is_down && key_note[key] != 0xff) {
                 bpsynth_fm1_note_off(key_note[key]);
                 key_note[key] = 0xff;
-            } else if (is_down && !was_down && key_note[key] == 0xff) {
-                int n = 48 + octave * 12 + (int)key;
-                if (n < 0) n = 0;
-                if (n > 127) n = 127;
-                key_note[key] = (uint8_t)n;
-                bpsynth_fm1_note_on((uint8_t)n, 100);
+            } else if (is_down && !was_down) {
+                if (beat_shift) {
+                    bpsynth_ui_beat_shift_key(key);
+                } else if (key_note[key] == 0xff) {
+                    int n = 48 + octave * 12 + (int)key;
+                    if (n < 0) n = 0;
+                    if (n > 127) n = 127;
+                    key_note[key] = (uint8_t)n;
+                    bpsynth_fm1_note_on((uint8_t)n, 100);
+                }
             }
         }
         return 1;
@@ -2604,9 +2636,10 @@ void groove_screen_control(void)
                              encoder_active(controls.encoders);
     /* The logo never blocks control/audio or consumes the first gesture.
      * Ignore the initial MASTER ADC pickup when deciding whether to skip. */
-    if (boot_active && (now - boot_started >= 1200U || controls.buttons || controls.keys ||
+    if (boot_active && (now - boot_started >= 1800U || controls.buttons || controls.keys ||
         encoder_active(controls.encoders) || (master_changed && now - boot_started >= 150U))) {
         boot_active = 0;
+        saved_cache.shown_page = ~0U;
         input_changed = 1;
     }
     struct fm1_ble_status ble = {0};
@@ -2671,6 +2704,24 @@ void groove_screen_control(void)
 #ifndef FM1_HOST_TEST
         bpsynth_fm1_pump_audio();
 #endif
+    }
+    if (page != BLE && !boot_active && !paint_rendering) {
+        uint32_t kbits = 0;
+        for (unsigned key = 0; key < 27; ++key) {
+            if (key_note[key] != 0xff) kbits |= 1U << key;
+        }
+        uint16_t bbits = 0;
+        bpsynth_ui_get_led_state(octave, &bbits, &kbits);
+        uint32_t kchanged = kbits ^ led_cache;
+        for (unsigned key = 0; key < 27; ++key) {
+            if (kchanged & (1U << key)) fm1_led_set(key + 14, (kbits >> key) & 1U);
+        }
+        led_cache = kbits;
+        uint16_t bchanged = bbits ^ button_led_cache;
+        for (unsigned key = 0; key < 14; ++key) {
+            if (bchanged & (1U << key)) fm1_led_set(key, (bbits >> key) & 1U);
+        }
+        button_led_cache = bbits;
     }
     paint_flush();
 #ifndef FM1_HOST_TEST

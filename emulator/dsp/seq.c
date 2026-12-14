@@ -14,6 +14,7 @@ volatile SeqPattern customSeqPatterns[8];
 volatile uint8_t selectedSeqPatternIdx = 0;
 uint8_t seq_edit_cursor = 0;
 volatile uint8_t seq_step = 0;
+volatile bool seq_step_was_tied = false;
 volatile uint8_t seq_enabled = 0;
 uint8_t seq_edit_mode = 0;
 uint8_t seq_held_note = 0;
@@ -104,8 +105,24 @@ void seq_rebuild_step_pool(void) {
             for (int i = 8; i < 16; i++) seq_step_pool[p++] = i;
             break;
         case SEQ_BL_ALL: // All beats (steps 0..31)
-        default:
             for (int i = 0; i < 32; i++) seq_step_pool[p++] = i;
+            break;
+        default:
+            if (seq_beat_loop == 15) { // Beats 1-4 (0x0F, steps 0..15)
+                for (int i = 0; i < 16; i++) seq_step_pool[p++] = i;
+            } else if (seq_beat_loop >= 16 && seq_beat_loop < 255) { // 8-bit beatmask (Beats 1..8)
+                for (int b = 0; b < 8; b++) {
+                    if (seq_beat_loop & (1U << b)) {
+                        int base = b * 4;
+                        for (int s = 0; s < 4; s++) {
+                            seq_step_pool[p++] = (uint8_t)(base + s);
+                        }
+                    }
+                }
+            }
+            if (p == 0) {
+                for (int i = 0; i < 32; i++) seq_step_pool[p++] = i;
+            }
             break;
     }
     seq_pool_size = p;
@@ -116,7 +133,7 @@ void seq_rebuild_step_pool(void) {
 }
 
 void seq_set_beat_loop(uint8_t bl_mode) {
-    if (bl_mode >= SEQ_BL_COUNT) bl_mode = 0;
+    if (bl_mode == 255) bl_mode = 0;
     
     // Check if sequencer is currently actively playing
     bool is_playing = (seq_play_mode > 0 && 
@@ -290,6 +307,8 @@ void seq_tick_playback(void) {
             audio_seq_note_off(last_seq_midi_note);
             last_seq_midi_note = 0;
         }
+        audio_seq_all_notes_off();
+        seq_step_was_tied = false;
         __set_PRIMASK(primask);
         return;
     }
@@ -300,6 +319,8 @@ void seq_tick_playback(void) {
             audio_seq_note_off(last_seq_midi_note);
             last_seq_midi_note = 0;
         }
+        audio_seq_all_notes_off();
+        seq_step_was_tied = false;
         __set_PRIMASK(primask);
         return;
     }
@@ -419,6 +440,7 @@ void seq_tick_playback(void) {
         was_tied = ((ptn->ties & (1U << (last_played_step & 31))) != 0) ||
                    (ptn->gate_lengths[last_played_step & 31] == 3);
     }
+    seq_step_was_tied = was_tied;
 
     seq_gate_released = false;
 
@@ -605,6 +627,8 @@ bool handle_seq_midi_note(uint8_t status, uint8_t note, uint8_t vel) {
                         audio_seq_note_off(last_seq_midi_note);
                         last_seq_midi_note = 0;
                     }
+                    audio_seq_all_notes_off();
+                    seq_step_was_tied = false;
                     seq_reset_flag = 1;
                     seq_reset_clock_phase();
                     screen_dirty = true;
@@ -662,6 +686,13 @@ void handle_sequencer_sysex_stream(uint8_t seq_cmd, uint8_t *payload, uint16_t p
                 uint8_t low_byte  = (uint8_t)(((payload[2] & 0x0F) << 4) | (payload[3] & 0x0F));
                 ptn->ties = ((uint16_t)high_byte << 8) | low_byte;
             }
+            for (int s = 0; s < 32; s++) {
+                if ((ptn->ties & (1U << s)) != 0) {
+                    ptn->gate_lengths[s] = 3;
+                } else if (ptn->gate_lengths[s] == 3) {
+                    ptn->gate_lengths[s] = 1;
+                }
+            }
             break;
         }
 
@@ -693,6 +724,8 @@ void handle_sequencer_sysex_stream(uint8_t seq_cmd, uint8_t *payload, uint16_t p
                         audio_seq_note_off(last_seq_midi_note);
                         last_seq_midi_note = 0;
                     }
+                    audio_seq_all_notes_off();
+                    seq_step_was_tied = false;
                     seq_keys_held = 0;
                     last_kb_note = 0;
                     seq_reset_flag = 1;
@@ -839,10 +872,9 @@ void handle_sequencer_sysex_stream(uint8_t seq_cmd, uint8_t *payload, uint16_t p
                 } else {
                     val1 = (uint8_t)(payload[0] & 0x0F);
                 }
-                if (val1 < SEQ_BL_COUNT) {
-                    seq_set_beat_loop(val1);
-                    screen_dirty = true;
-                }
+                if (val1 == 255) val1 = 0;
+                seq_set_beat_loop(val1);
+                screen_dirty = true;
             }
             break;
         }

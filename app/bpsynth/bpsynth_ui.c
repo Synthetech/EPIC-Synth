@@ -1,5 +1,6 @@
 #include "bpsynth_ui.h"
 #include "bpsynth_fonts.h"
+#include "bpsynth_aa_fonts.h"
 #include "synth_params.h"
 #include "ModWheel.h"
 #include "audio_engine.h"
@@ -7,11 +8,25 @@
 #include "gater.h"
 #include "arp.h"
 #include "seq.h"
+#include "midi_sysex.h"
 #include <string.h>
 #include <stdio.h>
 #include <math.h>
 
+#ifndef FM1_HOST_TEST
+#include "fm1.h"
+#endif
+
 extern int presetNum;
+
+static void broadcast_preset_change(uint8_t bank, uint8_t slot) {
+#ifndef FM1_HOST_TEST
+    uint8_t bs[3] = { 0xB0, 0x00, (uint8_t)(bank & 0x01) };
+    fm1_midi_send(bs, 3);
+    uint8_t pc[2] = { 0xC0, (uint8_t)(slot & 0x7F) };
+    fm1_midi_send(pc, 2);
+#endif
+}
 
 /* Colors (RGB565) */
 #define COL_BG          0x0000
@@ -46,12 +61,41 @@ static const char *home_group_names[4] = {
 };
 
 static int engine_tab = 0;
+enum { SUPER_FOCUS_WAVE = 0, SUPER_FOCUS_DETUNE = 1, SUPER_FOCUS_GLIDE = 2 };
+static int super_focus_mode = SUPER_FOCUS_WAVE;
+static int classic_focus_mode = SUPER_FOCUS_WAVE;
+static bool fm_voice_glide_focus = false;
+static int super_wave_accum = 0;
+static int super_osc_accum = 0;
 static int filter_tab = 0;
 static int env_tab = 0;
 static int lfo_tab = 0;
 static int lfo_subtab = 0;
 static int fx_tab = 0;
 static int arp_tab = 0;
+static enum bpsynth_page seq_last_page = BPSYNTH_PAGE_SEQ;
+static uint8_t last_ui_preset_bank = 0xFF;
+static uint8_t last_ui_preset_slot = 0xFF;
+
+static bool sync_preset_tab_memory(void) {
+    if (activePresetBank == last_ui_preset_bank && activePresetSlot == last_ui_preset_slot) {
+        return false;
+    }
+    last_ui_preset_bank = activePresetBank;
+    last_ui_preset_slot = activePresetSlot;
+    home_tab = 0;
+    engine_tab = 0;
+    filter_tab = 0;
+    env_tab = 0;
+    lfo_tab = 0;
+    lfo_subtab = 0;
+    fx_tab = 0;
+    arp_tab = 0;
+    seq_tab = 0;
+    gater_tab = 0;
+    seq_last_page = BPSYNTH_PAGE_SEQ;
+    return true;
+}
 
 static const char *arp_mode_names[9] = {
     "UP", "DOWN", "BOUNCE", "UP-QNT", "DOWN-QNT", "BNC-QNT", "UP-WALK", "DOWN-WALK", "BNC-WALK"
@@ -63,9 +107,17 @@ static const char *arp_scale_names[9] = {
     "OFF", "MAJ", "MIN", "PMJ", "PMN", "DOR", "PHR", "LYD", "MIX"
 };
 
-static const char *delay_mode_names[6] = {"SINGLE", "PING PONG", "DUAL TAP", "SPACE 1", "SPACE 2", "SPACE 3"};
+static const char *delay_mode_names[6] = {"SINGLE", "P-Pong", "2-Tap", "SPACE 1", "SPACE 2", "SPACE 3"};
 static const char *reverb_mode_names[6] = {"ROOM", "HALL", "PLATE", "SPRING", "SHIMMER", "SPACE"};
 static const char *phaser_stage_names[3] = {"4 STAGE", "8 STAGE", "12 STAGE"};
+static const char *pan_mode_names[16] = {
+    "OFF", "STATIC", "FLT CROSS", "FLT BOUNC", "AMP CROSS", "AMP BOUNC",
+    "FLT LFO", "AMP LFO", "LFO TRI", "LFO SINE", "LFO RAMP", "PING-PONG",
+    "RAND NOTE", "ALT VOICE", "KEYTRACK", "PITCH CRS"
+};
+static const char *pan_env_names[4] = {"NONE", "FLT EG", "AMP EG", "VELOCITY"};
+static const char *pan_pol_names[3] = {"NORM", "INV", "ALT"};
+static uint8_t last_pan_mode = 1;
 static enum bpsynth_popup active_popup = POPUP_NONE;
 static uint32_t popup_until = 0;
 static int popup_param_val = 0;
@@ -130,7 +182,74 @@ static uint32_t last_cursor_blink = 0;
 static uint8_t last_seq_step_drawn = 0xFF;
 static uint8_t last_gater_step_drawn = 0xFF;
 static uint32_t last_arp_anim_ms = 0;
+static uint32_t last_pwm_anim_ms = 0;
+static int last_pwm_duty_drawn = -1;
+extern volatile float ui_live_pwm_duty;
+static uint32_t last_glide_anim_ms = 0;
+static int last_glide_prog_drawn = -1;
+extern volatile float ui_live_glide_prog;
+extern volatile int ui_live_glide_dir;
+static uint32_t last_env_anim_ms = 0;
+static int last_env_pos_drawn = -1;
+extern volatile float ui_live_amp_pos;
+extern volatile float ui_live_flt_pos;
+extern volatile float ui_live_pitch_pos;
+extern volatile float ui_live_vibr_asr_pos;
+extern volatile float ui_live_trem_asr_pos;
+extern volatile float ui_live_flt_asr_pos;
+extern volatile float ui_live_vibr_speed_mod;
+extern volatile float ui_live_trem_speed_mod;
+extern volatile float ui_live_flt_speed_mod;
+extern volatile float ui_live_vibr_depth_mod;
+extern volatile float ui_live_trem_depth_mod;
+extern volatile float ui_live_flt_depth_mod;
+extern volatile int ui_live_max_voices;
+extern volatile int ui_live_active_voices;
+static int last_max_voices_drawn = -1;
+static int last_active_voices_drawn = -1;
+static int latched_max_voices = 6;
+static int latched_active_voices = 0;
+static int latched_pwm_disp = 64;
+static float latched_glide_prog = -1.0f;
+static int latched_glide_dir = 1;
+static float latched_amp_pos = -1.0f;
+static float latched_flt_pos = -1.0f;
+static float latched_pitch_pos = -1.0f;
+static uint32_t last_dly_anim_ms = 0;
+static float latched_dly_u = 0.0f;
+static float latched_vibr_asr_pos = -1.0f;
+static float latched_trem_asr_pos = -1.0f;
+static float latched_flt_asr_pos = -1.0f;
+static float latched_lfo_speed_mod = 1.0f;
+static float latched_lfo_depth_mod = 1.0f;
+static int last_lfo_env_pos_drawn = -1;
+static uint32_t last_lfo_anim_ms = 0;
+static float latched_lfo_u = 0.0f;
 static unsigned ui_paint_rendering = 1, ui_clip_top = 0, ui_clip_bot = 240;
+
+static inline float lfo_ui_speed_hz(int speed_val) {
+    if (speed_val < 0) speed_val = 0;
+    if (speed_val > 127) speed_val = 127;
+    float x = (float)speed_val / 127.0f;
+    return 0.05f + 47.95f * (x * x);
+}
+
+static inline float lfo_ui_cycles_f(float hz) {
+    if (hz <= 1.0f) return 1.0f;
+    float c = 1.0f + sqrtf(hz - 1.0f) * 1.02f;
+    if (c > 8.0f) c = 8.0f;
+    return c;
+}
+
+static inline int get_live_pwm_disp(void) {
+    float d = ui_live_pwm_duty;
+    if (d < 0.05f) d = 0.05f;
+    if (d > 0.95f) d = 0.95f;
+    int idx = (int)roundf(((d - 0.05f) / 0.90f) * 126.0f);
+    if (idx < 0) idx = 0;
+    if (idx > 126) idx = 126;
+    return 1 + idx;
+}
 
 static inline bool ui_band_overlaps(unsigned y, unsigned h) {
     return !(y + h <= ui_clip_top || y >= ui_clip_bot);
@@ -150,6 +269,46 @@ bool bpsynth_ui_needs_redraw(uint32_t now) {
     if (current_page == BPSYNTH_PAGE_SEQ && seq_tab == 0 && seq_play_mode > 0 && seq_step != last_seq_step_drawn) return true;
     if (current_page == BPSYNTH_PAGE_GATER && gater_tab == 0 && gaterSw_LCD > 0 && gater_step != last_gater_step_drawn) return true;
     if (current_page == BPSYNTH_PAGE_ARP && ArpSw_LCD > 0 && (now - last_arp_anim_ms >= 150U)) return true;
+    if (current_page == BPSYNTH_PAGE_ENGINE &&
+        ((engineMode == 0 && (engine_tab == 1 || (engine_tab == 0 && super_focus_mode == SUPER_FOCUS_WAVE)) && (super_wave == 1 || super_wave == 2)) ||
+         (engineMode == 1 && (engine_tab != 0 || classic_focus_mode == SUPER_FOCUS_WAVE))) &&
+        pwm_wav == 0 && (now - last_pwm_anim_ms >= 80U)) {
+        if (get_live_pwm_disp() != last_pwm_duty_drawn) return true;
+    }
+    if (current_page == BPSYNTH_PAGE_ENGINE &&
+        ((engine_tab == 0 &&
+          ((engineMode == 0 && super_focus_mode == SUPER_FOCUS_GLIDE) ||
+           (engineMode == 1 && classic_focus_mode == SUPER_FOCUS_GLIDE))) ||
+         (engineMode == 2 && engine_tab == 1 && fm_voice_glide_focus)) &&
+        (now - last_glide_anim_ms >= 50U)) {
+        int gp = (portamento > 0 && ui_live_glide_prog >= 0.0f) ? (int)roundf(ui_live_glide_prog * 200.0f) : -1;
+        if (gp != last_glide_prog_drawn) return true;
+    }
+    if (current_page == BPSYNTH_PAGE_ENV && (now - last_env_anim_ms >= 50U)) {
+        float apos = (env_tab == 0) ? ui_live_amp_pos : ((env_tab == 1) ? ui_live_flt_pos : ui_live_pitch_pos);
+        int ep = (apos >= 0.0f) ? (int)roundf(apos * 200.0f) : -1;
+        if (ep != last_env_pos_drawn) return true;
+    }
+    if (current_page == BPSYNTH_PAGE_LFO && lfo_subtab == 0 && (now - last_lfo_anim_ms >= 40U)) {
+        int spd = (lfo_tab == 0) ? vibr_speed : ((lfo_tab == 1) ? amp_lfo_rate : flt_lfo_speed);
+        float smod = (lfo_tab == 0) ? ui_live_vibr_speed_mod : ((lfo_tab == 1) ? ui_live_trem_speed_mod : ui_live_flt_speed_mod);
+        float asr_p = (lfo_tab == 0) ? ui_live_vibr_asr_pos : ((lfo_tab == 1) ? ui_live_trem_asr_pos : ui_live_flt_asr_pos);
+        if (lfo_ui_speed_hz(spd) * smod <= 7.5f || asr_p >= 0.0f) return true;
+    }
+    if (current_page == BPSYNTH_PAGE_LFO && lfo_subtab == 1 && (now - last_env_anim_ms >= 50U)) {
+        float apos = (lfo_tab == 0) ? ui_live_vibr_asr_pos : ((lfo_tab == 1) ? ui_live_trem_asr_pos : ui_live_flt_asr_pos);
+        int ep = (apos >= 0.0f) ? (int)roundf(apos * 200.0f) : -1;
+        if (ep != last_lfo_env_pos_drawn) return true;
+    }
+    if (current_page == BPSYNTH_PAGE_FX && fx_tab == 0 && DelaySw_LCD > 0 && (now - last_dly_anim_ms >= 40U)) {
+        return true;
+    }
+    if ((current_page == BPSYNTH_PAGE_ENV || current_page == BPSYNTH_PAGE_ENGINE ||
+         current_page == BPSYNTH_PAGE_LFO || current_page == BPSYNTH_PAGE_FILTER ||
+         current_page == BPSYNTH_PAGE_FX) &&
+        (ui_live_max_voices != last_max_voices_drawn || ui_live_active_voices != last_active_voices_drawn)) {
+        return true;
+    }
     return false;
 }
 
@@ -164,15 +323,7 @@ static inline int clamp_val(int v, int min, int max) {
 
 static inline int step_signed_bipolar(int current, int delta, int min_val, int max_val) {
     if (delta == 0) return current;
-    int step = delta * 2;
-    // If at an odd extremity, step by 1 on the way back to immediately realign to the even grid
-    if (current == max_val && delta < 0 && (max_val % 2 != 0)) {
-        return max_val - 1;
-    }
-    if (current == min_val && delta > 0 && (min_val % 2 != 0)) {
-        return min_val + 1;
-    }
-    int next_val = current + step;
+    int next_val = current + delta;
     // Zero-crossing snap: always land squarely on 0 when crossing or hitting zero
     if ((current > 0 && next_val <= 0) || (current < 0 && next_val >= 0)) {
         return 0;
@@ -374,7 +525,7 @@ static const char *get_wave_name(int w) {
     switch (w) {
         case 0: return "SAW";
         case 1: return "PULSE";
-        case 2: return "WAVESHPR";
+        case 2: return "SHAPR";
         case 3: return "NOISE";
         case 4: return "TRI";
         default: return "SAW";
@@ -405,14 +556,119 @@ static const char *get_fm_template_name(int t) {
 static const char *get_engine_name(int e) {
     switch (e) {
         case 0: return "SUPER OSC";
-        case 1: return (classic_playMode == 1) ? "CLASSIC (M)" : "CLASSIC (P)";
-        case 2: return "4-OP FM";
-        default: return "CLASSIC";
+        case 1: return (classic_playMode == 1) ? "CLASSIC MONO" : "CLASSIC POLY";
+        case 2: return "FM BASIC";
+        default: return "CLASSIC POLY";
     }
+}
+
+static bool seq_beat_shift_held = false;
+static bool seq_beat_shift_used = false;
+static const uint8_t beat_chop_keys[8] = {0, 2, 4, 6, 7, 9, 11, 12};
+
+bool bpsynth_ui_is_beat_shift_active(void) {
+    return seq_beat_shift_held && (current_page == BPSYNTH_PAGE_SEQ) && !save_dialog_open;
+}
+
+void bpsynth_ui_beat_shift_key(unsigned key) {
+    if (!bpsynth_ui_is_beat_shift_active()) return;
+
+    uint8_t cur_bl = (seq_pending_beat_loop != 255) ? seq_pending_beat_loop : seq_beat_loop;
+    uint8_t new_bl = cur_bl;
+    bool handled = false;
+
+    if (key == 1) { /* F#3 -> ALL BEATS (1-32) */
+        seq_bl_single_mode = false;
+        new_bl = 0;
+        handled = true;
+    } else if (key == 3) { /* G#3 -> SINGLE Mode Toggle */
+        if (cur_bl == 0) {
+            seq_bl_single_mode = true;
+            new_bl = 1; /* Beat 1 */
+        } else if (!seq_bl_single_mode) {
+            seq_bl_single_mode = true;
+            uint8_t mask = seq_beat_loop_to_mask(cur_bl);
+            uint8_t first_mask = 0x01;
+            for (int b = 0; b < 8; b++) {
+                if (mask & (1U << b)) {
+                    first_mask = (uint8_t)(1U << b);
+                    break;
+                }
+            }
+            new_bl = seq_mask_to_beat_loop(first_mask);
+        } else {
+            seq_bl_single_mode = false; /* Switch to MULTI mode */
+        }
+        handled = true;
+    } else {
+        for (int b = 0; b < 8; b++) {
+            if (key == beat_chop_keys[b]) {
+                uint8_t bit = (uint8_t)(1U << b);
+                if (seq_bl_single_mode) {
+                    new_bl = seq_mask_to_beat_loop(bit);
+                } else {
+                    uint8_t mask = seq_beat_loop_to_mask(cur_bl) ^ bit;
+                    if (mask == 0) mask = bit;
+                    new_bl = seq_mask_to_beat_loop(mask);
+                }
+                handled = true;
+                break;
+            }
+        }
+    }
+
+    if (!handled) return;
+    seq_beat_shift_used = true;
+    if (new_bl != cur_bl) {
+        seq_set_beat_loop_chop(new_bl);
+    }
+    char bl_buf[24];
+    seq_format_beat_loop_name(new_bl, bl_buf, sizeof(bl_buf));
+    const char *title = (new_bl == 0) ? "BEAT: ALL" : (seq_bl_single_mode ? "BEAT: SINGLE" : "BEAT: MULTI");
+    trigger_popup(POPUP_SLIDER, title, bl_buf, (new_bl == 0) ? 127 : 64);
+    ui_dirty = true;
 }
 
 bool bpsynth_ui_is_save_open(void) {
     return save_dialog_open;
+}
+
+void bpsynth_ui_get_led_state(int octave, uint16_t *btn_bits, uint32_t *key_bits) {
+    if (btn_bits) {
+        uint16_t b = 0;
+        if (octave < 0) b |= (1U << 0); /* OCT_DOWN */
+        if (octave > 0) b |= (1U << 1); /* OCT_UP */
+        if (current_page == BPSYNTH_PAGE_FX)     b |= (1U << 2);  /* FX */
+        if (current_page == BPSYNTH_PAGE_FILTER) b |= (1U << 3);  /* SCL */
+        if (current_page == BPSYNTH_PAGE_ENV)    b |= (1U << 4);  /* ENV */
+        if (current_page == BPSYNTH_PAGE_LFO)    b |= (1U << 5);  /* LFO */
+        if (current_page == BPSYNTH_PAGE_ENGINE) b |= (1U << 6);  /* EDIT */
+        if (current_page == BPSYNTH_PAGE_HOME && !save_dialog_open) b |= (1U << 8); /* HOME */
+        if (save_dialog_open)                    b |= (1U << 9);  /* SAVE */
+        if (ArpSw_LCD > 0 || current_page == BPSYNTH_PAGE_ARP) b |= (1U << 10); /* ARP */
+        if (current_page == BPSYNTH_PAGE_SEQ || current_page == BPSYNTH_PAGE_GATER) b |= (1U << 11); /* SEQ */
+        if (seq_play_mode > 0 || gaterSw_LCD > 0) b |= (1U << 12); /* PLAY */
+        if (seq_rec_armed)                       b |= (1U << 13); /* REC */
+        *btn_bits = b;
+    }
+    if (key_bits) {
+        if (bpsynth_ui_is_beat_shift_active()) {
+            uint8_t cur_bl = (seq_pending_beat_loop != 255) ? seq_pending_beat_loop : seq_beat_loop;
+            uint8_t mask = seq_beat_loop_to_mask(cur_bl);
+            uint32_t kb = 0;
+            for (int b = 0; b < 8; b++) {
+                if (mask & (1U << b)) kb |= (1U << beat_chop_keys[b]);
+            }
+            if (cur_bl == 0) kb |= (1U << 1); /* F#3: ALL lit */
+            else if (seq_bl_single_mode) kb |= (1U << 3); /* G#3: SINGLE lit */
+            *key_bits = kb;
+        } else if (seq_play_mode > 0 && last_seq_midi_note > 0) {
+            int k = (int)last_seq_midi_note - (48 + octave * 12);
+            if (k >= 0 && k < 27) {
+                *key_bits |= (1U << k);
+            }
+        }
+    }
 }
 
 void bpsynth_ui_init(void) {
@@ -429,8 +685,31 @@ void bpsynth_ui_init(void) {
 }
 
 void bpsynth_ui_button(unsigned button_idx, int is_down) {
+    if (button_idx == 11) { /* SEQ Button -> Beat-Chop Shift on SEQ page, else Cycles Seq & Gater */
+        if (!is_down) {
+            if (seq_beat_shift_held) {
+                seq_beat_shift_held = false;
+                if (!seq_beat_shift_used && current_page == BPSYNTH_PAGE_SEQ) {
+                    seq_tab++;
+                    if (seq_tab >= 3) {
+                        current_page = BPSYNTH_PAGE_GATER;
+                        gater_tab = 0;
+                    }
+                    ui_dirty = true;
+                }
+            }
+            return;
+        }
+        ui_dirty = true;
+        if (current_page == BPSYNTH_PAGE_SEQ && !save_dialog_open) {
+            seq_beat_shift_held = true;
+            seq_beat_shift_used = false;
+            return;
+        }
+    }
     if (!is_down) return;
     ui_dirty = true;
+    sync_preset_tab_memory();
 
     /* When Save Dialog is open: OCT+ / OCT- character helpers */
     if (save_dialog_open && !save_confirm_prompt) {
@@ -468,7 +747,6 @@ void bpsynth_ui_button(unsigned button_idx, int is_down) {
             home_tab = (home_tab + 1) % 2;
         } else {
             current_page = BPSYNTH_PAGE_HOME;
-            home_tab = 0;
         }
         return;
     }
@@ -491,8 +769,11 @@ void bpsynth_ui_button(unsigned button_idx, int is_down) {
             preset_save_user(save_target_slot - 1, &sp);
             activePresetBank = 1;
             activePresetSlot = save_target_slot - 1;
+            last_ui_preset_bank = activePresetBank;
+            last_ui_preset_slot = activePresetSlot;
             presetNum = save_target_slot;
             preset_apply_to_engine(&sp);
+            send_single_patch_dump(1, activePresetSlot);
             toast_msg = "SAVED TO EEPROM!";
             toast_until = HAL_GetTick() + 1500;
             save_dialog_open = false;
@@ -501,22 +782,20 @@ void bpsynth_ui_button(unsigned button_idx, int is_down) {
         return;
     }
 
-    if (button_idx == 2) { /* FX Button (5-Tab FX Suite) */
+    if (button_idx == 2) { /* FX Button (6-Tab FX Suite) */
         if (current_page == BPSYNTH_PAGE_FX) {
-            fx_tab = (fx_tab + 1) % 5;
+            fx_tab = (fx_tab + 1) % 6;
         } else {
             current_page = BPSYNTH_PAGE_FX;
-            fx_tab = 0;
         }
         return;
     }
 
-    if (button_idx == 3) { /* SCL / FILTER Button (5 Tabs: FLT1, FLT2, DRIVE, KEY TRK, EG) */
+    if (button_idx == 3) { /* SCL / FILTER Button (4 Tabs: FLT1, FLT2, DRIVE, KTRK) */
         if (current_page == BPSYNTH_PAGE_FILTER) {
-            filter_tab = (filter_tab + 1) % 5;
+            filter_tab = (filter_tab + 1) % 4;
         } else {
             current_page = BPSYNTH_PAGE_FILTER;
-            filter_tab = 0;
         }
         return;
     }
@@ -526,29 +805,31 @@ void bpsynth_ui_button(unsigned button_idx, int is_down) {
             env_tab = (env_tab + 1) % 3;
         } else {
             current_page = BPSYNTH_PAGE_ENV;
-            env_tab = 0;
         }
         return;
     }
 
-    if (button_idx == 5) { /* LFO Button (Method 1: Subtab Toggle) */
+    if (button_idx == 5) { /* LFO Button: Cycle VIBRATO -> TREMOLO -> FILTER */
         if (current_page == BPSYNTH_PAGE_LFO) {
-            lfo_subtab = !lfo_subtab; /* Flip Subtab A (CORE) <-> Subtab B (ASR ENV) */
+            lfo_tab = (lfo_tab + 1) % 3;
         } else {
             current_page = BPSYNTH_PAGE_LFO;
-            lfo_tab = 0;
-            lfo_subtab = 0;
         }
         return;
     }
 
     if (button_idx == 6) { /* EDIT (Engine) Button */
+        super_focus_mode = SUPER_FOCUS_WAVE;
+        classic_focus_mode = SUPER_FOCUS_WAVE;
+        fm_voice_glide_focus = false;
+        super_wave_accum = 0;
+        super_osc_accum = 0;
+        int max_tabs = (engineMode == 1) ? 5 : ((engineMode == 0) ? 3 : 2);
         if (current_page == BPSYNTH_PAGE_ENGINE) {
-            int max_tabs = (engineMode == 1) ? 5 : 2;
             engine_tab = (engine_tab + 1) % max_tabs;
         } else {
             current_page = BPSYNTH_PAGE_ENGINE;
-            engine_tab = 0;
+            if (engine_tab >= max_tabs) engine_tab = 0;
         }
         return;
     }
@@ -558,7 +839,6 @@ void bpsynth_ui_button(unsigned button_idx, int is_down) {
             arp_tab = (arp_tab + 1) % 2;
         } else {
             current_page = BPSYNTH_PAGE_ARP;
-            arp_tab = 0;
         }
         return;
     }
@@ -577,9 +857,9 @@ void bpsynth_ui_button(unsigned button_idx, int is_down) {
                 seq_tab = 0;
             }
         } else {
-            current_page = BPSYNTH_PAGE_SEQ;
-            seq_tab = 0;
+            current_page = seq_last_page;
         }
+        seq_last_page = current_page;
         return;
     }
 
@@ -638,8 +918,25 @@ static const char *get_pwm_mode_sub(int is_rate) {
     return "[EG FOLLOW]";
 }
 
+/* Dual-stage encoder acceleration for 0..127 parameters:
+ * slow turn (>45 ms or direction change) = step 1, fast turn (<=45 ms) = step 4. */
+static int enc_accel_delta(unsigned encoder_idx, int delta) {
+    static uint32_t last_enc_tick[8] = {0};
+    static int8_t last_enc_dir[8] = {0};
+    if (delta == 0 || encoder_idx >= 8U) return delta;
+    if (sync_preset_tab_memory()) return true;
+    uint32_t now = HAL_GetTick();
+    int dir = (delta > 0) ? 1 : -1;
+    uint32_t elapsed = now - last_enc_tick[encoder_idx];
+    int mult = (last_enc_dir[encoder_idx] == dir && elapsed <= 45U) ? 4 : 1;
+    last_enc_tick[encoder_idx] = now;
+    last_enc_dir[encoder_idx] = (int8_t)dir;
+    return delta * mult;
+}
+
 void bpsynth_ui_encoder(unsigned encoder_idx, int delta) {
     ui_dirty = true;
+    int accel_delta = enc_accel_delta(encoder_idx, delta);
     if (save_dialog_open) {
         if (save_confirm_prompt) {
             return;
@@ -692,11 +989,13 @@ void bpsynth_ui_encoder(unsigned encoder_idx, int delta) {
             presetNum = activePresetSlot + 1;
             SynthPreset p;
             preset_load(activePresetBank, activePresetSlot, &p);
+            broadcast_preset_change(activePresetBank, activePresetSlot);
         } else {
             presetNum = clamp_val(presetNum + delta, 1, 128);
             activePresetSlot = presetNum - 1;
             SynthPreset p;
             preset_load(activePresetBank, activePresetSlot, &p);
+            broadcast_preset_change(activePresetBank, activePresetSlot);
         }
         return;
     }
@@ -710,14 +1009,33 @@ void bpsynth_ui_encoder(unsigned encoder_idx, int delta) {
                 activePresetBank = new_bank;
                 SynthPreset p;
                 preset_load(activePresetBank, activePresetSlot, &p);
+                broadcast_preset_change(activePresetBank, activePresetSlot);
             }
         } else if (current_page == BPSYNTH_PAGE_ENGINE) {
-            /* Switch Engine Mode: 0=SUPER OSC, 1=CLASSIC, 2=4-OP FM */
-            engineMode = clamp_val(engineMode + delta, 0, 2);
-            engine_tab = 0;
-            sanitize_synth_state();
-            audio_all_notes_off();
-            trigger_popup(POPUP_NONE, get_engine_name(engineMode), "ENGINE SWITCH", engineMode);
+            /* Switch Engine Mode: 0=SUPER OSC, 1=CLASSIC POLY, 2=CLASSIC MONO, 3=FM BASIC */
+            int cur_mode = (engineMode == 0) ? 0 : ((engineMode == 1) ? (classic_playMode ? 2 : 1) : 3);
+            int next_mode = clamp_val(cur_mode + delta, 0, 3);
+            if (next_mode != cur_mode) {
+                if (next_mode == 0) {
+                    engineMode = 0;
+                    classic_playMode = 0;
+                } else if (next_mode == 1) {
+                    engineMode = 1;
+                    classic_playMode = 0;
+                } else if (next_mode == 2) {
+                    engineMode = 1;
+                    classic_playMode = 1;
+                    paraphonic_mode = 0;
+                } else {
+                    engineMode = 2;
+                    classic_playMode = 0;
+                }
+                engine_tab = 0;
+                fm_voice_glide_focus = false;
+                sanitize_synth_state();
+                audio_all_notes_off();
+                trigger_popup(POPUP_NONE, get_engine_name(engineMode), "ENGINE SWITCH", next_mode);
+            }
         } else if (current_page == BPSYNTH_PAGE_FILTER) {
             if (filter_tab == 0) {
                 /* Change Filter 1 Type */
@@ -751,27 +1069,27 @@ void bpsynth_ui_encoder(unsigned encoder_idx, int delta) {
                 key_trk_sw = (delta > 0) ? 1 : 0;
             } else if (filter_tab == 4) {
                 /* Filter EG Depth (-63..+63) */
-                flt_eg_depth = step_signed_bipolar(flt_eg_depth, delta, -63, 63);
+                flt_eg_depth = step_signed_bipolar(flt_eg_depth, accel_delta, -63, 63);
             }
         } else if (current_page == BPSYNTH_PAGE_ENV) {
             if (env_tab == 0) {
-                amp_velocity = clamp_val(amp_velocity + delta * 2, 0, 127);
+                amp_velocity = clamp_val(amp_velocity + accel_delta, 0, 127);
             } else if (env_tab == 1) {
                 /* SELECT Knob: EG DEPTH (-63..+63) */
-                flt_eg_depth = step_signed_bipolar(flt_eg_depth, delta, -63, 63);
+                flt_eg_depth = step_signed_bipolar(flt_eg_depth, accel_delta, -63, 63);
             } else if (env_tab == 2) {
                 pitch_bend_range = clamp_val(pitch_bend_range + delta, 1, 24);
             }
         } else if (current_page == BPSYNTH_PAGE_LFO) {
             if (lfo_subtab == 0) { /* Subtab A: Waveform */
-                if (lfo_tab == 0) flt_lfo_wave = clamp_val(flt_lfo_wave + delta, 0, 5);
+                if (lfo_tab == 0) vibr_wave = clamp_val(vibr_wave + delta, 0, 5);
                 else if (lfo_tab == 1) amp_lfo_wave = clamp_val(amp_lfo_wave + delta, 0, 5);
-                else if (lfo_tab == 2) vibr_wave = clamp_val(vibr_wave + delta, 0, 5);
+                else if (lfo_tab == 2) flt_lfo_wave = clamp_val(flt_lfo_wave + delta, 0, 5);
             } else { /* Subtab B: Invert Toggle (CW = ON, CCW = OFF) */
                 int new_inv = (delta > 0) ? 1 : 0;
-                if (lfo_tab == 0) flt_lfo_inv = new_inv;
+                if (lfo_tab == 0) vibr_inv = new_inv;
                 else if (lfo_tab == 1) trem_inv = new_inv;
-                else if (lfo_tab == 2) vibr_inv = new_inv;
+                else if (lfo_tab == 2) flt_lfo_inv = new_inv;
             }
         } else if (current_page == BPSYNTH_PAGE_SEQ) {
             seq_cursor = (uint8_t)clamp_val((int)seq_cursor + delta, 0, 31);
@@ -800,6 +1118,28 @@ void bpsynth_ui_encoder(unsigned encoder_idx, int delta) {
             } else if (fx_tab == 4) {
                 RingModSw_LCD = (delta > 0) ? 1 : 0;
                 trigger_popup(POPUP_NONE, RingModSw_LCD ? "RINGMOD: ON" : "RINGMOD: OFF", "", RingModSw_LCD);
+            } else if (fx_tab == 5) {
+                if (delta > 0) {
+                    if (PanMode_LCD == 0) {
+                        PanMode_LCD = (last_pan_mode > 0) ? last_pan_mode : 1;
+                        PanPol_LCD = 0;
+                        trigger_popup(POPUP_NONE, "PANNER: ON (NORM)", "", 1);
+                    } else {
+                        PanPol_LCD = (uint8_t)clamp_val((int)PanPol_LCD + 1, 0, 2);
+                        const char* pol_p[] = {"PAN POL: NORMAL", "PAN POL: INVERT", "PAN POL: ALTERNATE"};
+                        trigger_popup(POPUP_NONE, pol_p[PanPol_LCD % 3], "", PanPol_LCD + 1);
+                    }
+                } else if (delta < 0) {
+                    if (PanPol_LCD > 0) {
+                        PanPol_LCD = (uint8_t)clamp_val((int)PanPol_LCD - 1, 0, 2);
+                        const char* pol_p[] = {"PAN POL: NORMAL", "PAN POL: INVERT", "PAN POL: ALTERNATE"};
+                        trigger_popup(POPUP_NONE, pol_p[PanPol_LCD % 3], "", PanPol_LCD + 1);
+                    } else {
+                        if (PanMode_LCD > 0) last_pan_mode = PanMode_LCD;
+                        PanMode_LCD = 0;
+                        trigger_popup(POPUP_NONE, "PANNER: OFF", "", 0);
+                    }
+                }
             }
         }
         return;
@@ -821,16 +1161,23 @@ void bpsynth_ui_encoder(unsigned encoder_idx, int delta) {
                 presetNum = activePresetSlot + 1;
                 SynthPreset p;
                 preset_load(activePresetBank, activePresetSlot, &p);
+                broadcast_preset_change(activePresetBank, activePresetSlot);
             }
         } else if (current_page == BPSYNTH_PAGE_ENGINE) {
-            int max_tabs = (engineMode == 1) ? 5 : 2;
-            engine_tab = clamp_val(engine_tab + delta, 0, max_tabs - 1);
+            if (engineMode == 2) {
+                fm_template = clamp_val(fm_template + delta, 0, 5);
+                engine_tab = 0;
+                fm_voice_glide_focus = false;
+            } else {
+                int max_tabs = (engineMode == 1) ? 5 : 3;
+                engine_tab = clamp_val(engine_tab + delta, 0, max_tabs - 1);
+            }
         } else if (current_page == BPSYNTH_PAGE_FILTER) {
-            filter_tab = clamp_val(filter_tab + delta, 0, 4);
+            filter_tab = clamp_val(filter_tab + delta, 0, 3);
         } else if (current_page == BPSYNTH_PAGE_ENV) {
             env_tab = clamp_val(env_tab + delta, 0, 2);
         } else if (current_page == BPSYNTH_PAGE_LFO) {
-            lfo_tab = clamp_val(lfo_tab + delta, 0, 2);
+            lfo_subtab = clamp_val(lfo_subtab + delta, 0, 1);
         } else if (current_page == BPSYNTH_PAGE_SEQ) {
             seq_play_mode = (uint8_t)clamp_val((int)seq_play_mode + delta, 0, 3);
             trigger_popup(POPUP_SLIDER, "PLAY MODE", seq_play_mode_names[seq_play_mode], seq_play_mode * 42);
@@ -838,7 +1185,7 @@ void bpsynth_ui_encoder(unsigned encoder_idx, int delta) {
             gaterSw_LCD = (delta > 0) ? 1 : 0;
             trigger_popup(POPUP_NONE, gaterSw_LCD ? "GATER: ON" : "GATER: OFF", "", gaterSw_LCD);
         } else if (current_page == BPSYNTH_PAGE_ARP) {
-            ArpTempo_LCD = clamp_val((int)ArpTempo_LCD + delta * 2, 0, 127);
+            ArpTempo_LCD = clamp_val((int)ArpTempo_LCD + accel_delta, 0, 127);
             uint16_t bpm = 40 + ((uint16_t)ArpTempo_LCD * 200) / 127;
             char bpm_str[16];
             int_to_str(bpm_str, bpm);
@@ -846,20 +1193,23 @@ void bpsynth_ui_encoder(unsigned encoder_idx, int delta) {
             trigger_popup(POPUP_SLIDER, "ARP TEMPO", bpm_str, ArpTempo_LCD);
         } else if (current_page == BPSYNTH_PAGE_FX) {
             if (fx_tab == 0) {
-                DelayMix_LCD = clamp_val((int)DelayMix_LCD + delta * 2, 0, 127);
+                DelayMix_LCD = clamp_val((int)DelayMix_LCD + accel_delta, 0, 127);
                 trigger_popup(POPUP_SLIDER, "DELAY WET MIX", "", DelayMix_LCD);
             } else if (fx_tab == 1) {
-                ReverbMix_LCD = clamp_val((int)ReverbMix_LCD + delta * 2, 0, 127);
+                ReverbMix_LCD = clamp_val((int)ReverbMix_LCD + accel_delta, 0, 127);
                 trigger_popup(POPUP_SLIDER, "REVERB WET MIX", "", ReverbMix_LCD);
             } else if (fx_tab == 2) {
-                ChorusMix_LCD = clamp_val((int)ChorusMix_LCD + delta * 2, 0, 127);
+                ChorusMix_LCD = clamp_val((int)ChorusMix_LCD + accel_delta, 0, 127);
                 trigger_popup(POPUP_SLIDER, "CHORUS WET MIX", "", ChorusMix_LCD);
             } else if (fx_tab == 3) {
-                PhaserMix_LCD = clamp_val((int)PhaserMix_LCD + delta * 2, 0, 127);
+                PhaserMix_LCD = clamp_val((int)PhaserMix_LCD + accel_delta, 0, 127);
                 trigger_popup(POPUP_SLIDER, "PHASER WET MIX", "", PhaserMix_LCD);
             } else if (fx_tab == 4) {
-                RingModMix_LCD = clamp_val((int)RingModMix_LCD + delta * 2, 0, 127);
+                RingModMix_LCD = clamp_val((int)RingModMix_LCD + accel_delta, 0, 127);
                 trigger_popup(POPUP_SLIDER, "RINGMOD WET MIX", "", RingModMix_LCD);
+            } else if (fx_tab == 5) {
+                PanDepth_LCD = clamp_val((int)PanDepth_LCD + accel_delta, 0, 127);
+                trigger_popup(POPUP_SLIDER, "PAN DEPTH", "", PanDepth_LCD);
             }
         }
         return;
@@ -870,53 +1220,53 @@ void bpsynth_ui_encoder(unsigned encoder_idx, int delta) {
         if (home_tab == 0) {
             if (home_group == 0) { /* 1.CORE & MOD */
                 switch (encoder_idx) {
-                    case 2: flt_cutoff = clamp_val((int)flt_cutoff + delta * 2, 0, 127); break;
-                    case 3: flt_reso   = clamp_val((int)flt_reso + delta * 2, 0, 127); break;
-                    case 4: mw1_val = (uint8_t)clamp_val((int)mw1_val + delta * 2, 0, 127); WheelMod_setup(ModWhlSel1_LCD, mw1_val); break;
-                    case 5: mw2_val = (uint8_t)clamp_val((int)mw2_val + delta * 2, 0, 127); WheelMod_setup(ModWhlSel2_LCD, mw2_val); break;
+                    case 2: flt_cutoff = clamp_val((int)flt_cutoff + accel_delta, 0, 127); break;
+                    case 3: flt_reso   = clamp_val((int)flt_reso + accel_delta, 0, 127); break;
+                    case 4: mw1_val = (uint8_t)clamp_val((int)mw1_val + accel_delta, 0, 127); WheelMod_setup(ModWhlSel1_LCD, mw1_val); break;
+                    case 5: mw2_val = (uint8_t)clamp_val((int)mw2_val + accel_delta, 0, 127); WheelMod_setup(ModWhlSel2_LCD, mw2_val); break;
                 }
             } else if (home_group == 1) { /* 2.AMP ENVELOPE */
                 switch (encoder_idx) {
-                    case 2: amp_atk = clamp_val((int)amp_atk + delta * 2, 0, 127); break;
-                    case 3: amp_dec = clamp_val((int)amp_dec + delta * 2, 0, 127); break;
-                    case 4: amp_sus = clamp_val((int)amp_sus + delta * 2, 0, 127); break;
-                    case 5: amp_rel = clamp_val((int)amp_rel + delta * 2, 0, 127); break;
+                    case 2: amp_atk = clamp_val((int)amp_atk + accel_delta, 0, 127); break;
+                    case 3: amp_dec = clamp_val((int)amp_dec + accel_delta, 0, 127); break;
+                    case 4: amp_sus = clamp_val((int)amp_sus + accel_delta, 0, 127); break;
+                    case 5: amp_rel = clamp_val((int)amp_rel + accel_delta, 0, 127); break;
                 }
             } else if (home_group == 2) { /* 3.FX & SPACE */
                 switch (encoder_idx) {
                     case 2:
-                        ReverbMix_LCD = clamp_val((int)ReverbMix_LCD + delta * 2, 0, 127);
+                        ReverbMix_LCD = clamp_val((int)ReverbMix_LCD + accel_delta, 0, 127);
                                 break;
                     case 3:
-                        ReverbDecay_LCD = clamp_val((int)ReverbDecay_LCD + delta * 2, 0, 127);
+                        ReverbDecay_LCD = clamp_val((int)ReverbDecay_LCD + accel_delta, 0, 127);
                         break;
                     case 4:
-                        DelayMix_LCD = clamp_val((int)DelayMix_LCD + delta * 2, 0, 127);
+                        DelayMix_LCD = clamp_val((int)DelayMix_LCD + accel_delta, 0, 127);
                                 break;
                     case 5:
-                        DelayTime_LCD = clamp_val((int)DelayTime_LCD + delta * 2, 0, 127);
+                        DelayTime_LCD = clamp_val((int)DelayTime_LCD + accel_delta, 0, 127);
                         break;
                 }
             } else if (home_group == 3) { /* 4.FILTER & TONE */
                 switch (encoder_idx) {
-                    case 2: flt_cutoff   = clamp_val((int)flt_cutoff + delta * 2, 0, 127); break;
-                    case 3: flt_reso     = clamp_val((int)flt_reso + delta * 2, 0, 127); break;
-                    case 4: flt_eg_depth = step_signed_bipolar(flt_eg_depth, delta, -63, 63); break;
-                    case 5: key_trk_dep  = clamp_val((int)key_trk_dep + delta * 2, 0, 127); break;
+                    case 2: flt_cutoff   = clamp_val((int)flt_cutoff + accel_delta, 0, 127); break;
+                    case 3: flt_reso     = clamp_val((int)flt_reso + accel_delta, 0, 127); break;
+                    case 4: flt_eg_depth = step_signed_bipolar(flt_eg_depth, accel_delta, -63, 63); break;
+                    case 5: key_trk_dep  = clamp_val((int)key_trk_dep + accel_delta, 0, 127); break;
                 }
             }
         } else { /* 2.BROWSER */
             switch (encoder_idx) {
                 case 2:
-                    flt_cutoff = clamp_val((int)flt_cutoff + delta * 2, 0, 127);
+                    flt_cutoff = clamp_val((int)flt_cutoff + accel_delta, 0, 127);
                     trigger_popup(POPUP_SLIDER, "CUTOFF", "", flt_cutoff);
                     break;
                 case 3:
-                    flt_reso = clamp_val((int)flt_reso + delta * 2, 0, 127);
+                    flt_reso = clamp_val((int)flt_reso + accel_delta, 0, 127);
                     trigger_popup(POPUP_SLIDER, "RESONANCE", "", flt_reso);
                     break;
                 case 4:
-                    mw1_val = (uint8_t)clamp_val((int)mw1_val + delta * 2, 0, 127);
+                    mw1_val = (uint8_t)clamp_val((int)mw1_val + accel_delta, 0, 127);
                     WheelMod_setup(ModWhlSel1_LCD, mw1_val);
                     trigger_popup(POPUP_SLIDER, "MOD WHEEL 1", get_mw_name(ModWhlSel1_LCD), mw1_val);
                     break;
@@ -934,6 +1284,7 @@ void bpsynth_ui_encoder(unsigned encoder_idx, int delta) {
                                     presetNum = s + 1;
                                     SynthPreset p;
                                     preset_load(activePresetBank, activePresetSlot, &p);
+                                    broadcast_preset_change(activePresetBank, activePresetSlot);
                                     break;
                                 }
                             }
@@ -951,57 +1302,70 @@ void bpsynth_ui_encoder(unsigned encoder_idx, int delta) {
             if (engine_tab == 0) { /* Tab 1: OSC 1 & 2 */
                 switch (encoder_idx) {
                     case 2:
-                        if (classic_playMode == 0) {
-                            poly2_wave1 = clamp_val(poly2_wave1 + delta, 0, 4);
-                            trigger_popup(POPUP_WAVE, "OSC 1 WAVE", get_wave_name(poly2_wave1), poly2_wave1);
+                        if (classic_focus_mode != SUPER_FOCUS_WAVE) {
+                            classic_focus_mode = SUPER_FOCUS_WAVE;
                         } else {
-                            mono_wave1 = clamp_val(mono_wave1 + delta, 0, 4);
-                            trigger_popup(POPUP_WAVE, "OSC 1 WAVE", get_wave_name(mono_wave1), mono_wave1);
+                            if (classic_playMode == 0) poly2_wave1 = clamp_val(poly2_wave1 + delta, 0, 4);
+                            else mono_wave1 = clamp_val(mono_wave1 + delta, 0, 4);
                         }
+                        active_popup = POPUP_NONE;
+                        popup_until = 0;
                         break;
                     case 3:
-                        if (classic_playMode == 0) {
-                            poly2_wave2 = clamp_val(poly2_wave2 + delta, 0, 4);
-                            trigger_popup(POPUP_WAVE, "OSC 2 WAVE", get_wave_name(poly2_wave2), poly2_wave2);
+                        if (classic_focus_mode != SUPER_FOCUS_WAVE) {
+                            classic_focus_mode = SUPER_FOCUS_WAVE;
                         } else {
-                            mono_wave2 = clamp_val(mono_wave2 + delta, 0, 4);
-                            trigger_popup(POPUP_WAVE, "OSC 2 WAVE", get_wave_name(mono_wave2), mono_wave2);
+                            if (classic_playMode == 0) poly2_wave2 = clamp_val(poly2_wave2 + delta, 0, 4);
+                            else mono_wave2 = clamp_val(mono_wave2 + delta, 0, 4);
                         }
+                        active_popup = POPUP_NONE;
+                        popup_until = 0;
                         break;
                     case 4:
-                        if (classic_playMode == 0) {
-                            poly2_detune = clamp_val(poly2_detune + delta * 2, 0, 127);
-                            trigger_popup(POPUP_DETUNE, "DETUNE", "CENTS", poly2_detune);
-                        } else {
-                            mono_detune = clamp_val(mono_detune + delta * 2, 0, 127);
-                            trigger_popup(POPUP_DETUNE, "DETUNE", "CENTS", mono_detune);
-                        }
+                        if (classic_playMode == 0) poly2_detune = clamp_val(poly2_detune + accel_delta, 0, 127);
+                        else mono_detune = clamp_val(mono_detune + accel_delta, 0, 127);
+                        active_popup = POPUP_NONE;
+                        popup_until = 0;
                         break;
                     case 5:
-                        portamento = clamp_val(portamento + delta * 2, 0, 127);
+                        if (classic_focus_mode != SUPER_FOCUS_GLIDE) {
+                            classic_focus_mode = SUPER_FOCUS_GLIDE;
+                        } else {
+                            portamento = clamp_val(portamento + accel_delta, 0, 127);
+                        }
+                        active_popup = POPUP_NONE;
+                        popup_until = 0;
                         break;
                 }
             } else if (engine_tab == 1) { /* Tab 2: PWM */
                 switch (encoder_idx) {
                     case 2:
-                        pwm_wav = clamp_val(pwm_wav + delta * 2, 0, 127);
-                        trigger_popup(POPUP_PWM, "PW SHAPE", get_pwm_mode_sub(0), pwm_wav);
+                        pwm_wav = clamp_val(pwm_wav + accel_delta, 0, 127);
+                        classic_focus_mode = SUPER_FOCUS_WAVE;
+                        active_popup = POPUP_NONE;
+                        popup_until = 0;
                         break;
                     case 3:
                         if (pwm_wav == 0) {
-                            pwm_depth = clamp_val(pwm_depth + delta * 2, 0, 127);
-                            trigger_popup(POPUP_PWM, "PW DEPTH", get_pwm_mode_sub(0), pwm_depth);
+                            pwm_depth = clamp_val(pwm_depth + accel_delta, 0, 127);
+                            classic_focus_mode = SUPER_FOCUS_WAVE;
+                            active_popup = POPUP_NONE;
+                            popup_until = 0;
                         }
                         break;
                     case 4:
                         if (pwm_wav == 0 && pwm_depth > 0) {
-                            pwm_rate = clamp_val(pwm_rate + delta * 2, 0, 127);
-                            trigger_popup(POPUP_PWM, "PW LFO RATE", get_pwm_mode_sub(1), pwm_rate);
+                            pwm_rate = clamp_val(pwm_rate + accel_delta, 0, 127);
+                            classic_focus_mode = SUPER_FOCUS_WAVE;
+                            active_popup = POPUP_NONE;
+                            popup_until = 0;
                         }
                         break;
                     case 5:
                         pwm_phase_mode = clamp_val(pwm_phase_mode + delta, 0, 4);
-                        trigger_popup(POPUP_NONE, pwm_phase_names[pwm_phase_mode % 5], "PWM START PHASE", pwm_phase_mode * 31);
+                        classic_focus_mode = SUPER_FOCUS_WAVE;
+                        active_popup = POPUP_NONE;
+                        popup_until = 0;
                         break;
                 }
             } else if (engine_tab == 2) { /* Tab 3: TUNE & SYNC */
@@ -1010,14 +1374,18 @@ void bpsynth_ui_encoder(unsigned encoder_idx, int delta) {
                         if (classic_playMode == 0) {
                             poly2_off1 = clamp_val(poly2_off1 + delta, -24, 24);
                         } else {
-                            mono_tune1 = clamp_val(mono_tune1 + delta, -63, 63);
+                            int st1 = (mono_tune1 >= 0) ? ((mono_tune1 * 24 + 31) / 63) : -(((-mono_tune1) * 24 + 31) / 63);
+                            st1 = clamp_val(st1 + delta, -24, 24);
+                            mono_tune1 = (st1 >= 0) ? ((st1 * 63 + 12) / 24) : -(((-st1) * 63 + 11) / 24);
                         }
                         break;
                     case 3:
                         if (classic_playMode == 0) {
                             poly2_off2 = clamp_val(poly2_off2 + delta, -24, 24);
                         } else {
-                            mono_tune2 = clamp_val(mono_tune2 + delta, -63, 63);
+                            int st2 = (mono_tune2 >= 0) ? ((mono_tune2 * 24 + 31) / 63) : -(((-mono_tune2) * 24 + 31) / 63);
+                            st2 = clamp_val(st2 + delta, -24, 24);
+                            mono_tune2 = (st2 >= 0) ? ((st2 * 63 + 12) / 24) : -(((-st2) * 63 + 11) / 24);
                         }
                         break;
                     case 4:
@@ -1026,61 +1394,67 @@ void bpsynth_ui_encoder(unsigned encoder_idx, int delta) {
                         else if (delta < 0) mono_sync = 0;
                         break;
                     case 5:
-                        mono_pdp = step_signed_bipolar(mono_pdp, delta, -63, 63);
+                        mono_pdp = step_signed_bipolar(mono_pdp, accel_delta, -63, 63);
+                        pitch_pdp = mono_pdp;
                         break;
                 }
             } else if (engine_tab == 3) { /* Tab 4: SUB-OSC / OSC 3 & VOICE MODE */
                 switch (encoder_idx) {
                     case 2:
                         if (classic_playMode == 0) {
-                            sub_vol = clamp_val((int)sub_vol + delta * 2, 0, 127);
+                            sub_vol = clamp_val((int)sub_vol + accel_delta, 0, 127);
                         } else {
                             mono_wave3 = clamp_val(mono_wave3 + delta, 0, 4);
-                            trigger_popup(POPUP_WAVE, "OSC 3 WAVE", get_wave_name(mono_wave3), mono_wave3);
+                            active_popup = POPUP_NONE;
+                            popup_until = 0;
                         }
                         break;
                     case 3:
                         if (classic_playMode == 0) {
-                            sub_wave = clamp_val(sub_wave + delta, 0, 1);
+                            int sub_idx = ((sub_wave & 1) << 1) | (sub_oct & 1);
+                            sub_idx = clamp_val(sub_idx + delta, 0, 3);
+                            sub_wave = (sub_idx >> 1) & 1;
+                            sub_oct = sub_idx & 1;
                         } else {
-                            mono_tune1 = clamp_val(mono_tune1 + delta, -63, 63);
+                            int st1 = (mono_tune1 >= 0) ? ((mono_tune1 * 24 + 31) / 63) : -(((-mono_tune1) * 24 + 31) / 63);
+                            st1 = clamp_val(st1 + delta, -24, 24);
+                            mono_tune1 = (st1 >= 0) ? ((st1 * 63 + 12) / 24) : -(((-st1) * 63 + 11) / 24);
                         }
                         break;
                     case 4:
-                        if (classic_playMode == 0) {
-                            sub_oct = clamp_val(sub_oct + delta, 0, 1);
-                        } else {
-                            mono_tune2 = clamp_val(mono_tune2 + delta, -63, 63);
-                        }
+                        legato = clamp_val(legato + delta, 0, 1);
+                        active_popup = POPUP_NONE;
+                        popup_until = 0;
                         break;
-                    case 5: /* Knob 4: Voice Mode Toggle (POLY <-> MONO): CW=MONO, CCW=POLY */
-                        if (delta > 0 && classic_playMode == 0) {
-                            classic_playMode = 1;
-                            audio_all_notes_off();
-                        } else if (delta < 0 && classic_playMode == 1) {
-                            classic_playMode = 0;
-                            audio_all_notes_off();
+                    case 5: /* Knob 4: Voice Mode Toggle in Classic Poly: POLY (0) <-> PARA (1) */
+                        if (classic_playMode == 0) {
+                            int new_para = clamp_val(paraphonic_mode + delta, 0, 1);
+                            if (new_para != paraphonic_mode) {
+                                paraphonic_mode = new_para;
+                                audio_all_notes_off();
+                                trigger_popup(POPUP_NONE, "VOICE MODE", paraphonic_mode ? "PARA (6)" : "POLY", paraphonic_mode);
+                            }
                         }
                         break;
                 }
             } else if (engine_tab == 4) { /* Tab 5: CROSS-FM & ANALOG DRIFT */
                 switch (encoder_idx) {
                     case 2:
-                        fm_depth = clamp_val((int)fm_depth + delta * 2, 0, 127);
+                        fm_depth = clamp_val((int)fm_depth + accel_delta, 0, 127);
                         break;
                     case 3:
-                        fm_env_mod = step_signed_bipolar(fm_env_mod, delta, -64, 63);
+                        fm_env_mod = step_signed_bipolar(fm_env_mod, accel_delta, -63, 63);
                         break;
                     case 4:
-                        analog_drift = clamp_val((int)analog_drift + delta * 2, 0, 127);
+                        analog_drift = clamp_val((int)analog_drift + accel_delta, 0, 127);
                         break;
                     case 5:
                         if (classic_playMode == 0) {
-                            poly2_detune = clamp_val(poly2_detune + delta * 2, 0, 127);
-                            trigger_popup(POPUP_DETUNE, "DETUNE SPREAD", "CENTS", poly2_detune);
+                            poly2_off2 = clamp_val(poly2_off2 + delta, -24, 24);
                         } else {
-                            mono_detune = clamp_val(mono_detune + delta * 2, 0, 127);
-                            trigger_popup(POPUP_DETUNE, "DETUNE SPREAD", "CENTS", mono_detune);
+                            int st2 = (mono_tune2 >= 0) ? ((mono_tune2 * 24 + 31) / 63) : -(((-mono_tune2) * 24 + 31) / 63);
+                            st2 = clamp_val(st2 + delta, -24, 24);
+                            mono_tune2 = (st2 >= 0) ? ((st2 * 63 + 12) / 24) : -(((-st2) * 63 + 11) / 24);
                         }
                         break;
                 }
@@ -1090,66 +1464,150 @@ void bpsynth_ui_encoder(unsigned encoder_idx, int delta) {
             if (engine_tab == 0) {
                 switch (encoder_idx) {
                     case 2:
-                        super_wave = clamp_val(super_wave + delta, 0, 2);
-                        trigger_popup(POPUP_WAVE, "SUPER WAVE", get_super_wave_name(super_wave), super_wave);
+                        if (super_focus_mode != SUPER_FOCUS_WAVE) {
+                            super_focus_mode = SUPER_FOCUS_WAVE;
+                            super_wave_accum = 0;
+                        } else {
+                            super_wave_accum += delta;
+                            if (super_wave_accum >= 3) {
+                                super_wave = clamp_val(super_wave + 1, 0, 2);
+                                super_wave_accum = 0;
+                            } else if (super_wave_accum <= -3) {
+                                super_wave = clamp_val(super_wave - 1, 0, 2);
+                                super_wave_accum = 0;
+                            }
+                        }
+                        active_popup = POPUP_NONE;
+                        popup_until = 0;
                         break;
                     case 3:
-                        super_spread = clamp_val(super_spread + delta * 2, 0, 127);
-                        trigger_popup(POPUP_DETUNE, "SUPER DETUNE", "DETUNE", super_spread);
+                        if (super_focus_mode != SUPER_FOCUS_GLIDE) {
+                            super_focus_mode = SUPER_FOCUS_GLIDE;
+                        } else {
+                            portamento = clamp_val(portamento + accel_delta, 0, 127);
+                        }
+                        active_popup = POPUP_NONE;
+                        popup_until = 0;
                         break;
                     case 4:
-                        portamento = clamp_val(portamento + delta * 2, 0, 127);
+                        if (super_focus_mode != SUPER_FOCUS_DETUNE) {
+                            super_focus_mode = SUPER_FOCUS_DETUNE;
+                        } else {
+                            super_spread = clamp_val(super_spread + accel_delta, 0, 127);
+                        }
+                        active_popup = POPUP_NONE;
+                        popup_until = 0;
                         break;
                     case 5:
-                        super_stereo_width = clamp_val(super_stereo_width + delta * 4, 0, 127);
-                        int osc_cnt = get_super_osc_count();
-                        const char* osc_str = (osc_cnt == 3) ? "3 OSC" : ((osc_cnt == 4) ? "4 OSC" : "5 OSC");
-                        trigger_popup(POPUP_SLIDER, "OSC COUNT", osc_str, super_stereo_width);
+                        if (super_focus_mode != SUPER_FOCUS_DETUNE) {
+                            super_focus_mode = SUPER_FOCUS_DETUNE;
+                            super_osc_accum = 0;
+                        } else {
+                            super_osc_accum += delta;
+                            if (super_osc_accum >= 3) {
+                                int cur = get_super_osc_count();
+                                if (cur == 3) super_stereo_width = 64;
+                                else if (cur == 4) super_stereo_width = 127;
+                                super_osc_accum = 0;
+                            } else if (super_osc_accum <= -3) {
+                                int cur = get_super_osc_count();
+                                if (cur == 5) super_stereo_width = 64;
+                                else if (cur == 4) super_stereo_width = 0;
+                                super_osc_accum = 0;
+                            }
+                        }
+                        active_popup = POPUP_NONE;
+                        popup_until = 0;
                         break;
                 }
             } else if (engine_tab == 1) {
                 switch (encoder_idx) {
                     case 2:
-                        pwm_wav = clamp_val(pwm_wav + delta * 2, 0, 127);
-                        trigger_popup(POPUP_PWM, "PW SHAPE", get_pwm_mode_sub(0), pwm_wav);
+                        pwm_wav = clamp_val(pwm_wav + accel_delta, 0, 127);
+                        super_focus_mode = SUPER_FOCUS_WAVE;
+                        active_popup = POPUP_NONE;
+                        popup_until = 0;
                         break;
                     case 3:
                         if (pwm_wav == 0) {
-                            pwm_depth = clamp_val(pwm_depth + delta * 2, 0, 127);
-                            trigger_popup(POPUP_PWM, "PW DEPTH", get_pwm_mode_sub(0), pwm_depth);
+                            pwm_depth = clamp_val(pwm_depth + accel_delta, 0, 127);
+                            super_focus_mode = SUPER_FOCUS_WAVE;
+                            active_popup = POPUP_NONE;
+                            popup_until = 0;
                         }
                         break;
                     case 4:
                         if (pwm_wav == 0 && pwm_depth > 0) {
-                            pwm_rate = clamp_val(pwm_rate + delta * 2, 0, 127);
-                            trigger_popup(POPUP_PWM, "PW LFO RATE", get_pwm_mode_sub(1), pwm_rate);
+                            pwm_rate = clamp_val(pwm_rate + accel_delta, 0, 127);
+                            super_focus_mode = SUPER_FOCUS_WAVE;
+                            active_popup = POPUP_NONE;
+                            popup_until = 0;
                         }
+                        break;
+                    case 5:
+                        pwm_phase_mode = clamp_val(pwm_phase_mode + delta, 0, 4);
+                        super_focus_mode = SUPER_FOCUS_WAVE;
+                        active_popup = POPUP_NONE;
+                        popup_until = 0;
+                        break;
+                }
+            } else if (engine_tab == 2) { /* Tab 3: VOICE & PERFORMANCE */
+                switch (encoder_idx) {
+                    case 2:
+                    case 3:
+                        legato = clamp_val(legato + delta, 0, 1);
+                        active_popup = POPUP_NONE;
+                        popup_until = 0;
+                        break;
+                    case 4:
+                    case 5:
+                        paraphonic_mode = clamp_val(paraphonic_mode + delta, 0, 1);
+                        audio_all_notes_off();
+                        active_popup = POPUP_NONE;
+                        popup_until = 0;
                         break;
                 }
             }
-        } else if (engineMode == 2) { /* 4-OP FM */
+        } else if (engineMode == 2) { /* FM BASIC */
             if (engine_tab == 0) {
                 switch (encoder_idx) {
                     case 2:
-                        fm_template = clamp_val(fm_template + delta, 0, 5);
+                        fm_index = clamp_val(fm_index + accel_delta, 0, 127);
                         break;
                     case 3:
-                        fm_index = clamp_val(fm_index + delta * 2, 0, 127);
+                        fm_envdep = step_signed_bipolar(fm_envdep, accel_delta, -63, 63);
                         break;
                     case 4:
-                        fm_envdep = clamp_val(fm_envdep + delta * 2, -63, 63);
+                        fm_feedback = clamp_val(fm_feedback + accel_delta, 0, 127);
                         break;
                     case 5:
-                        fm_feedback = clamp_val(fm_feedback + delta * 2, 0, 127);
+                        fm_ratio = step_signed_bipolar(fm_ratio, accel_delta, -63, 63);
                         break;
                 }
             } else if (engine_tab == 1) {
                 switch (encoder_idx) {
                     case 2:
-                        fm_ratio = clamp_val(fm_ratio + delta * 2, -63, 63);
+                        if (!fm_voice_glide_focus) {
+                            fm_voice_glide_focus = true;
+                        } else {
+                            portamento = clamp_val(portamento + accel_delta, 0, 127);
+                        }
+                        active_popup = POPUP_NONE;
+                        popup_until = 0;
                         break;
                     case 3:
-                        portamento = clamp_val(portamento + delta * 2, 0, 127);
+                        fm_voice_glide_focus = false;
+                        legato = clamp_val(legato + delta, 0, 1);
+                        active_popup = POPUP_NONE;
+                        popup_until = 0;
+                        break;
+                    case 4:
+                    case 5:
+                        fm_voice_glide_focus = false;
+                        paraphonic_mode = clamp_val(paraphonic_mode + delta, 0, 1);
+                        audio_all_notes_off();
+                        active_popup = POPUP_NONE;
+                        popup_until = 0;
                         break;
                 }
             }
@@ -1161,13 +1619,13 @@ void bpsynth_ui_encoder(unsigned encoder_idx, int delta) {
         if (filter_tab == 0) {
             switch (encoder_idx) {
                 case 2: /* Knob 1: Cutoff */
-                    flt_cutoff = clamp_val((int)flt_cutoff + delta * 2, 0, 127);
+                    flt_cutoff = clamp_val((int)flt_cutoff + accel_delta, 0, 127);
                     break;
                 case 3: /* Knob 2: Resonance */
-                    flt_reso = clamp_val((int)flt_reso + delta * 2, 0, 127);
+                    flt_reso = clamp_val((int)flt_reso + accel_delta, 0, 127);
                     break;
                 case 4: /* Knob 3: EG Depth */
-                    flt_eg_depth = step_signed_bipolar(flt_eg_depth, delta, -63, 63);
+                    flt_eg_depth = step_signed_bipolar(flt_eg_depth, accel_delta, -63, 63);
                     break;
                 case 5: /* Knob 4: Filter Link (Toggle 0/1) */
                     flt_link = clamp_val(flt_link + delta, 0, 1);
@@ -1177,10 +1635,10 @@ void bpsynth_ui_encoder(unsigned encoder_idx, int delta) {
         } else if (filter_tab == 1) {
             switch (encoder_idx) {
                 case 2: /* Knob 1: Cutoff 2 (or Spread if linked) */
-                    flt2_cutoff = clamp_val((int)flt2_cutoff + delta * 2, 0, 127);
+                    flt2_cutoff = clamp_val((int)flt2_cutoff + accel_delta, 0, 127);
                     break;
                 case 3: /* Knob 2: Resonance 2 */
-                    flt2_reso = clamp_val((int)flt2_reso + delta * 2, 0, 127);
+                    flt2_reso = clamp_val((int)flt2_reso + accel_delta, 0, 127);
                     break;
                 case 4: /* Knob 3: Filter 2 Type (0=OFF, 1=LP12, 2=HP12, 3=BP12, 4=NOTCH) */
                     flt2_type = clamp_val(flt2_type + delta, 0, 4);
@@ -1194,14 +1652,14 @@ void bpsynth_ui_encoder(unsigned encoder_idx, int delta) {
         } else if (filter_tab == 2) {
             switch (encoder_idx) {
                 case 2: /* Knob 1: Drive Amount */
-                    drive_amt = clamp_val((int)drive_amt + delta * 2, 0, 127);
+                    drive_amt = clamp_val((int)drive_amt + accel_delta, 0, 127);
                     break;
                 case 3: /* Knob 2: Drive Curve (0=OFF, 1=TANH, 2=DIODE, 3=SINE, 4=MOOG FB) */
                     drive_curve = clamp_val(drive_curve + delta, 0, 4);
                     trigger_popup(POPUP_NONE, drive_curves[drive_curve], "DRIVE CURVE", drive_curve);
                     break;
                 case 4: /* Knob 3: Filter FM Depth (0..127) */
-                    flt_fm_amt = clamp_val((int)flt_fm_amt + delta * 2, 0, 127);
+                    flt_fm_amt = clamp_val((int)flt_fm_amt + accel_delta, 0, 127);
                     break;
                 case 5: /* Knob 4: Filter FM Source */
                     flt_fm_src = clamp_val(flt_fm_src + delta, 0, 3);
@@ -1214,32 +1672,32 @@ void bpsynth_ui_encoder(unsigned encoder_idx, int delta) {
                     key_trk_sw = (delta > 0) ? 1 : 0;
                     break;
                 case 3: /* Knob 2: Depth (0..127) */
-                    key_trk_dep = clamp_val((int)key_trk_dep + delta * 2, 0, 127);
+                    key_trk_dep = clamp_val((int)key_trk_dep + accel_delta, 0, 127);
                     break;
                 case 4: /* Knob 3: Curve (-64..0..+64) */
                     {
                         int cur_curve = (int)key_trk_exp - 64;
-                        cur_curve = step_signed_bipolar(cur_curve, delta, -64, 64);
+                        cur_curve = step_signed_bipolar(cur_curve, accel_delta, -64, 64);
                         key_trk_exp = cur_curve + 64;
                     }
                     break;
                 case 5: /* Knob 4: Cutoff (0..127) */
-                    flt_cutoff = clamp_val((int)flt_cutoff + delta * 2, 0, 127);
+                    flt_cutoff = clamp_val((int)flt_cutoff + accel_delta, 0, 127);
                     break;
             }
         } else if (filter_tab == 4) {
             switch (encoder_idx) {
                 case 2: /* Knob 1: Attack */
-                    flt_atk = clamp_val((int)flt_atk + delta * 2, 0, 127);
+                    flt_atk = clamp_val((int)flt_atk + accel_delta, 0, 127);
                     break;
                 case 3: /* Knob 2: Decay */
-                    flt_dec = clamp_val((int)flt_dec + delta * 2, 0, 127);
+                    flt_dec = clamp_val((int)flt_dec + accel_delta, 0, 127);
                     break;
                 case 4: /* Knob 3: Sustain */
-                    flt_sus = clamp_val((int)flt_sus + delta * 2, 0, 127);
+                    flt_sus = clamp_val((int)flt_sus + accel_delta, 0, 127);
                     break;
                 case 5: /* Knob 4: Release */
-                    flt_rel = clamp_val((int)flt_rel + delta * 2, 0, 127);
+                    flt_rel = clamp_val((int)flt_rel + accel_delta, 0, 127);
                     break;
             }
         }
@@ -1249,24 +1707,27 @@ void bpsynth_ui_encoder(unsigned encoder_idx, int delta) {
     if (current_page == BPSYNTH_PAGE_ENV) {
         if (env_tab == 0) { /* AMP EG */
             switch (encoder_idx) {
-                case 2: amp_atk = clamp_val((int)amp_atk + delta * 2, 0, 127); break;
-                case 3: amp_dec = clamp_val((int)amp_dec + delta * 2, 0, 127); break;
-                case 4: amp_sus = clamp_val((int)amp_sus + delta * 2, 0, 127); break;
-                case 5: amp_rel = clamp_val((int)amp_rel + delta * 2, 0, 127); break;
+                case 2: amp_atk = clamp_val((int)amp_atk + accel_delta, 0, 127); break;
+                case 3: amp_dec = clamp_val((int)amp_dec + accel_delta, 0, 127); break;
+                case 4: amp_sus = clamp_val((int)amp_sus + accel_delta, 0, 127); break;
+                case 5: amp_rel = clamp_val((int)amp_rel + accel_delta, 0, 127); break;
             }
         } else if (env_tab == 1) { /* FILTER EG */
             switch (encoder_idx) {
-                case 2: flt_atk = clamp_val((int)flt_atk + delta * 2, 0, 127); break;
-                case 3: flt_dec = clamp_val((int)flt_dec + delta * 2, 0, 127); break;
-                case 4: flt_sus = clamp_val((int)flt_sus + delta * 2, 0, 127); break;
-                case 5: flt_rel = clamp_val((int)flt_rel + delta * 2, 0, 127); break;
+                case 2: flt_atk = clamp_val((int)flt_atk + accel_delta, 0, 127); break;
+                case 3: flt_dec = clamp_val((int)flt_dec + accel_delta, 0, 127); break;
+                case 4: flt_sus = clamp_val((int)flt_sus + accel_delta, 0, 127); break;
+                case 5: flt_rel = clamp_val((int)flt_rel + accel_delta, 0, 127); break;
             }
         } else if (env_tab == 2) { /* PITCH EG */
             switch (encoder_idx) {
-                case 2: pitch_atk = clamp_val((int)pitch_atk + delta * 2, 0, 127); break;
-                case 3: pitch_dec = clamp_val((int)pitch_dec + delta * 2, 0, 127); break;
-                case 4: pitch_sus = clamp_val((int)pitch_sus + delta * 2, 0, 127); break;
-                case 5: pitch_pdp = step_signed_bipolar(pitch_pdp, delta, -63, 63); break;
+                case 2: pitch_atk = clamp_val((int)pitch_atk + accel_delta, 0, 127); break;
+                case 3: pitch_dec = clamp_val((int)pitch_dec + accel_delta, 0, 127); break;
+                case 4: pitch_sus = clamp_val((int)pitch_sus + accel_delta, 0, 127); break;
+                case 5:
+                    pitch_pdp = step_signed_bipolar(pitch_pdp, accel_delta, -63, 63);
+                    mono_pdp = pitch_pdp;
+                    break;
             }
         }
         return;
@@ -1274,49 +1735,49 @@ void bpsynth_ui_encoder(unsigned encoder_idx, int delta) {
 
     if (current_page == BPSYNTH_PAGE_LFO) {
         if (lfo_subtab == 0) { /* Subtab A: CORE */
-            if (lfo_tab == 0) {
-                switch (encoder_idx) {
-                    case 2: flt_lfo_wave  = clamp_val(flt_lfo_wave + delta, 0, 5); break;
-                    case 3: flt_lfo_speed = clamp_val((int)flt_lfo_speed + delta * 2, 0, 127); break;
-                    case 4: flt_lfo_depth = clamp_val((int)flt_lfo_depth + delta * 2, 0, 127); break;
-                    case 5: flt_cutoff    = clamp_val((int)flt_cutoff + delta * 2, 0, 127); break;
-                }
-            } else if (lfo_tab == 1) {
-                switch (encoder_idx) {
-                    case 2: amp_lfo_wave  = clamp_val(amp_lfo_wave + delta, 0, 5); break;
-                    case 3: amp_lfo_rate  = clamp_val((int)amp_lfo_rate + delta * 2, 0, 127); break;
-                    case 4: amp_lfo_depth = clamp_val((int)amp_lfo_depth + delta * 2, 0, 127); break;
-                    case 5: amp_volume    = clamp_val((int)amp_volume + delta * 2, 0, 127); break;
-                }
-            } else if (lfo_tab == 2) {
+            if (lfo_tab == 0) { /* VIBRATO */
                 switch (encoder_idx) {
                     case 2: vibr_wave        = clamp_val(vibr_wave + delta, 0, 5); break;
-                    case 3: vibr_speed       = clamp_val((int)vibr_speed + delta * 2, 0, 127); break;
-                    case 4: vibr_depth       = clamp_val((int)vibr_depth + delta * 2, 0, 127); break;
+                    case 3: vibr_speed       = clamp_val((int)vibr_speed + accel_delta, 0, 127); break;
+                    case 4: vibr_depth       = clamp_val((int)vibr_depth + accel_delta, 0, 127); break;
                     case 5: pitch_bend_range = clamp_val(pitch_bend_range + delta, 1, 24); break;
+                }
+            } else if (lfo_tab == 1) { /* TREMOLO */
+                switch (encoder_idx) {
+                    case 2: amp_lfo_wave  = clamp_val(amp_lfo_wave + delta, 0, 5); break;
+                    case 3: amp_lfo_rate  = clamp_val((int)amp_lfo_rate + accel_delta, 0, 127); break;
+                    case 4: amp_lfo_depth = clamp_val((int)amp_lfo_depth + accel_delta, 0, 127); break;
+                    case 5: amp_volume    = clamp_val((int)amp_volume + accel_delta, 0, 127); break;
+                }
+            } else if (lfo_tab == 2) { /* FILTER LFO */
+                switch (encoder_idx) {
+                    case 2: flt_lfo_wave  = clamp_val(flt_lfo_wave + delta, 0, 5); break;
+                    case 3: flt_lfo_speed = clamp_val((int)flt_lfo_speed + accel_delta, 0, 127); break;
+                    case 4: flt_lfo_depth = clamp_val((int)flt_lfo_depth + accel_delta, 0, 127); break;
+                    case 5: flt_cutoff    = clamp_val((int)flt_cutoff + accel_delta, 0, 127); break;
                 }
             }
         } else { /* Subtab B: ASR ENV */
-            if (lfo_tab == 0) {
+            if (lfo_tab == 0) { /* VIBRATO */
                 switch (encoder_idx) {
-                    case 2: flt_lfo_atk = clamp_val((int)flt_lfo_atk + delta * 2, 0, 127); break;
-                    case 3: flt_lfo_sus = clamp_val((int)flt_lfo_sus + delta * 2, 0, 127); break;
-                    case 4: flt_lfo_rel = clamp_val((int)flt_lfo_rel + delta * 2, 0, 127); break;
-                    case 5: flt_lfo_des = clamp_val((int)flt_lfo_des + delta, 0, 2); break;
+                    case 2: vibr_atk = clamp_val((int)vibr_atk + accel_delta, 0, 127); break;
+                    case 3: vibr_sus = clamp_val((int)vibr_sus + accel_delta, 0, 127); break;
+                    case 4: vibr_rel = clamp_val((int)vibr_rel + accel_delta, 0, 127); break;
+                    case 5: vibr_des = clamp_val((int)vibr_des + delta, 0, 2); break;
                 }
-            } else if (lfo_tab == 1) {
+            } else if (lfo_tab == 1) { /* TREMOLO */
                 switch (encoder_idx) {
-                    case 2: trem_atk = clamp_val((int)trem_atk + delta * 2, 0, 127); break;
-                    case 3: trem_sus = clamp_val((int)trem_sus + delta * 2, 0, 127); break;
-                    case 4: trem_rel = clamp_val((int)trem_rel + delta * 2, 0, 127); break;
+                    case 2: trem_atk = clamp_val((int)trem_atk + accel_delta, 0, 127); break;
+                    case 3: trem_sus = clamp_val((int)trem_sus + accel_delta, 0, 127); break;
+                    case 4: trem_rel = clamp_val((int)trem_rel + accel_delta, 0, 127); break;
                     case 5: trem_des = clamp_val((int)trem_des + delta, 0, 2); break;
                 }
-            } else if (lfo_tab == 2) {
+            } else if (lfo_tab == 2) { /* FILTER LFO */
                 switch (encoder_idx) {
-                    case 2: vibr_atk = clamp_val((int)vibr_atk + delta * 2, 0, 127); break;
-                    case 3: vibr_sus = clamp_val((int)vibr_sus + delta * 2, 0, 127); break;
-                    case 4: vibr_rel = clamp_val((int)vibr_rel + delta * 2, 0, 127); break;
-                    case 5: vibr_des = clamp_val((int)vibr_des + delta, 0, 2); break;
+                    case 2: flt_lfo_atk = clamp_val((int)flt_lfo_atk + accel_delta, 0, 127); break;
+                    case 3: flt_lfo_sus = clamp_val((int)flt_lfo_sus + accel_delta, 0, 127); break;
+                    case 4: flt_lfo_rel = clamp_val((int)flt_lfo_rel + accel_delta, 0, 127); break;
+                    case 5: flt_lfo_des = clamp_val((int)flt_lfo_des + delta, 0, 2); break;
                 }
             }
         }
@@ -1326,98 +1787,52 @@ void bpsynth_ui_encoder(unsigned encoder_idx, int delta) {
     if (current_page == BPSYNTH_PAGE_FX) {
         if (fx_tab == 0) { /* 1.DELAY */
             switch (encoder_idx) {
-                case 2: /* Knob 1 -> Mode */
-                    DelayMode_LCD = clamp_val((int)DelayMode_LCD + delta, 0, 5);
-                    trigger_popup(POPUP_SLIDER, "DELAY MODE", delay_mode_names[DelayMode_LCD % 6], DelayMode_LCD * 25);
-                    break;
-                case 3: /* Knob 2 -> Time */
-                    DelayTime_LCD = clamp_val((int)DelayTime_LCD + delta * 2, 0, 127);
-                    trigger_popup(POPUP_SLIDER, "DELAY TIME", "", DelayTime_LCD);
-                    break;
-                case 4: /* Knob 3 -> Feedback */
-                    DelayFb_LCD = clamp_val((int)DelayFb_LCD + delta * 2, 0, 127);
-                    trigger_popup(POPUP_SLIDER, "DELAY FEEDBACK", "", DelayFb_LCD);
-                    break;
-                case 5: /* Knob 4 -> Dedicated XPAND / WOW */
-                    if (DelayMode_LCD < 3) {
-                        DelayXpand_LCD = clamp_val((int)DelayXpand_LCD + delta * 2, 0, 127);
-                        trigger_popup(POPUP_SLIDER, "DELAY XPAND", "", DelayXpand_LCD);
-                    } else {
-                        DelayWow_LCD = clamp_val((int)DelayWow_LCD + delta * 2, 0, 127);
-                        trigger_popup(POPUP_SLIDER, "DELAY WOW/FLUTTER", "", DelayWow_LCD);
-                    }
+                case 2: DelayMode_LCD = clamp_val((int)DelayMode_LCD + delta, 0, 5); break;
+                case 3: DelayTime_LCD = clamp_val((int)DelayTime_LCD + accel_delta, 0, 127); break;
+                case 4: DelayFb_LCD   = clamp_val((int)DelayFb_LCD + accel_delta, 0, 127); break;
+                case 5:
+                    if (DelayMode_LCD < 3) DelayXpand_LCD = clamp_val((int)DelayXpand_LCD + accel_delta, 0, 127);
+                    else DelayWow_LCD = clamp_val((int)DelayWow_LCD + accel_delta, 0, 127);
                     break;
             }
         } else if (fx_tab == 1) { /* 2.REVERB */
             switch (encoder_idx) {
-                case 2: /* Knob 1 -> Mode */
-                    ReverbMode_LCD = clamp_val((int)ReverbMode_LCD + delta, 0, 5);
-                    trigger_popup(POPUP_SLIDER, "REVERB MODE", reverb_mode_names[ReverbMode_LCD % 6], ReverbMode_LCD * 25);
-                    break;
-                case 3: /* Knob 2 -> Decay */
-                    ReverbDecay_LCD = clamp_val((int)ReverbDecay_LCD + delta * 2, 0, 127);
-                    trigger_popup(POPUP_SLIDER, "REVERB DECAY", "", ReverbDecay_LCD);
-                    break;
-                case 4: /* Knob 3 -> Damp */
-                    ReverbDamp_LCD = clamp_val((int)ReverbDamp_LCD + delta * 2, 0, 127);
-                    trigger_popup(POPUP_SLIDER, "REVERB DAMP", "", ReverbDamp_LCD);
-                    break;
-                case 5: /* Knob 4 -> Mode cycle or predelay info */
-                    break;
+                case 2: ReverbMode_LCD  = clamp_val((int)ReverbMode_LCD + delta, 0, 5); break;
+                case 3: ReverbDecay_LCD = clamp_val((int)ReverbDecay_LCD + accel_delta, 0, 127); break;
+                case 4: ReverbDamp_LCD  = clamp_val((int)ReverbDamp_LCD + accel_delta, 0, 127); break;
+                case 5: ReverbMix_LCD   = clamp_val((int)ReverbMix_LCD + accel_delta, 0, 127); break;
             }
         } else if (fx_tab == 2) { /* 3.CHORUS */
             switch (encoder_idx) {
-                case 2: /* Knob 1 -> Rate */
-                    ChorusRate_LCD = clamp_val((int)ChorusRate_LCD + delta * 2, 0, 127);
-                    trigger_popup(POPUP_SLIDER, "CHORUS RATE", "", ChorusRate_LCD);
-                    break;
-                case 3: /* Knob 2 -> Depth */
-                    ChorusDepth_LCD = clamp_val((int)ChorusDepth_LCD + delta * 2, 0, 127);
-                    trigger_popup(POPUP_SLIDER, "CHORUS DEPTH", "", ChorusDepth_LCD);
-                    break;
+                case 2: ChorusRate_LCD  = clamp_val((int)ChorusRate_LCD + accel_delta, 0, 127); break;
+                case 3: ChorusDepth_LCD = clamp_val((int)ChorusDepth_LCD + accel_delta, 0, 127); break;
                 case 4:
-                case 5:
-                    break;
+                case 5: ChorusMix_LCD   = clamp_val((int)ChorusMix_LCD + accel_delta, 0, 127); break;
             }
         } else if (fx_tab == 3) { /* 4.PHASER */
             switch (encoder_idx) {
-                case 2: /* Knob 1 -> Stages */
-                    PhaserStages_LCD = clamp_val((int)PhaserStages_LCD + delta, 0, 2);
-                    trigger_popup(POPUP_SLIDER, "PHASER STAGES", phaser_stage_names[PhaserStages_LCD % 3], PhaserStages_LCD * 63);
-                    break;
-                case 3: /* Knob 2 -> Rate */
-                    PhaserRate_LCD = clamp_val((int)PhaserRate_LCD + delta * 2, 0, 127);
-                    trigger_popup(POPUP_SLIDER, "PHASER RATE", "", PhaserRate_LCD);
-                    break;
-                case 4: /* Knob 3 -> Depth */
-                    PhaserDepth_LCD = clamp_val((int)PhaserDepth_LCD + delta * 2, 0, 127);
-                    trigger_popup(POPUP_SLIDER, "PHASER DEPTH", "", PhaserDepth_LCD);
-                    break;
-                case 5: /* Knob 4 -> Feedback */
-                    PhaserFb_LCD = clamp_val((int)PhaserFb_LCD + delta * 2, 0, 127);
-                    trigger_popup(POPUP_SLIDER, "PHASER FEEDBACK", "", PhaserFb_LCD);
-                    break;
+                case 2: PhaserStages_LCD = clamp_val((int)PhaserStages_LCD + delta, 0, 2); break;
+                case 3: PhaserRate_LCD   = clamp_val((int)PhaserRate_LCD + accel_delta, 0, 127); break;
+                case 4: PhaserDepth_LCD  = clamp_val((int)PhaserDepth_LCD + accel_delta, 0, 127); break;
+                case 5: PhaserFb_LCD     = clamp_val((int)PhaserFb_LCD + accel_delta, 0, 127); break;
             }
         } else if (fx_tab == 4) { /* 5.RINGMOD */
             switch (encoder_idx) {
-                case 2: /* Knob 1 -> Frequency */
-                    RingModFreq_LCD = clamp_val((int)RingModFreq_LCD + delta * 2, 0, 127);
-                    trigger_popup(POPUP_SLIDER, "RINGMOD FREQ", "", RingModFreq_LCD);
-                    break;
-                case 3: /* Knob 2 -> Pitch EG Depth */
-                    RingModDepth_LCD = clamp_val((int)RingModDepth_LCD + delta * 2, 0, 127);
-                    trigger_popup(POPUP_SLIDER, "RINGMOD P-EG DP", "", RingModDepth_LCD);
-                    break;
-                case 4: /* Knob 3 -> LFO Depth */
-                    RingModLfo_LCD = clamp_val((int)RingModLfo_LCD + delta * 2, 0, 127);
-                    trigger_popup(POPUP_SLIDER, "RINGMOD LFO DP", "", RingModLfo_LCD);
-                    break;
-                case 5: /* Knob 4 -> KeyTrack (ON/OFF) */
-                    RingModTrk_LCD = (delta > 0) ? 1 : 0;
-                    trigger_popup(POPUP_NONE, RingModTrk_LCD ? "KEY TRACK: ON" : "KEY TRACK: OFF", "", RingModTrk_LCD);
-                    break;
+                case 2: RingModFreq_LCD  = clamp_val((int)RingModFreq_LCD + accel_delta, 0, 127); break;
+                case 3: RingModDepth_LCD = clamp_val((int)RingModDepth_LCD + accel_delta, 0, 127); break;
+                case 4: RingModLfo_LCD   = clamp_val((int)RingModLfo_LCD + accel_delta, 0, 127); break;
+                case 5: RingModTrk_LCD   = (delta > 0) ? 1 : 0; break;
+            }
+        } else if (fx_tab == 5) { /* 6.PANNER */
+            switch (encoder_idx) {
+                case 2: PanMode_LCD   = (uint8_t)clamp_val((int)PanMode_LCD + delta, 0, 15); break;
+                case 3: PanRate_LCD   = clamp_val((int)PanRate_LCD + accel_delta, 0, 127); break;
+                case 4: PanCenter_LCD = clamp_val((int)PanCenter_LCD + accel_delta, 0, 127); break;
+                case 5: PanEnv_LCD    = (uint8_t)clamp_val((int)PanEnv_LCD + delta, 0, 3); break;
             }
         }
+        active_popup = POPUP_NONE;
+        popup_until = 0;
         return;
     }
 
@@ -1553,7 +1968,7 @@ void bpsynth_ui_encoder(unsigned encoder_idx, int delta) {
         } else if (seq_tab == 2) { /* 3.GROOVE TAB */
             switch (encoder_idx) {
                 case 2: { /* Knob 1 -> TEMPO */
-                    ArpTempo_LCD = (uint8_t)clamp_val((int)ArpTempo_LCD + delta * 2, 0, 127);
+                    ArpTempo_LCD = (uint8_t)clamp_val((int)ArpTempo_LCD + accel_delta, 0, 127);
                     uint16_t bpm = 40 + ((uint16_t)ArpTempo_LCD * 200) / 127;
                     char bbuf[16];
                     snprintf(bbuf, sizeof(bbuf), "%d BPM", bpm);
@@ -1561,16 +1976,19 @@ void bpsynth_ui_encoder(unsigned encoder_idx, int delta) {
                     break;
                 }
                 case 3: { /* Knob 2 -> SWING */
-                    seq_swing = (uint8_t)clamp_val((int)seq_swing + delta * 2, 0, 50);
+                    seq_swing = (uint8_t)clamp_val((int)seq_swing + accel_delta, 0, 50);
                     char swbuf[16];
                     snprintf(swbuf, sizeof(swbuf), "%d%%", 50 + seq_swing / 2);
                     trigger_popup(POPUP_SLIDER, "SWING", swbuf, seq_swing * 2);
                     break;
                 }
                 case 4: { /* Knob 3 -> BEAT LOOP */
-                    seq_beat_loop = (uint8_t)clamp_val((int)seq_beat_loop + delta, 0, SEQ_BL_COUNT - 1);
+                    int cur_bl = (seq_beat_loop < SEQ_BL_COUNT) ? (int)seq_beat_loop : 0;
+                    seq_beat_loop = (uint8_t)clamp_val(cur_bl + delta, 0, SEQ_BL_COUNT - 1);
                     seq_rebuild_step_pool();
-                    trigger_popup(POPUP_SLIDER, "BEAT LOOP", seq_beat_loop_names[seq_beat_loop], seq_beat_loop * 9);
+                    char bl_buf[24];
+                    seq_format_beat_loop_name(seq_beat_loop, bl_buf, sizeof(bl_buf));
+                    trigger_popup(POPUP_SLIDER, "BEAT LOOP", bl_buf, seq_beat_loop * 9);
                     break;
                 }
                 case 5: { /* Knob 4 -> TEMPLATE / CLEAR */
@@ -1645,12 +2063,12 @@ void bpsynth_ui_encoder(unsigned encoder_idx, int delta) {
                     break;
                 }
                 case 3: { /* Knob 2 -> SLEW */
-                    gaterSlew_LCD = (uint8_t)clamp_val((int)gaterSlew_LCD + delta * 2, 0, 127);
+                    gaterSlew_LCD = (uint8_t)clamp_val((int)gaterSlew_LCD + accel_delta, 0, 127);
                     trigger_popup(POPUP_SLIDER, "SLEW", "", gaterSlew_LCD);
                     break;
                 }
                 case 4: { /* Knob 3 -> DEPTH */
-                    gaterDepth_LCD = (uint8_t)clamp_val((int)gaterDepth_LCD + delta * 2, 0, 127);
+                    gaterDepth_LCD = (uint8_t)clamp_val((int)gaterDepth_LCD + accel_delta, 0, 127);
                     trigger_popup(POPUP_SLIDER, "DEPTH", "", gaterDepth_LCD);
                     break;
                 }
@@ -1666,6 +2084,344 @@ void bpsynth_ui_encoder(unsigned encoder_idx, int delta) {
         }
         return;
     }
+}
+
+static uint16_t blend565(uint16_t bg, uint16_t fg, float alpha) {
+    if (alpha <= 0.0f) return bg;
+    if (alpha >= 1.0f) return fg;
+    int a = (int)(alpha * 255.0f + 0.5f);
+    int inv = 255 - a;
+    int fg_r = (fg >> 11) & 0x1F, fg_g = (fg >> 5) & 0x3F, fg_b = fg & 0x1F;
+    int bg_r = (bg >> 11) & 0x1F, bg_g = (bg >> 5) & 0x3F, bg_b = bg & 0x1F;
+    int r = (fg_r * a + bg_r * inv + 127) / 255;
+    int g = (fg_g * a + bg_g * inv + 127) / 255;
+    int b = (fg_b * a + bg_b * inv + 127) / 255;
+    /* Prevent green/magenta tint on neutral grays due to 6-bit green vs 5-bit R/B */
+    if (fg_r == fg_b && bg_r == bg_b && (fg_g / 2 == fg_r) && (bg_g / 2 == bg_r)) {
+        g = (r << 1);
+    }
+    return (uint16_t)((r << 11) | (g << 5) | b);
+}
+
+static unsigned aa_text_width(const AAFont *f, const char *s) {
+    unsigned w = 0;
+    while (s && *s) {
+        unsigned char c = (unsigned char)*s++;
+        if (c < 32 || c > 126) c = '?';
+        w += f->glyphs[c - 32].adv;
+    }
+    return w;
+}
+
+static void draw_text_aa_impl(unsigned x, unsigned y, const char *s, const AAFont *f,
+                              uint16_t fg, unsigned grad_y, unsigned grad_h,
+                              uint16_t top_col, uint16_t mid_col, uint16_t bot_col) {
+    if (!ui_band_overlaps(y, f->height)) return;
+    int cx = (int)x;
+    while (s && *s) {
+        unsigned char c = (unsigned char)*s++;
+        if (c < 32 || c > 126) c = '?';
+        const AAGlyph *g = &f->glyphs[c - 32];
+        const uint8_t *p = &f->data[g->offset];
+        unsigned idx = 0;
+        for (unsigned row = 0; row < g->h; row++) {
+            unsigned py = y + row;
+            if (py >= 240U) { idx += g->w; continue; }
+            uint16_t row_bg = mid_col;
+            if (grad_h > 1U && py >= grad_y && py < grad_y + grad_h) {
+                float ty = (float)(py - grad_y) / (float)(grad_h - 1U);
+                row_bg = (ty < 0.5f)
+                    ? blend565(top_col, mid_col, ty * 2.0f)
+                    : blend565(mid_col, bot_col, (ty - 0.5f) * 2.0f);
+            }
+            for (unsigned col = 0; col < g->w; col++) {
+                uint8_t byte = p[idx >> 1];
+                uint8_t q = (idx & 1U) ? (byte & 0x0FU) : (byte >> 4);
+                idx++;
+                if (q <= 1U) continue;
+                int px = cx + (int)col;
+                if (px < 0 || px >= 240) continue;
+                uint16_t col565 = (q >= 12U) ? fg : blend565(row_bg, fg, (float)q / 15.0f);
+                draw_fill((unsigned)px, py, 1, 1, col565);
+            }
+        }
+        cx += (int)g->adv;
+    }
+}
+
+static void draw_text_aa(unsigned x, unsigned y, const char *s, const AAFont *f, uint16_t fg, uint16_t bg) {
+    draw_text_aa_impl(x, y, s, f, fg, 0, 0, bg, bg, bg);
+}
+
+static void draw_pill_tab_ex(unsigned x, unsigned y, unsigned w, unsigned h,
+                             const char *label, bool active, bool on_outline, uint16_t accent_col) {
+    if (!ui_band_overlaps(y, h)) return;
+    uint16_t top_col = active ? blend565(accent_col, 0xFFFF, 0.22f) : 0x0841;
+    uint16_t mid_col = active ? accent_col : 0x0841;
+    uint16_t bot_col = active ? blend565(0x0000, accent_col, 0.25f) : 0x0841;
+    uint16_t border  = active ? blend565(accent_col, 0xFFFF, 0.55f) : (on_outline ? accent_col : 0x2104);
+    uint16_t txt     = active ? 0x0000 : blend565(accent_col, 0xFFFF, on_outline ? 0.38f : 0.30f);
+
+    float rad = (float)h * 0.5f;
+    float cx_l = (float)x + rad - 0.5f;
+    float cx_r = (float)(x + w) - rad - 0.5f;
+    float cy_m = (float)y + rad - 0.5f;
+    float border_w = active ? 1.5f : (on_outline ? 1.1f : 0.8f);
+
+    unsigned py_start = (y > ui_clip_top) ? y : ui_clip_top;
+    unsigned py_end   = (y + h < ui_clip_bot) ? (y + h) : ui_clip_bot;
+    unsigned ix_l = (unsigned)ceilf(cx_l);
+    unsigned ix_r = (unsigned)floorf(cx_r);
+    if (ix_l < x) ix_l = x;
+    if (ix_r >= x + w) ix_r = x + w - 1U;
+
+    for (unsigned py = py_start; py < py_end; py++) {
+        float ty = (h > 1U) ? ((float)(py - y) / (float)(h - 1U)) : 0.0f;
+        uint16_t row_fill = (ty < 0.5f)
+            ? blend565(top_col, mid_col, ty * 2.0f)
+            : blend565(mid_col, bot_col, (ty - 0.5f) * 2.0f);
+
+        float dy = (float)py - cy_m;
+        float abs_dy = fabsf(dy);
+        float bcov_mid = abs_dy - (rad - border_w) + 0.5f;
+        if (ix_r >= ix_l && bcov_mid <= 0.0f && (rad - abs_dy + 0.5f) >= 1.0f) {
+            draw_fill(ix_l, py, ix_r - ix_l + 1U, 1U, row_fill);
+        } else if (ix_r >= ix_l) {
+            float cov_mid = rad - abs_dy + 0.5f;
+            if (cov_mid > 0.0f) {
+                if (cov_mid > 1.0f) cov_mid = 1.0f;
+                uint16_t px_col = (bcov_mid <= 0.0f) ? row_fill
+                                : (bcov_mid >= 1.0f) ? border
+                                : blend565(row_fill, border, bcov_mid);
+                draw_fill(ix_l, py, ix_r - ix_l + 1U, 1U, blend565(0x0000, px_col, cov_mid));
+            }
+        }
+
+        for (unsigned px = x; px < x + w; px++) {
+            if (px >= ix_l && px <= ix_r) {
+                px = ix_r;
+                continue;
+            }
+            float dx = ((float)px < cx_l) ? (cx_l - (float)px) : ((float)px - cx_r);
+            float d = sqrtf(dx * dx + dy * dy);
+            float cov = rad - d + 0.5f;
+            if (cov <= 0.0f) continue;
+            if (cov > 1.0f) cov = 1.0f;
+
+            float bcov = d - (rad - border_w) + 0.5f;
+            uint16_t px_col = (bcov <= 0.0f) ? row_fill
+                            : (bcov >= 1.0f) ? border
+                            : blend565(row_fill, border, bcov);
+            draw_fill(px, py, 1, 1, blend565(0x0000, px_col, cov));
+        }
+    }
+
+    const AAFont *pf = (w < 54U) ? &font_sg_14 : &font_sg_16;
+    unsigned tw = aa_text_width(pf, label);
+    unsigned tx = (w > tw) ? (x + (w - tw) / 2U) : (x + 2U);
+    unsigned ty = (h > pf->height) ? (y + (h - pf->height) / 2U) : y;
+    if (ty >= y + 2U) ty -= 2U;
+    else ty = y;
+    draw_text_aa_impl(tx, ty, label, pf, txt, y, h, top_col, mid_col, bot_col);
+}
+
+static void draw_pill_tab(unsigned x, unsigned y, unsigned w, unsigned h,
+                          const char *label, bool active, uint16_t accent_col) {
+    draw_pill_tab_ex(x, y, w, h, label, active, false, accent_col);
+}
+
+static inline float ui_atan2f(float y, float x) {
+    float abs_y = fabsf(y) + 1e-10f;
+    float r, angle;
+    if (x >= 0.0f) {
+        r = (x - abs_y) / (x + abs_y);
+        angle = (0.1963f * r * r - 0.9817f) * r + 0.7853982f;
+    } else {
+        r = (x + abs_y) / (abs_y - x);
+        angle = (0.1963f * r * r - 0.9817f) * r + 2.3561945f;
+    }
+    return (y < 0.0f) ? -angle : angle;
+}
+
+static void draw_rotary_knob(unsigned cx, unsigned cy, unsigned r,
+                             int val, int min, int max,
+                             uint16_t accent_col, uint16_t track_col, uint16_t bg_col) {
+    int box = (int)r + 2;
+    unsigned box_y = (cy > (unsigned)box) ? (cy - (unsigned)box) : 0U;
+    if (!ui_band_overlaps(box_y, (unsigned)(box * 2 + 1))) return;
+
+    int span = max - min;
+    float norm = (span > 0) ? ((float)(val - min) / (float)span) : 0.0f;
+    if (norm < 0.0f) norm = 0.0f;
+    if (norm > 1.0f) norm = 1.0f;
+
+    /* 270 deg sweep: gap at bottom (+45 deg .. +135 deg) */
+    const float gap_min = 0.7853982f;  /* +45 deg */
+    const float gap_max = 2.3561945f;  /* +135 deg */
+    const float sweep   = 4.7123890f;  /* 270 deg */
+    float val_rad = gap_max + norm * sweep;
+    if (val_rad > 3.1415927f) val_rad -= 6.2831853f;
+
+    float r_out = (float)r;
+    float r_in  = r_out - 2.5f;
+    float r_cap = r_in - 3.0f;
+    float r_mid = (r_out + r_in) * 0.5f;
+    /* End-dot positions spaced ~1.5px inside the bottom gap from each ring end */
+    float d1x = sinf((gap_max - 0.16f) + 1.57079633f) * r_mid, d1y = sinf(gap_max - 0.16f) * r_mid;
+    float d2x = sinf((gap_min + 0.16f) + 1.57079633f) * r_mid, d2y = sinf(gap_min + 0.16f) * r_mid;
+    const float dot_r = 1.25f;
+
+    float pc = sinf(val_rad + 1.57079633f);
+    float ps = sinf(val_rad);
+    float p_len = r_cap - 1.0f;
+    float p_x2 = pc * p_len;
+    float p_y2 = ps * p_len;
+    float p_x1 = pc * 3.0f;
+    float p_y1 = ps * 3.0f;
+    float seg_dx = p_x2 - p_x1;
+    float seg_dy = p_y2 - p_y1;
+    float seg_len2 = seg_dx * seg_dx + seg_dy * seg_dy;
+
+    int dy_start = -box;
+    int dy_end   = box;
+    if ((int)cy + dy_start < (int)ui_clip_top) dy_start = (int)ui_clip_top - (int)cy;
+    if ((int)cy + dy_end   >= (int)ui_clip_bot) dy_end = (int)ui_clip_bot - 1 - (int)cy;
+    float max_r2 = (r_out + 1.0f) * (r_out + 1.0f);
+    float r_cap_in2  = (r_cap - 0.6f) * (r_cap - 0.6f);
+    float r_cap_out2 = (r_cap + 0.6f) * (r_cap + 0.6f);
+    float r_ring_in2 = (r_in - 0.6f) * (r_in - 0.6f);
+    float r_ring_out2 = (r_out + 0.6f) * (r_out + 0.6f);
+    float dot_out2 = (dot_r + 0.6f) * (dot_r + 0.6f);
+
+    for (int dy = dy_start; dy <= dy_end; dy++) {
+        int py = (int)cy + dy;
+        if (py < 0 || py >= 240) continue;
+        float cap_ty = ((float)dy + r_cap) / (2.0f * r_cap);
+        if (cap_ty < 0.0f) cap_ty = 0.0f;
+        if (cap_ty > 1.0f) cap_ty = 1.0f;
+        const uint16_t cap_top = 0x7BCF; /* Highlighted 0x5268 */
+        const uint16_t cap_mid = 0x5268;
+        const uint16_t cap_bot = 0x3186; /* Softer 3D shadow */
+        uint16_t cap_row_col = (cap_ty < 0.5f)
+            ? blend565(cap_top, cap_mid, cap_ty * 2.0f)
+            : blend565(cap_mid, cap_bot, (cap_ty - 0.5f) * 2.0f);
+        for (int dx = -box; dx <= box; dx++) {
+            int px = (int)cx + dx;
+            if (px < 0 || px >= 240) continue;
+
+            float fdx = (float)dx;
+            float fdy = (float)dy;
+            float d2 = fdx * fdx + fdy * fdy;
+            if (d2 > max_r2) continue;
+
+            uint16_t col = bg_col;
+            bool touched = false;
+
+            /* Inner knob cap with 3D vertical gradient */
+            if (d2 <= r_cap_out2) {
+                if (d2 <= r_cap_in2) {
+                    col = cap_row_col;
+                    touched = true;
+                } else {
+                    float cap_cov = r_cap - sqrtf(d2) + 0.5f;
+                    if (cap_cov > 1.0f) cap_cov = 1.0f;
+                    if (cap_cov > 0.0f) {
+                        col = blend565(bg_col, cap_row_col, cap_cov);
+                        touched = true;
+                    }
+                }
+                /* Anti-aliased pointer needle */
+                if (seg_len2 > 0.01f) {
+                    float u = ((fdx - p_x1) * seg_dx + (fdy - p_y1) * seg_dy) / seg_len2;
+                    if (u < 0.0f) u = 0.0f;
+                    if (u > 1.0f) u = 1.0f;
+                    float ndx = fdx - (p_x1 + u * seg_dx);
+                    float ndy = fdy - (p_y1 + u * seg_dy);
+                    float nd2 = ndx * ndx + ndy * ndy;
+                    if (nd2 < 1.5625f) {
+                        float ncov = 1.25f - sqrtf(nd2);
+                        if (ncov > 1.0f) ncov = 1.0f;
+                        col = blend565(col, 0xFFFF, ncov);
+                        touched = true;
+                    }
+                }
+            } else if (d2 >= r_ring_in2 && d2 <= r_ring_out2) {
+                /* 270 deg arc ring */
+                float d = sqrtf(d2);
+                float a = ui_atan2f(fdy, fdx);
+                if (a < gap_min || a > gap_max) {
+                    float c_out = r_out - d + 0.5f;
+                    float c_in  = d - r_in + 0.5f;
+                    float rcov = (c_out < c_in) ? c_out : c_in;
+                    if (rcov > 1.0f) rcov = 1.0f;
+                    if (rcov > 0.0f) {
+                        float rel = a - gap_max;
+                        if (rel < 0.0f) rel += 6.2831853f;
+                        float t = rel / sweep;
+                        uint16_t arc_col = (t <= norm) ? accent_col : track_col;
+                        col = blend565(col, arc_col, rcov);
+                        touched = true;
+                    }
+                }
+            }
+
+            /* End dots at both ends of the 270 deg ring */
+            float dd1_2 = (fdx - d1x) * (fdx - d1x) + (fdy - d1y) * (fdy - d1y);
+            float dd2_2 = (fdx - d2x) * (fdx - d2x) + (fdy - d2y) * (fdy - d2y);
+            float dd2 = (dd1_2 < dd2_2) ? dd1_2 : dd2_2;
+            if (dd2 <= dot_out2) {
+                float dcov = dot_r - sqrtf(dd2) + 0.5f;
+                if (dcov > 1.0f) dcov = 1.0f;
+                if (dcov > 0.0f) {
+                    col = blend565(col, 0x6225, dcov);
+                    touched = true;
+                }
+            }
+
+            if (touched) {
+                draw_fill((unsigned)px, (unsigned)py, 1, 1, col);
+            }
+        }
+    }
+}
+
+static void draw_staggered_knob_at(unsigned cx, const char *label, int val, int min, int max,
+                                   const char *tag, uint16_t ring_col, uint16_t label_col, uint16_t val_col) {
+    const uint16_t deck_bg = 0x2945;
+
+    unsigned ring_cy = 183U;
+    unsigned label_y = 203U;
+    unsigned val_y   = 217U;
+
+    draw_rotary_knob(cx, ring_cy, 18U, val, min, max, ring_col, 0x18E3, deck_bg);
+
+    if (ui_band_overlaps(label_y, font_sg_14.height)) {
+        unsigned lw = aa_text_width(&font_sg_14, label);
+        int lx = (int)cx - (int)(lw / 2U);
+        if (lx < 2) lx = 2;
+        if (lx + (int)lw > 238) lx = 238 - (int)lw;
+        draw_text_aa((unsigned)lx, label_y, label, &font_sg_14, label_col, deck_bg);
+    }
+
+    if (ui_band_overlaps(val_y, font_sg_16.height)) {
+        char buf[12];
+        if (tag) {
+            strncpy(buf, tag, sizeof(buf) - 1);
+            buf[sizeof(buf) - 1] = '\0';
+        } else {
+            int_to_str(buf, val);
+        }
+        unsigned vw = aa_text_width(&font_sg_16, buf);
+        int vx = (int)cx - (int)(vw / 2U);
+        if (vx < 2) vx = 2;
+        draw_text_aa((unsigned)vx, val_y, buf, &font_sg_16, val_col, deck_bg);
+    }
+}
+
+static void draw_staggered_knob(unsigned col, const char *label, int val, int min, int max,
+                                const char *tag, uint16_t accent_col) {
+    static const unsigned col_cx[4] = {27, 89, 151, 213};
+    draw_staggered_knob_at(col_cx[col & 3U], label, val, min, max, tag, accent_col, 0xFFFF, accent_col);
 }
 
 static void draw_slider(unsigned x, unsigned y, unsigned w, unsigned h,
@@ -1750,10 +2506,10 @@ static void draw_mode_card(unsigned x, unsigned y, unsigned w, unsigned h,
     }
 }
 
-static void render_pulse_wave(unsigned cx, unsigned cy, unsigned w, unsigned h, int duty_idx, uint16_t col) {
+static void render_pulse_wave_bg(unsigned cx, unsigned cy, unsigned w, unsigned h, int duty_idx, uint16_t col, uint16_t bg_col, uint16_t line_col) {
     if (!ui_band_overlaps(cy, h)) return;
-    draw_fill(cx, cy, w, h, COL_BG);
-    draw_fill(cx, cy + h / 2, w, 1, COL_DIM);
+    draw_fill(cx, cy, w, h, bg_col);
+    draw_fill(cx, cy + h / 2, w, 1, line_col);
 
     if (duty_idx < 0) duty_idx = 0;
     if (duty_idx > 126) duty_idx = 126;
@@ -1784,10 +2540,14 @@ static void render_pulse_wave(unsigned cx, unsigned cy, unsigned w, unsigned h, 
     }
 }
 
-static void render_waveshaper_wave(unsigned cx, unsigned cy, unsigned w, unsigned h, int duty_idx, uint16_t col) {
+static void render_pulse_wave(unsigned cx, unsigned cy, unsigned w, unsigned h, int duty_idx, uint16_t col) {
+    render_pulse_wave_bg(cx, cy, w, h, duty_idx, col, COL_BG, COL_DIM);
+}
+
+static void render_waveshaper_wave_bg(unsigned cx, unsigned cy, unsigned w, unsigned h, int duty_idx, uint16_t col, uint16_t bg_col, uint16_t line_col) {
     if (!ui_band_overlaps(cy, h)) return;
-    draw_fill(cx, cy, w, h, COL_BG);
-    draw_fill(cx, cy + h / 2, w, 1, COL_DIM);
+    draw_fill(cx, cy, w, h, bg_col);
+    draw_fill(cx, cy + h / 2, w, 1, line_col);
 
     if (duty_idx < 0) duty_idx = 0;
     if (duty_idx > 126) duty_idx = 126;
@@ -1858,6 +2618,10 @@ static void render_waveshaper_wave(unsigned cx, unsigned cy, unsigned w, unsigne
     }
 }
 
+static void render_waveshaper_wave(unsigned cx, unsigned cy, unsigned w, unsigned h, int duty_idx, uint16_t col) {
+    render_waveshaper_wave_bg(cx, cy, w, h, duty_idx, col, COL_BG, COL_DIM);
+}
+
 static void render_lfo_sine_graphic(unsigned cx, unsigned cy, unsigned w, unsigned h, int rate_val) {
     if (!ui_band_overlaps(cy, h)) return;
     draw_fill(cx, cy, w, h, COL_BG);
@@ -1888,31 +2652,56 @@ static void render_lfo_sine_graphic(unsigned cx, unsigned cy, unsigned w, unsign
     }
 }
 
-static void render_wave_graphic(unsigned cx, unsigned cy, unsigned w, unsigned h, int wave, int pw_val) {
+static void render_wave_graphic_col(unsigned cx, unsigned cy, unsigned w, unsigned h, int wave, int pw_val,
+                                    uint16_t col, uint16_t bg_col, uint16_t line_col) {
     if (!ui_band_overlaps(cy, h)) return;
     if (wave == 0) { /* SAW */
-        draw_fill(cx, cy, w, h, COL_BG);
-        draw_fill(cx, cy + h / 2, w, 1, COL_DIM);
+        draw_fill(cx, cy, w, h, bg_col);
+        draw_fill(cx, cy + h / 2, w, 1, line_col);
         unsigned cycles = 3;
         unsigned cw = w / cycles;
         for (unsigned c = 0; c < cycles; c++) {
             unsigned x0 = cx + c * cw;
             for (unsigned x = 0; x < cw; x++) {
                 int y = cy + h - 4 - (x * (h - 8)) / cw;
-                draw_fill(x0 + x, y, 1, 2, COL_ACCENT);
+                draw_fill(x0 + x, y, 1, 2, col);
             }
-            draw_fill(x0 + cw - 1, cy + 4, 1, h - 8, COL_ACCENT);
+            draw_fill(x0 + cw - 1, cy + 4, 1, h - 8, col);
         }
     } else if (wave == 1) { /* PULSE */
         int duty = (pw_val > 0) ? (pw_val - 1) : 63;
-        render_pulse_wave(cx, cy, w, h, duty, COL_ACCENT);
+        render_pulse_wave_bg(cx, cy, w, h, duty, col, bg_col, line_col);
     } else if (wave == 2) { /* WAVESHAPER */
         /* Accurate OLED waveshaper render at ~mid amount (duty 64) for OSC selection */
         int duty = (pw_val > 0) ? (pw_val - 1) : 64;
-        render_waveshaper_wave(cx, cy, w, h, duty, COL_ACCENT);
+        render_waveshaper_wave_bg(cx, cy, w, h, duty, col, bg_col, line_col);
+    } else if (wave == 4) { /* TRIANGLE */
+        draw_fill(cx, cy, w, h, bg_col);
+        draw_fill(cx, cy + h / 2, w, 1, line_col);
+        unsigned cycles = 3;
+        unsigned cw = w / cycles;
+        int top_y = (int)cy + 4;
+        int bot_y = (int)cy + (int)h - 5;
+        int span  = bot_y - top_y;
+        int mid_y = (top_y + bot_y) / 2;
+        int prev_y = mid_y;
+        for (unsigned c = 0; c < cycles; c++) {
+            unsigned x0 = cx + c * cw;
+            for (unsigned x = 0; x < cw; x++) {
+                float ph = (float)x / (float)cw;
+                int y;
+                if (ph < 0.25f) y = mid_y - (int)roundf((ph * 4.0f) * (float)(span / 2));
+                else if (ph < 0.75f) y = top_y + (int)roundf(((ph - 0.25f) * 2.0f) * (float)span);
+                else y = bot_y - (int)roundf(((ph - 0.75f) * 4.0f) * (float)(span / 2));
+                int y1 = (prev_y < y) ? prev_y : y;
+                int y2 = (prev_y > y) ? prev_y : y;
+                draw_fill(x0 + x, (unsigned)y1, 1, (unsigned)(y2 - y1 + 2), col);
+                prev_y = y;
+            }
+        }
     } else { /* NOISE OSC: Tight continuous jagged V and ^ vertical noise waveform */
-        draw_fill(cx, cy, w, h, COL_BG);
-        draw_fill(cx, cy + h / 2, w, 1, COL_DIM);
+        draw_fill(cx, cy, w, h, bg_col);
+        draw_fill(cx, cy + h / 2, w, 1, line_col);
 
         int mid_y = cy + h / 2;
         int max_amp = (h / 2) - 4;
@@ -1944,6 +2733,276 @@ static void render_wave_graphic(unsigned cx, unsigned cy, unsigned w, unsigned h
 
             prev_y = y;
         }
+    }
+}
+
+static void render_wave_graphic(unsigned cx, unsigned cy, unsigned w, unsigned h, int wave, int pw_val) {
+    render_wave_graphic_col(cx, cy, w, h, wave, pw_val, COL_ACCENT, COL_BG, COL_DIM);
+}
+
+static void render_super_detune_graphic(unsigned cx, unsigned cy, unsigned w, unsigned h, int spread, int osc_cnt) {
+    if (!ui_band_overlaps(cy, h)) return;
+    const uint16_t va_cyan  = 0x079F;
+    const uint16_t va_red   = 0xF228;
+    const uint16_t va_amber = 0xFBE0;
+    draw_fill(cx, cy, w, h, 0x0841);
+    draw_fill(cx, cy + h / 2, w, 1, 0x18E3);
+
+    unsigned center = cx + w / 2;
+    unsigned d1 = ((unsigned)spread * (w / 5)) / 127U;
+    unsigned d2 = ((unsigned)spread * (w / 2 - 8)) / 127U;
+
+    if (osc_cnt <= 3) {
+        if (d2 > 0) {
+            draw_fill(center - d2 - 1, cy + 12, 3, h - 24, va_amber);
+            draw_fill(center + d2 - 1, cy + 12, 3, h - 24, va_amber);
+        }
+        draw_fill(center - 2, cy + 4, 4, h - 8, va_red);
+    } else if (osc_cnt == 4) {
+        if (d2 > 0) {
+            draw_fill(center - d2 - 1, cy + 12, 3, h - 24, va_cyan);
+            draw_fill(center + d2 - 1, cy + 12, 3, h - 24, va_cyan);
+        }
+        draw_fill(center - d1 - 1, cy + 6, 3, h - 12, va_amber);
+        draw_fill(center + d1 - 1, cy + 6, 3, h - 12, va_amber);
+    } else {
+        if (d2 > 0) {
+            draw_fill(center - d2 - 1, cy + 14, 3, h - 28, va_cyan);
+            draw_fill(center + d2 - 1, cy + 14, 3, h - 28, va_cyan);
+        }
+        if (d1 > 0) {
+            draw_fill(center - d1 - 1, cy + 8, 3, h - 16, va_amber);
+            draw_fill(center + d1 - 1, cy + 8, 3, h - 16, va_amber);
+        }
+        draw_fill(center - 2, cy + 4, 4, h - 8, va_red);
+    }
+}
+
+static void draw_fm_op_box(unsigned x, unsigned y, unsigned w, unsigned h, const char *lbl, uint16_t fill_col) {
+    draw_fill(x, y, w, h, fill_col);
+    unsigned tw = aa_text_width(&font_jb_11, lbl);
+    draw_text_aa(x + (w > tw ? (w - tw) / 2U : 1U), y + (h > 13U ? (h - 13U) / 2U : 0U), lbl, &font_jb_11, 0x0000, fill_col);
+}
+
+static void draw_fm_fb_loop(unsigned x, unsigned y, unsigned bw, unsigned bh, bool on_left, uint16_t fb_col) {
+    unsigned top_y = (y >= 6U) ? (y - 5U) : 0U;
+    unsigned mid_x = x + bw / 2U;
+    if (on_left) {
+        unsigned lx = (x >= 7U) ? (x - 6U) : 0U;
+        draw_fill(lx, y + bh / 2U, x - lx, 2U, fb_col);
+        draw_fill(lx, top_y, 2U, (y + bh / 2U) - top_y + 2U, fb_col);
+        draw_fill(lx, top_y, mid_x - lx + 2U, 2U, fb_col);
+        draw_fill(mid_x, top_y, 2U, y - top_y, fb_col);
+    } else {
+        unsigned rx = x + bw + 5U;
+        draw_fill(x + bw, y + bh / 2U, 6U, 2U, fb_col);
+        draw_fill(rx, top_y, 2U, (y + bh / 2U) - top_y + 2U, fb_col);
+        draw_fill(mid_x, top_y, rx - mid_x + 2U, 2U, fb_col);
+        draw_fill(mid_x, top_y, 2U, y - top_y, fb_col);
+    }
+}
+
+static uint16_t fm_ratio_node_color(int ratio) {
+    if (ratio == 0) return 0x079F; /* Cyan */
+    if (ratio > 0) {
+        if (ratio >= 63) return 0xF228; /* Red */
+        float t = (float)ratio / 63.0f;
+        if (t < 0.25f) return blend565(0x079F, 0x2FE6, t * 4.0f);          /* Cyan -> Green */
+        if (t < 0.50f) return blend565(0x2FE6, 0xFFE0, (t - 0.25f) * 4.0f); /* Green -> Yellow */
+        if (t < 0.75f) return blend565(0xFFE0, 0xFBE0, (t - 0.50f) * 4.0f); /* Yellow -> Orange */
+        return blend565(0xFBE0, 0xF228, (t - 0.75f) * 4.0f);                /* Orange -> Red */
+    }
+    int mag = -ratio;
+    if (mag >= 63) return 0xF99F; /* Magenta */
+    float t = (float)mag / 63.0f;
+    if (t < (1.0f / 3.0f)) return blend565(0x079F, 0x2C9F, t * 3.0f);              /* Cyan -> Blue */
+    if (t < (2.0f / 3.0f)) return blend565(0x2C9F, 0x9A9F, (t - 1.0f / 3.0f) * 3.0f); /* Blue -> Violet */
+    return blend565(0x9A9F, 0xF99F, (t - 2.0f / 3.0f) * 3.0f);                    /* Violet -> Magenta */
+}
+
+static void render_fm_alg_diagram(unsigned cx, unsigned cy, unsigned w, unsigned h, int tmpl,
+                                  int idx_val, int fb_val, int ratio_val) {
+    if (!ui_band_overlaps(cy, h)) return;
+    /* Map tmpl 0..5 -> alg: 0:E-PIANO(7), 1:BASS(2), 2:BELLS(1), 3:ORGAN(8), 4:BRASS(4), 5:CUSTOM(1) */
+    static const uint8_t tmpl_algs[6] = {7, 2, 1, 8, 4, 1};
+    uint8_t alg = tmpl_algs[(tmpl >= 0 && tmpl < 6) ? tmpl : 0];
+    float idx_t = (float)clamp_val(idx_val, 0, 127) / 127.0f;
+    float fb_t  = (float)clamp_val(fb_val,  0, 127) / 127.0f;
+    const uint16_t line   = blend565(0x20CB, 0xFFFF, idx_t);
+    const uint16_t fb_col = blend565(0x4088, 0xFFFF, fb_t);
+    const uint16_t outc   = 0xFFFF;
+    const uint16_t op1_col = 0x079F;
+    const uint16_t mod_col = fm_ratio_node_color(ratio_val);
+    const unsigned bw = 24U, bh = 15U;
+
+    if (alg == 7) {
+        /* (4 -> 3) + (2 -> 1) */
+        unsigned lx = cx + 16U, rx = cx + w - 16U - bw;
+        unsigned ty = cy + 10U, by = cy + 40U;
+        draw_fm_fb_loop(lx, ty, bw, bh, true, fb_col);
+        draw_fm_op_box(lx, ty, bw, bh, "4", mod_col);
+        draw_fm_op_box(rx, ty, bw, bh, "2", mod_col);
+        draw_fill(lx + bw / 2U, ty + bh, 2U, by - (ty + bh), line);
+        draw_fill(rx + bw / 2U, ty + bh, 2U, by - (ty + bh), line);
+        draw_fm_op_box(lx, by, bw, bh, "3", mod_col);
+        draw_fm_op_box(rx, by, bw, bh, "1", op1_col);
+        draw_fill(lx + bw / 2U, by + bh, 2U, 10U, outc);
+        draw_fill(rx + bw / 2U, by + bh, 2U, 10U, outc);
+        draw_fill(lx + bw / 2U, by + bh + 9U, (rx - lx) + 2U, 2U, outc);
+    } else if (alg == 2) {
+        /* (4 + 3) -> 2 -> 1 */
+        unsigned lx = cx + 16U, rx = cx + w - 16U - bw, mx = cx + (w - bw) / 2U;
+        unsigned y0 = cy + 8U, y1 = cy + 33U, y2 = cy + 58U;
+        draw_fm_fb_loop(lx, y0, bw, bh, true, fb_col);
+        draw_fm_op_box(lx, y0, bw, bh, "4", mod_col);
+        draw_fm_op_box(rx, y0, bw, bh, "3", mod_col);
+        draw_fill(lx + bw / 2U, y0 + bh, 2U, 5U, line);
+        draw_fill(rx + bw / 2U, y0 + bh, 2U, 5U, line);
+        draw_fill(lx + bw / 2U, y0 + bh + 4U, (rx - lx) + 2U, 2U, line);
+        draw_fill(mx + bw / 2U, y0 + bh + 5U, 2U, y1 - (y0 + bh + 5U), line);
+        draw_fm_op_box(mx, y1, bw, bh, "2", mod_col);
+        draw_fill(mx + bw / 2U, y1 + bh, 2U, y2 - (y1 + bh), line);
+        draw_fm_op_box(mx, y2, bw, bh, "1", op1_col);
+        draw_fill(mx + bw / 2U, y2 + bh, 2U, 8U, outc);
+    } else if (alg == 4) {
+        /* 4 -> (3 + 2) -> 1 */
+        unsigned lx = cx + 16U, rx = cx + w - 16U - bw, mx = cx + (w - bw) / 2U;
+        unsigned y0 = cy + 8U, y1 = cy + 33U, y2 = cy + 58U;
+        draw_fm_fb_loop(mx, y0, bw, bh, false, fb_col);
+        draw_fm_op_box(mx, y0, bw, bh, "4", mod_col);
+        draw_fill(mx + bw / 2U, y0 + bh, 2U, 5U, line);
+        draw_fill(lx + bw / 2U, y0 + bh + 4U, (rx - lx) + 2U, 2U, line);
+        draw_fill(lx + bw / 2U, y0 + bh + 5U, 2U, y1 - (y0 + bh + 5U), line);
+        draw_fill(rx + bw / 2U, y0 + bh + 5U, 2U, y1 - (y0 + bh + 5U), line);
+        draw_fm_op_box(lx, y1, bw, bh, "3", mod_col);
+        draw_fm_op_box(rx, y1, bw, bh, "2", mod_col);
+        draw_fill(lx + bw / 2U, y1 + bh, 2U, 5U, line);
+        draw_fill(rx + bw / 2U, y1 + bh, 2U, 5U, line);
+        draw_fill(lx + bw / 2U, y1 + bh + 4U, (rx - lx) + 2U, 2U, line);
+        draw_fill(mx + bw / 2U, y1 + bh + 5U, 2U, y2 - (y1 + bh + 5U), line);
+        draw_fm_op_box(mx, y2, bw, bh, "1", op1_col);
+        draw_fill(mx + bw / 2U, y2 + bh, 2U, 8U, outc);
+    } else if (alg == 8) {
+        /* 4 + 3 + 2 + 1 (parallel carriers) */
+        unsigned lx = cx + 16U, rx = cx + w - 16U - bw;
+        unsigned ty = cy + 12U, by = cy + 42U;
+        draw_fm_fb_loop(lx, ty, bw, bh, true, fb_col);
+        draw_fm_op_box(lx, ty, bw, bh, "4", mod_col);
+        draw_fm_op_box(rx, ty, bw, bh, "3", mod_col);
+        draw_fm_op_box(lx, by, bw, bh, "2", mod_col);
+        draw_fm_op_box(rx, by, bw, bh, "1", op1_col);
+        draw_fill(lx + bw / 2U, ty + bh, 2U, 11U, outc);
+        draw_fill(rx + bw / 2U, ty + bh, 2U, 11U, outc);
+        draw_fill(lx + bw / 2U, by + bh, 2U, 11U, outc);
+        draw_fill(rx + bw / 2U, by + bh, 2U, 11U, outc);
+        draw_fill(lx + bw / 2U, ty + bh + 10U, (rx - lx) + 2U, 2U, outc);
+        draw_fill(lx + bw / 2U, by + bh + 10U, (rx - lx) + 2U, 2U, outc);
+    } else {
+        /* alg 1: 4 -> 3 -> 2 -> 1 (snake 2x2) */
+        unsigned lx = cx + 16U, rx = cx + w - 16U - bw;
+        unsigned ty = cy + 12U, by = cy + 42U;
+        draw_fm_fb_loop(lx, ty, bw, bh, true, fb_col);
+        draw_fm_op_box(lx, ty, bw, bh, "4", mod_col);
+        draw_fill(lx + bw, ty + bh / 2U, rx - (lx + bw), 2U, line);
+        draw_fm_op_box(rx, ty, bw, bh, "3", mod_col);
+        draw_fill(rx + bw / 2U, ty + bh, 2U, by - (ty + bh), line);
+        draw_fm_op_box(rx, by, bw, bh, "2", mod_col);
+        draw_fill(lx + bw, by + bh / 2U, rx - (lx + bw), 2U, line);
+        draw_fm_op_box(lx, by, bw, bh, "1", op1_col);
+        draw_fill(lx + bw / 2U, by + bh, 2U, 10U, outc);
+    }
+}
+
+static void render_voice_routing_graphic(unsigned cx, unsigned cy, unsigned w, unsigned h,
+                                         int is_legato, int is_para) {
+    if (!ui_band_overlaps(cy, h)) return;
+    const uint16_t va_cyan  = 0x079F;
+    const uint16_t va_amber = 0xFBE0;
+    const uint16_t va_blue  = 0x539B;
+    const uint16_t va_red   = 0xF228;
+    const uint16_t bg_col   = 0x0841;
+
+    draw_fill(cx, cy, w, h, bg_col);
+    draw_fill(cx, cy, w, 1, 0x3186);
+
+    /* Top header bar inside focal box: Voice mode + Trigger envelope icon */
+    int max_v = latched_max_voices;
+    if (max_v < 1) max_v = 1;
+    if (max_v > 6) max_v = 6;
+    char v_str[20];
+    snprintf(v_str, sizeof(v_str), is_para ? "VOICE: PARA (%d)" : "VOICE: POLY (%d)", max_v);
+    draw_text_aa(cx + 8U, cy + 4U, v_str, &font_jb_11, is_para ? va_amber : va_cyan, bg_col);
+
+    const char *r_str = is_legato ? "LEGATO" : "MULTI";
+    uint16_t r_col = is_legato ? va_red : va_blue;
+    unsigned rw = aa_text_width(&font_jb_11, r_str);
+    unsigned rx = cx + w - 8U - rw;
+    draw_text_aa(rx, cy + 4U, r_str, &font_jb_11, r_col, bg_col);
+
+    /* Mini 2-note trigger icon to the left of MULTI/LEGATO */
+    unsigned ix = rx - 28U;
+    unsigned iy = cy + 6U;
+    if (is_legato) {
+        for (unsigned k = 0; k < 5U; k++) draw_fill(ix + k, iy + 9U - k * 2U, 1, 2, r_col);
+        draw_fill(ix + 5U, iy + 1U, 14U, 2, r_col);
+        for (unsigned k = 0; k < 5U; k++) draw_fill(ix + 19U + k, iy + 1U + k * 2U, 1, 2, r_col);
+    } else {
+        for (unsigned n = 0; n < 2U; n++) {
+            unsigned nx = ix + n * 12U;
+            for (unsigned k = 0; k < 4U; k++) draw_fill(nx + k, iy + 9U - k * 2U, 1, 2, r_col);
+            draw_fill(nx + 4U, iy + 2U, 3U, 2, r_col);
+            for (unsigned k = 0; k < 4U; k++) draw_fill(nx + 7U + k, iy + 2U + k * 2U, 1, 2, r_col);
+        }
+    }
+
+    draw_fill(cx + 4U, cy + 21U, w - 8U, 1, 0x18E3);
+
+    /* Dynamic voice signal flow diagram */
+    if (!is_para) {
+        /* POLY (max_v): independent OSC -> FLT -> AMP lanes, vertically centered */
+        unsigned total_h = (unsigned)max_v * 14U - 3U;
+        unsigned start_y = cy + 24U + ((88U > total_h) ? (88U - total_h) / 2U : 0U);
+        for (unsigned i = 0; i < (unsigned)max_v; i++) {
+            unsigned ry = start_y + i * 14U;
+            char vtag[4];
+            vtag[0] = 'V';
+            vtag[1] = (char)('1' + i);
+            vtag[2] = '\0';
+            draw_fill(cx + 10U, ry, 28U, 11U, 0x18E3);
+            draw_text_aa(cx + 17U, ry, vtag, &font_jb_11, 0xFFFF, 0x18E3);
+            draw_fill(cx + 38U, ry + 5U, 18U, 1U, va_blue);
+
+            draw_fill(cx + 56U, ry, 58U, 11U, 0x10A4);
+            draw_fill(cx + 56U, ry, 2U, 11U, va_cyan);
+            draw_text_aa(cx + 68U, ry, "FILTER", &font_jb_11, va_cyan, 0x10A4);
+            draw_fill(cx + 114U, ry + 5U, 18U, 1U, va_blue);
+
+            draw_fill(cx + 132U, ry, 82U, 11U, 0x10A4);
+            draw_fill(cx + 132U, ry, 2U, 11U, va_blue);
+            draw_text_aa(cx + 148U, ry, "AMP + EG", &font_jb_11, va_blue, 0x10A4);
+        }
+    } else {
+        /* PARA (6): 6 OSCs merging into 1 shared FILTER + EG block */
+        for (unsigned i = 0; i < 6U; i++) {
+            unsigned ry = cy + 26U + i * 14U;
+            char otag[4];
+            otag[0] = 'O';
+            otag[1] = (char)('1' + i);
+            otag[2] = '\0';
+            draw_fill(cx + 10U, ry, 34U, 11U, 0x18E3);
+            draw_text_aa(cx + 19U, ry, otag, &font_jb_11, va_amber, 0x18E3);
+            draw_fill(cx + 44U, ry + 5U, 36U, 1U, va_amber);
+        }
+        /* Vertical collector bus merging all 6 oscillators */
+        draw_fill(cx + 80U, cy + 31U, 2U, 71U, va_amber);
+        draw_fill(cx + 82U, cy + 66U, 22U, 2U, va_amber);
+
+        /* Shared Filter + EG destination block */
+        draw_fill(cx + 104U, cy + 34U, 110U, 66U, 0x18E3);
+        draw_fill(cx + 104U, cy + 34U, 3U, 66U, va_amber);
+        draw_text_aa(cx + 118U, cy + 44U, "SHARED", &font_sg_14, 0xFFFF, 0x18E3);
+        draw_text_aa(cx + 118U, cy + 61U, "FILTER + EG", &font_jb_11, va_amber, 0x18E3);
+        draw_text_aa(cx + 118U, cy + 77U, "PARAPHONIC", &font_jb_11, 0x9CF3, 0x18E3);
     }
 }
 
@@ -3251,6 +4310,126 @@ static void render_ringmod_graphic(unsigned cx, unsigned cy, unsigned w, unsigne
     draw_text(cx + 6, floor_y + 2, "BALANCED MODULATOR [CARRIER & SIDEBANDS]", 1, COL_DIM, COL_BG);
 }
 
+static void render_panner_graphic(unsigned cx, unsigned cy, unsigned w, unsigned h) {
+    if (!ui_band_overlaps(cy, h)) return;
+    draw_fill(cx, cy, w, h, COL_BG);
+    draw_fill(cx, cy, w, 1, COL_BORDER);
+    draw_fill(cx, cy + h - 1, w, 1, COL_BORDER);
+
+    int floor_y = cy + h - 14;
+    int top_y   = cy + 18;
+
+    /* Header */
+    draw_text(cx + 6, cy + 4, "PANNER", 1, COL_AMBER, COL_BG);
+
+    const char *pm_str = pan_mode_names[PanMode_LCD % 16];
+    draw_fill(cx + 48, cy + 3, (unsigned)strlen(pm_str) * 6 + 8, 11, COL_PANEL_HI);
+    draw_text(cx + 52, cy + 4, pm_str, 1, COL_ACCENT, COL_PANEL_HI);
+
+    if (PanMode_LCD > 0) {
+        draw_text(cx + w - 86, cy + 4, "[ON]", 1, COL_GREEN, COL_BG);
+    } else {
+        draw_text(cx + w - 86, cy + 4, "[OFF]", 1, COL_DIM, COL_BG);
+    }
+    char dep_buf[16];
+    strcpy(dep_buf, "DEP:");
+    char dval[8];
+    int_to_str(dval, PanDepth_LCD);
+    strcat(dep_buf, dval);
+    draw_text(cx + w - 46, cy + 4, dep_buf, 1, COL_AMBER, COL_BG);
+
+    /* Stereo Soundstage Visualizer */
+    int left_x  = cx + 24;
+    int right_x = cx + w - 24;
+    int sound_w = right_x - left_x;
+    int mid_x   = left_x + sound_w / 2;
+    int stage_y = cy + 38;
+
+    /* Left / Center / Right soundstage markers */
+    draw_text(left_x - 12, stage_y - 4, "L", 1, COL_ACCENT, COL_BG);
+    draw_text(mid_x - 3, stage_y - 14, "C", 1, COL_DIM, COL_BG);
+    draw_text(right_x + 6, stage_y - 4, "R", 1, COL_ACCENT, COL_BG);
+
+    /* Background soundstage rails */
+    draw_fill(left_x, stage_y, sound_w, 2, COL_PANEL_HI);
+    draw_fill(mid_x - 1, stage_y - 6, 2, 14, COL_BORDER);
+
+    /* Modulated Pan Range Bracket / Span */
+    int ctr_px = left_x + ((int)PanCenter_LCD * sound_w) / 127;
+    int half_span = (((int)PanDepth_LCD * sound_w) / 2) / 127;
+    int span_l = ctr_px - half_span;
+    int span_r = ctr_px + half_span;
+    if (span_l < left_x) span_l = left_x;
+    if (span_r > right_x) span_r = right_x;
+
+    if (PanMode_LCD > 0 && half_span > 2) {
+        draw_fill(span_l, stage_y - 2, span_r - span_l, 6, COL_PANEL);
+        draw_fill(span_l, stage_y - 4, 2, 10, COL_CYAN);
+        draw_fill(span_r - 2, stage_y - 4, 2, 10, COL_CYAN);
+    }
+
+    /* Center cursor dot */
+    draw_fill(ctr_px - 2, stage_y - 3, 5, 8, (PanMode_LCD > 0) ? COL_ACCENT : COL_DIM);
+
+    /* Dynamic Visuals per mode family */
+    if (PanMode_LCD == 0) {
+        draw_text(mid_x - 36, floor_y - 8, "[BYPASS - STEREO CTR]", 1, COL_DIM, COL_BG);
+    } else if (PanMode_LCD == 1) {
+        draw_text(mid_x - 28, floor_y - 8, "STATIC STEREO PIN", 1, COL_AMBER, COL_BG);
+    } else if (PanMode_LCD >= 2 && PanMode_LCD <= 5) {
+        for (int ax = span_l + 4; ax < span_r - 4; ax += 8) {
+            draw_fill(ax, stage_y - 8, 3, 1, COL_AMBER);
+            draw_fill(ax + 1, stage_y - 9, 1, 3, COL_AMBER);
+        }
+        draw_text(mid_x - 32, floor_y - 8, (PanMode_LCD == 2 || PanMode_LCD == 4) ? "DUAL-PATH CROSS" : "DYNAMIC BOUNCE", 1, COL_AMBER, COL_BG);
+    } else if (PanMode_LCD >= 6 && PanMode_LCD <= 10) {
+        int prev_wy = -1;
+        for (int wx = span_l; wx <= span_r; wx++) {
+            float phase = ((float)(wx - span_l) / (float)(span_r - span_l + 1)) * 6.28318f;
+            int wy = stage_y + (int)(sinf(phase) * 7.0f);
+            if (prev_wy >= 0 && abs(wy - prev_wy) > 1) {
+                int y1 = (prev_wy < wy) ? prev_wy : wy;
+                int y2 = (prev_wy > wy) ? prev_wy : wy;
+                draw_fill(wx, y1, 1, y2 - y1 + 1, COL_GREEN);
+            } else {
+                draw_fill(wx, wy, 1, 1, COL_GREEN);
+            }
+            prev_wy = wy;
+        }
+        draw_text(mid_x - 30, floor_y - 8, "LFO OSCILLATION", 1, COL_GREEN, COL_BG);
+    } else if (PanMode_LCD == 11) {
+        draw_fill(span_l, stage_y - 6, 6, 14, COL_ACCENT);
+        draw_fill(span_r - 6, stage_y - 6, 6, 14, COL_ACCENT);
+        draw_text(mid_x - 24, floor_y - 8, "PING-PONG FLIP", 1, COL_ACCENT, COL_BG);
+    } else if (PanMode_LCD == 12) {
+        draw_fill(span_l + 6, stage_y - 5, 3, 3, COL_CYAN);
+        draw_fill(span_l + 16, stage_y + 4, 3, 3, COL_CYAN);
+        draw_fill(span_r - 18, stage_y - 6, 3, 3, COL_CYAN);
+        draw_fill(span_r - 8, stage_y + 3, 3, 3, COL_CYAN);
+        draw_text(mid_x - 28, floor_y - 8, "RAND NOTE SCATTER", 1, COL_CYAN, COL_BG);
+    } else if (PanMode_LCD == 13) {
+        draw_text(span_l, stage_y - 12, "V1,3", 1, COL_AMBER, COL_BG);
+        draw_text(span_r - 20, stage_y - 12, "V2,4", 1, COL_AMBER, COL_BG);
+        draw_text(mid_x - 30, floor_y - 8, "ALT VOICE SPLIT", 1, COL_AMBER, COL_BG);
+    } else if (PanMode_LCD == 14) {
+        draw_text(span_l, stage_y - 12, "LOW", 1, COL_CYAN, COL_BG);
+        draw_text(span_r - 22, stage_y - 12, "HIGH", 1, COL_CYAN, COL_BG);
+        draw_text(mid_x - 30, floor_y - 8, "PITCH KEYTRACK", 1, COL_CYAN, COL_BG);
+    } else if (PanMode_LCD == 15) {
+        draw_text(span_l, stage_y - 12, "<-BEND", 1, COL_ACCENT, COL_BG);
+        draw_text(span_r - 28, stage_y - 12, "BEND->", 1, COL_ACCENT, COL_BG);
+        draw_text(mid_x - 32, floor_y - 8, "PITCH EG / WHEEL", 1, COL_ACCENT, COL_BG);
+    }
+
+    /* Sub-status in footer: Polarity and Env Mod badges */
+    char sub_status[36];
+    strcpy(sub_status, "POL:");
+    strcat(sub_status, pan_pol_names[PanPol_LCD % 3]);
+    strcat(sub_status, "  ENV:");
+    strcat(sub_status, pan_env_names[PanEnv_LCD % 4]);
+    draw_text(cx + 6, floor_y + 2, sub_status, 1, COL_DIM, COL_BG);
+}
+
 static void render_seq_grid(unsigned x, unsigned y, unsigned w, unsigned h) {
     if (!ui_band_overlaps(y, h)) return;
     draw_fill(x, y, w, h, COL_BG);
@@ -3383,6 +4562,1105 @@ static void render_gater_grid(unsigned x, unsigned y, unsigned w, unsigned h) {
     }
 }
 
+static void draw_aa_line_seg(int x1, float y1, int x2, float y2,
+                             float thickness, uint16_t line_col,
+                             uint16_t bg_col, uint16_t grid_col,
+                             unsigned box_x, unsigned box_y, unsigned box_w, unsigned box_h,
+                             int base_y, bool inv,
+                             const uint16_t *fill_lut, const uint16_t *grid_lut) {
+    if (x2 <= x1) return;
+    float dx = (float)(x2 - x1);
+    float dy = y2 - y1;
+    float inv_len = 1.0f / sqrtf(dx * dx + dy * dy);
+    float half_w = thickness * 0.5f;
+
+    int clip_lo = ((int)ui_clip_top > (int)box_y) ? (int)ui_clip_top : (int)box_y;
+    int clip_hi = ((int)ui_clip_bot < (int)(box_y + box_h)) ? (int)ui_clip_bot : (int)(box_y + box_h);
+    if (clip_lo >= clip_hi) return;
+
+    int min_y = (int)floorf((y1 < y2 ? y1 : y2) - half_w - 1.5f);
+    int max_y = (int)ceilf((y1 > y2 ? y1 : y2) + half_w + 1.5f);
+    int s_top = (min_y > clip_lo) ? min_y : clip_lo;
+    int s_bot = (max_y < clip_hi - 1) ? max_y : (clip_hi - 1);
+
+    for (int px = x1; px < x2; px++) {
+        float t = (float)(px - x1) / dx;
+        float yc = y1 + t * dy;
+        int iy = (int)roundf(yc);
+
+        /* Transparent vertical gradient fill from curve down to baseline, preserving grid lines */
+        bool on_vgrid = (px >= (int)box_x + 44 && px < (int)(box_x + box_w) - 10 && ((px - ((int)box_x + 44)) % 44) == 0);
+        if (fill_lut && grid_lut) {
+            int f_top = inv ? base_y : iy;
+            int f_bot = inv ? iy : base_y;
+            if (f_top < clip_lo) f_top = clip_lo;
+            if (f_bot > clip_hi) f_bot = clip_hi;
+            for (int py = f_top; py < f_bot; py++) {
+                bool on_hgrid = (py >= (int)box_y + 20 && py < (int)(box_y + box_h) - 6 && ((py - ((int)box_y + 20)) & 15) == 0);
+                uint16_t c = (on_vgrid || on_hgrid) ? grid_lut[py - (int)box_y] : fill_lut[py - (int)box_y];
+                draw_fill((unsigned)px, (unsigned)py, 1, 1, c);
+            }
+        }
+
+        /* Anti-aliased stroke around the curve */
+        for (int py = s_top; py <= s_bot; py++) {
+            float dist = fabsf(((float)px - (float)x1) * dy - ((float)py - y1) * dx) * inv_len;
+            float cov = half_w - dist + 0.5f;
+            if (cov <= 0.0f) continue;
+            if (cov > 1.0f) cov = 1.0f;
+            bool on_hgrid = (py >= (int)box_y + 20 && py < (int)(box_y + box_h) - 6 && ((py - ((int)box_y + 20)) & 15) == 0);
+            bool inside_fill = (fill_lut && grid_lut) && (inv ? ((float)py < yc) : ((float)py > yc));
+            uint16_t under = inside_fill
+                ? ((on_vgrid || on_hgrid) ? grid_lut[py - (int)box_y] : fill_lut[py - (int)box_y])
+                : ((on_vgrid || on_hgrid) ? grid_col : bg_col);
+            draw_fill((unsigned)px, (unsigned)py, 1, 1, blend565(under, line_col, cov));
+        }
+    }
+}
+
+static void draw_aa_dot(int cx, int cy, float r, uint16_t col, uint16_t bg_col) {
+    int ir = (int)ceilf(r + 1.0f);
+    int dy_lo = -ir, dy_hi = ir;
+    if (cy + dy_lo < (int)ui_clip_top) dy_lo = (int)ui_clip_top - cy;
+    if (cy + dy_hi >= (int)ui_clip_bot) dy_hi = (int)ui_clip_bot - 1 - cy;
+    for (int dy = dy_lo; dy <= dy_hi; dy++) {
+        int py = cy + dy;
+        if (py < 0 || py >= 240) continue;
+        for (int dx = -ir; dx <= ir; dx++) {
+            int px = cx + dx;
+            if (px < 0 || px >= 240) continue;
+            float d = sqrtf((float)(dx * dx + dy * dy));
+            float cov = r - d + 0.5f;
+            if (cov <= 0.0f) continue;
+            if (cov > 1.0f) cov = 1.0f;
+            draw_fill((unsigned)px, (unsigned)py, 1, 1, blend565(bg_col, col, cov));
+        }
+    }
+}
+
+static void render_adsr_graphic_va(unsigned cx, unsigned cy, unsigned w, unsigned h,
+                                   const char *title, int atk, int dec, int sus, int rel,
+                                   int eg_depth, const char *extra_badge,
+                                   uint16_t line_pos_col, uint16_t fill_pos_col, float scan_pos) {
+    if (!ui_band_overlaps(cy, h)) return;
+    const uint16_t va_amber = line_pos_col;
+    const uint16_t va_red   = 0xF228;
+    const uint16_t va_grid  = 0x18E3;
+    const uint16_t va_bg    = 0x0841;
+
+    draw_fill(cx, cy, w, h, va_bg);
+    draw_fill(cx, cy, w, 1, 0x3186);
+
+    /* Subtle horizontal & vertical studio grid */
+    for (unsigned gy = cy + 20; gy < cy + h - 6; gy += 16) {
+        draw_fill(cx + 2, gy, w - 4, 1, va_grid);
+    }
+    for (unsigned gx = cx + 44; gx < cx + w - 10; gx += 44) {
+        draw_fill(gx, cy + 16, 1, h - 20, va_grid);
+    }
+
+    int floor_y = (int)cy + (int)h - 10;
+    int top_y   = (int)cy + 18;
+    int act_h   = floor_y - top_y;
+
+    bool no_rel = (rel < 0);
+    bool no_dec = (dec < 0);
+    if (title && title[0] != '\0') {
+        draw_text_aa(cx + 6, cy + 2, title, &font_jb_11, 0x9CF3, va_bg);
+    }
+    if (extra_badge) {
+        unsigned bw = aa_text_width(&font_jb_11, extra_badge);
+        draw_text_aa(cx + w - 6U - bw, cy + 2, extra_badge, &font_jb_11, va_amber, va_bg);
+    } else {
+        char dep_str[20];
+        uint16_t dcol = 0x9CF3;
+        if (eg_depth > 0) {
+            snprintf(dep_str, sizeof(dep_str), "DEPTH:+%d", eg_depth);
+            dcol = va_amber;
+        } else if (eg_depth < 0) {
+            snprintf(dep_str, sizeof(dep_str), "DEPTH:%d INV", eg_depth);
+            dcol = no_rel ? va_amber : va_red;
+        } else {
+            snprintf(dep_str, sizeof(dep_str), "DEPTH:0");
+        }
+        unsigned bw = aa_text_width(&font_jb_11, dep_str);
+        draw_text_aa(cx + w - 6U - bw, cy + 2, dep_str, &font_jb_11, dcol, va_bg);
+    }
+
+    int a_max = no_rel ? 70 : (no_dec ? 68 : 46);
+    int d_max = no_rel ? 70 : 46;
+    int a_w = (atk == 0) ? 0 : (2 + (atk * a_max) / 127);
+    int d_w = (no_dec || dec == 0) ? 0 : (2 + (dec * d_max) / 127);
+    int s_w = no_rel ? 60 : (no_dec ? 64 : 54);
+    int r_w = (no_rel || rel == 0) ? 0 : (2 + (rel * (no_dec ? 68 : 54)) / 127);
+
+    int x0 = (int)cx + 9;
+    int x1 = x0 + a_w;
+    int x2 = x1 + d_w;
+    int x3 = x2 + s_w;
+    int x4 = x3 + r_w;
+
+    if (eg_depth == 0) {
+        draw_fill((unsigned)x0, (unsigned)floor_y, (unsigned)(x4 - x0), 2, 0x4A49);
+        draw_aa_dot(x0, floor_y, 2.4f, 0xFFFF, va_bg);
+        draw_aa_dot(x4, floor_y, 2.4f, 0xFFFF, va_bg);
+        return;
+    }
+
+    bool inv = (eg_depth < 0);
+    int abs_dep = inv ? -eg_depth : eg_depth;
+    if (abs_dep > 63) abs_dep = 63;
+    float peak_span = (float)(abs_dep * act_h) / 63.0f;
+    uint16_t line_col = (inv && !no_rel && !no_dec) ? va_red : line_pos_col;
+    uint16_t fill_tint_col = (inv && !no_rel && !no_dec) ? va_red : fill_pos_col;
+
+    int base_y = inv ? top_y : floor_y;
+    float s_y    = (no_dec || !inv)
+                       ? ((float)floor_y - ((float)sus * peak_span) / 127.0f)
+                       : ((float)top_y + ((float)sus * peak_span) / 127.0f);
+    float peak_y = no_dec ? s_y : (inv ? ((float)top_y + peak_span) : ((float)floor_y - peak_span));
+    float atk_span = no_dec ? (s_y - (float)base_y) : (inv ? peak_span : -peak_span);
+
+    /* Precompute 1D vertical gradient LUT only for rows inside the active render band */
+    uint16_t fill_lut[128];
+    uint16_t grid_lut[128];
+    int lut_y0 = ((int)ui_clip_top > (int)cy) ? (int)ui_clip_top : (int)cy;
+    int lut_y1 = ((int)ui_clip_bot < (int)(cy + h)) ? (int)ui_clip_bot : (int)(cy + h);
+    if (h <= 128U) {
+        for (int py = lut_y0; py < lut_y1; py++) {
+            float dist_from_base = (float)(inv ? (py - base_y) : (base_y - py));
+            float frac = (peak_span > 1.0f) ? (dist_from_base / peak_span) : 0.5f;
+            if (frac < 0.0f) frac = 0.0f;
+            if (frac > 1.0f) frac = 1.0f;
+            float grad_alpha = 0.04f + 0.32f * sqrtf(frac);
+            int idx = py - (int)cy;
+            fill_lut[idx] = blend565(va_bg, fill_tint_col, grad_alpha);
+            grid_lut[idx] = blend565(va_grid, fill_tint_col, grad_alpha);
+        }
+    }
+
+    /* Attack (curved segments; 0-attack vertical line drawn after Decay fill so it isn't overwritten) */
+    if (a_w > 0) {
+        for (int x = 0; x < a_w; x++) {
+            float t0 = (float)x / (float)a_w;
+            float t1 = (float)(x + 1) / (float)a_w;
+            float y0 = (float)base_y + (t0 * (2.0f - t0)) * atk_span;
+            float y1 = (float)base_y + (t1 * (2.0f - t1)) * atk_span;
+            draw_aa_line_seg(x0 + x, y0, x0 + x + 1, y1, 2.0f, line_col, va_bg, va_grid, cx, cy, w, h, base_y, inv, fill_lut, grid_lut);
+        }
+    }
+    /* Decay (exponential drop matching EPIC Web: fast initial drop easing into Sustain) */
+    if (d_w > 0) {
+        for (int x = 0; x < d_w; x++) {
+            float t0 = (float)x / (float)d_w;
+            float t1 = (float)(x + 1) / (float)d_w;
+            float y0 = peak_y + (t0 * (2.0f - t0)) * (s_y - peak_y);
+            float y1 = peak_y + (t1 * (2.0f - t1)) * (s_y - peak_y);
+            draw_aa_line_seg(x1 + x, y0, x1 + x + 1, y1, 2.0f, line_col, va_bg, va_grid, cx, cy, w, h, base_y, inv, fill_lut, grid_lut);
+        }
+    }
+    /* Sustain */
+    draw_aa_line_seg(x2, s_y, x3, s_y, 2.0f, line_col, va_bg, va_grid, cx, cy, w, h, base_y, inv, fill_lut, grid_lut);
+    /* Release */
+    if (r_w > 0) {
+        float rel_span = (float)base_y - s_y;
+        for (int x = 0; x < r_w; x++) {
+            float t0 = (float)x / (float)r_w;
+            float t1 = (float)(x + 1) / (float)r_w;
+            float y0 = s_y + (t0 * (2.0f - t0)) * rel_span;
+            float y1 = s_y + (t1 * (2.0f - t1)) * rel_span;
+            draw_aa_line_seg(x3 + x, y0, x3 + x + 1, y1, 2.0f, line_col, va_bg, va_grid, cx, cy, w, h, base_y, inv, fill_lut, grid_lut);
+        }
+    }
+
+    /* Crisp vertical strokes for 0-time Attack / Decay / Release (drawn after fills) */
+    if (a_w == 0) {
+        int vy = (int)roundf(peak_y);
+        int top_v = inv ? base_y : vy;
+        int bot_v = inv ? vy : base_y;
+        if (bot_v > top_v) draw_fill((unsigned)x0, (unsigned)top_v, 2, (unsigned)(bot_v - top_v), line_col);
+    }
+    if (d_w == 0) {
+        int vy0 = (int)roundf(peak_y), vy1 = (int)roundf(s_y);
+        int top_v = (vy0 < vy1) ? vy0 : vy1;
+        int bot_v = (vy0 > vy1) ? vy0 : vy1;
+        if (bot_v > top_v) draw_fill((unsigned)x1, (unsigned)top_v, 2, (unsigned)(bot_v - top_v), line_col);
+    }
+    if (!no_rel && r_w == 0) {
+        int vy = (int)roundf(s_y);
+        int top_v = inv ? base_y : vy;
+        int bot_v = inv ? vy : base_y;
+        if (bot_v > top_v) draw_fill((unsigned)x3, (unsigned)top_v, 2, (unsigned)(bot_v - top_v), line_col);
+    }
+
+    /* Smooth Round Vertex Node Dots */
+    draw_aa_dot(x0, base_y,              2.4f, 0xFFFF, va_bg);
+    if (!no_dec) {
+        draw_aa_dot(x1, (int)roundf(peak_y), 2.4f, 0xFFFF, blend565(va_bg, line_col, 0.36f));
+    }
+    draw_aa_dot(x2, (int)roundf(s_y),    2.4f, 0xFFFF, blend565(va_bg, line_col, 0.25f));
+    draw_aa_dot(x3, (int)roundf(s_y),    2.4f, 0xFFFF, blend565(va_bg, line_col, 0.25f));
+    if (!no_rel) {
+        draw_aa_dot(x4, base_y,          2.4f, 0xFFFF, va_bg);
+    }
+
+    if (scan_pos >= 0.0f && eg_depth != 0) {
+        int px = x0;
+        float py_f = (float)base_y;
+        if (scan_pos < 1.0f) {
+            float u = scan_pos;
+            px = x0 + (int)roundf(u * (float)a_w);
+            py_f = (a_w > 0) ? ((float)base_y + (u * (2.0f - u)) * atk_span) : peak_y;
+        } else if (scan_pos < 2.0f) {
+            float u = scan_pos - 1.0f;
+            px = x1 + (int)roundf(u * (float)d_w);
+            py_f = (d_w > 0) ? (peak_y + (u * (2.0f - u)) * (s_y - peak_y)) : s_y;
+        } else if (scan_pos < 3.0f || no_rel) {
+            float u = (scan_pos < 3.0f) ? (scan_pos - 2.0f) : 0.5f;
+            px = x2 + (int)roundf(u * (float)s_w);
+            py_f = s_y;
+        } else {
+            float u = scan_pos - 3.0f;
+            if (u > 1.0f) u = 1.0f;
+            px = x3 + (int)roundf(u * (float)r_w);
+            py_f = (r_w > 0) ? (s_y + (u * (2.0f - u)) * ((float)base_y - s_y)) : s_y;
+        }
+        draw_fill((unsigned)px, (unsigned)top_y, 1, (unsigned)(floor_y - top_y + 1), 0x9CD3);
+        draw_aa_dot(px, (int)roundf(py_f), 1.8f, 0xFFFF, line_col);
+    }
+}
+
+static void render_glide_graphic(unsigned cx, unsigned cy, unsigned w, unsigned h, int glide_val, uint16_t line_col) {
+    if (!ui_band_overlaps(cy, h)) return;
+    const uint16_t va_grid = 0x18E3;
+    const uint16_t va_bg   = 0x0841;
+
+    draw_fill(cx, cy, w, h, va_bg);
+    draw_fill(cx, cy, w, 1, 0x3186);
+
+    for (unsigned gy = cy + 12; gy < cy + h - 6; gy += 16) {
+        draw_fill(cx + 2, gy, w - 4, 1, va_grid);
+    }
+    for (unsigned gx = cx + 44; gx < cx + w - 10; gx += 44) {
+        draw_fill(gx, cy + 6, 1, h - 12, va_grid);
+    }
+
+    int floor_y = (int)cy + (int)h - 10;
+    int top_y   = (int)cy + 8;
+    float span_y = (float)(floor_y - top_y);
+
+    int x0    = (int)cx + 9;
+    int x_end = (int)cx + (int)w - 9;
+    int max_w = x_end - x0;
+    int g_w   = (glide_val <= 0) ? 0 : (2 + (glide_val * (max_w - 2)) / 127);
+    int x1    = x0 + g_w;
+
+    uint16_t fill_lut[128];
+    uint16_t grid_lut[128];
+    int lut_y0 = ((int)ui_clip_top > (int)cy) ? (int)ui_clip_top : (int)cy;
+    int lut_y1 = ((int)ui_clip_bot < (int)(cy + h)) ? (int)ui_clip_bot : (int)(cy + h);
+    if (h <= 128U) {
+        for (int py = lut_y0; py < lut_y1; py++) {
+            float dist_from_base = (float)(floor_y - py);
+            float frac = (span_y > 1.0f) ? (dist_from_base / span_y) : 0.5f;
+            if (frac < 0.0f) frac = 0.0f;
+            if (frac > 1.0f) frac = 1.0f;
+            float grad_alpha = 0.04f + 0.32f * sqrtf(frac);
+            int idx = py - (int)cy;
+            fill_lut[idx] = blend565(va_bg, line_col, grad_alpha);
+            grid_lut[idx] = blend565(va_grid, line_col, grad_alpha);
+        }
+    }
+
+    if (g_w > 0) {
+        for (int x = 0; x < g_w; x++) {
+            float t0 = (float)x / (float)g_w;
+            float t1 = (float)(x + 1) / (float)g_w;
+            float y0 = (float)floor_y - (t0 * t0) * span_y;
+            float y1 = (float)floor_y - (t1 * t1) * span_y;
+            draw_aa_line_seg(x0 + x, y0, x0 + x + 1, y1, 2.0f, line_col, va_bg, va_grid, cx, cy, w, h, floor_y, false, fill_lut, grid_lut);
+        }
+    }
+    if (g_w == 0) {
+        draw_fill((unsigned)x0, (unsigned)top_y, 2, (unsigned)(floor_y - top_y), line_col);
+    }
+
+    draw_aa_dot(x0, floor_y, 2.4f, 0xFFFF, va_bg);
+    draw_aa_dot(x1, top_y,   2.4f, 0xFFFF, blend565(va_bg, line_col, 0.36f));
+
+    if (glide_val > 0 && g_w > 0 && latched_glide_prog >= 0.0f) {
+        float gp = latched_glide_prog;
+        if (gp > 1.0f) gp = 1.0f;
+        int px = (latched_glide_dir < 0)
+            ? (x1 - (int)roundf(gp * (float)g_w))
+            : (x0 + (int)roundf(gp * (float)g_w));
+        if (px >= x0 && px <= x1) {
+            float tx = (float)(px - x0) / (float)g_w;
+            int py_curve = (int)roundf((float)floor_y - (tx * tx) * span_y);
+            draw_aa_dot(px, py_curve, 2.4f, 0xFFFF, line_col);
+        }
+    }
+}
+
+static void draw_text_aa_2x(unsigned x, unsigned y, const char *s, const AAFont *f, uint16_t fg, uint16_t bg) {
+    if (!ui_band_overlaps(y, (unsigned)f->height * 2U)) return;
+    int cx = (int)x;
+    while (s && *s) {
+        unsigned char c = (unsigned char)*s++;
+        if (c < 32 || c > 126) c = '?';
+        const AAGlyph *g = &f->glyphs[c - 32];
+        const uint8_t *p = &f->data[g->offset];
+        unsigned idx = 0;
+        for (unsigned row = 0; row < g->h; row++) {
+            unsigned py = y + row * 2U;
+            if (py >= 239U) { idx += g->w; continue; }
+            for (unsigned col = 0; col < g->w; col++) {
+                uint8_t byte = p[idx >> 1];
+                uint8_t q = (idx & 1U) ? (byte & 0x0FU) : (byte >> 4);
+                idx++;
+                if (q <= 1U) continue;
+                int px = cx + (int)(col * 2U);
+                if (px < 0 || px >= 239) continue;
+                uint16_t col565 = (q >= 12U) ? fg : blend565(bg, fg, (float)q / 15.0f);
+                draw_fill((unsigned)px, py, 2, 2, col565);
+            }
+        }
+        cx += (int)g->adv * 2;
+    }
+}
+
+static float lfo_wave_eval(int wave, float f, int seg_idx) {
+    switch (wave % 6) {
+        case 0: /* TRI */
+            if (f < 0.25f) return 4.0f * f;
+            if (f < 0.75f) return 2.0f - 4.0f * f;
+            return 4.0f * f - 4.0f;
+        case 1: /* SIN */
+            return sinf(f * 6.2831853f);
+        case 2: /* SAW UP */
+            return -1.0f + 2.0f * f;
+        case 3: /* SAW DN */
+            return 1.0f - 2.0f * f;
+        case 4: /* SQR */
+            return (f < 0.5f) ? 1.0f : -1.0f;
+        default: { /* RND / S&H */
+            unsigned h = ((unsigned)seg_idx * 2654435761U) ^ (((unsigned)seg_idx * 1597U) << 4);
+            h ^= (h >> 13);
+            h *= 1274126177U;
+            return -1.0f + 2.0f * ((float)(h & 0xFFU) / 255.0f);
+        }
+    }
+}
+
+static float filter_eval_resp(int type, bool is_f2, float u, int cutoff, int reso) {
+    if (type == 0) return 1.0f; /* OFF / bypass */
+    float cu = 0.08f + ((float)clamp_val(cutoff, 0, 127) / 127.0f) * 0.84f;
+    float s = (!is_f2 && (type == 1 || type == 2)) ? 13.0f : 8.5f;
+    float d = (u - cu) * s;
+    float r = (float)clamp_val(reso, 0, 127) / 127.0f;
+    float bump = r * 0.72f / (1.0f + d * d * 2.2f);
+    float val = 1.0f;
+    if (!is_f2) {
+        if (type == 1 || type == 3) { /* LP */
+            val = (d <= 0.0f) ? 1.0f : (1.0f / (1.0f + d * d));
+            val += bump;
+        } else { /* HP (2, 4) */
+            val = (d >= 0.0f) ? 1.0f : (1.0f / (1.0f + d * d));
+            val += bump;
+        }
+    } else {
+        if (type == 1) { /* LP12 */
+            val = ((d <= 0.0f) ? 1.0f : (1.0f / (1.0f + d * d))) + bump;
+        } else if (type == 2) { /* HP12 */
+            val = ((d >= 0.0f) ? 1.0f : (1.0f / (1.0f + d * d))) + bump;
+        } else if (type == 3) { /* BP12 */
+            val = (1.0f / (1.0f + d * d)) * (1.0f + r * 0.72f);
+        } else { /* NOTCH (4) */
+            val = 1.0f - (0.90f / (1.0f + d * d * (2.5f + r * 3.0f)));
+        }
+    }
+    if (val < 0.0f) val = 0.0f;
+    if (val > 1.75f) val = 1.75f;
+    return val;
+}
+
+static void render_dual_filter_va(unsigned cx, unsigned cy, unsigned w, unsigned h) {
+    if (!ui_band_overlaps(cy, h)) return;
+    const uint16_t va_bg     = 0x0841;
+    const uint16_t va_grid   = 0x18E3;
+    const uint16_t va_red    = 0xF228;
+    const uint16_t va_purple = 0xAABE;
+    const uint16_t va_amber  = 0xFBE0;
+    const uint16_t va_cyan   = 0x079F;
+    draw_fill(cx, cy, w, h, va_bg);
+    draw_fill(cx, cy, w, 1, 0x3186);
+
+    for (unsigned gy = cy + 20U; gy < cy + h - 6U; gy += 16U) {
+        draw_fill(cx + 2U, gy, w - 4U, 1, va_grid);
+    }
+    for (unsigned gx = cx + 44U; gx < cx + w - 10U; gx += 44U) {
+        draw_fill(gx, cy + 20U, 1, h - 24U, va_grid);
+    }
+
+    char b1[20], b2[24];
+    snprintf(b1, sizeof(b1), "F1:%s", flt_types[flt_type % 5]);
+    draw_text_aa(cx + 8U, cy + 4U, b1, &font_jb_11, (flt_type > 0) ? va_red : 0x7BEF, va_bg);
+    if (flt2_type > 0) {
+        snprintf(b2, sizeof(b2), "F2:%s %s", flt2_types[flt2_type % 5], flt_routing ? "PAR" : "SER");
+    } else {
+        snprintf(b2, sizeof(b2), "F2:OFF");
+    }
+    unsigned bw2 = aa_text_width(&font_jb_11, b2);
+    draw_text_aa(cx + w - 8U - bw2, cy + 4U, b2, &font_jb_11, (flt2_type > 0) ? va_amber : 0x7BEF, va_bg);
+
+    int x0 = (int)cx + 10;
+    int plot_w = (int)w - 20;
+    int floor_y = (int)cy + (int)h - 10;
+    int base_y = (int)cy + 58;
+    float pass_h = (float)(floor_y - base_y);
+
+    uint16_t f1_fill_lut[116], f1_grid_lut[116];
+    uint16_t f2_fill_lut[116], f2_grid_lut[116];
+    uint16_t both_fill_lut[116], both_grid_lut[116];
+    int lut_y0 = ((int)ui_clip_top > (int)cy) ? (int)ui_clip_top : (int)cy;
+    int lut_y1 = ((int)ui_clip_bot < (int)(cy + h)) ? (int)ui_clip_bot : (int)(cy + h);
+    uint16_t f1_line_col = (flt_type > 0) ? va_red : 0x4A49;
+    uint16_t f1_fill_col = (flt_type > 0) ? va_purple : 0x4A49;
+    if (h <= 116U) {
+        for (int py = lut_y0; py < lut_y1; py++) {
+            float frac = (pass_h > 1.0f) ? ((float)(floor_y - py) / pass_h) : 0.5f;
+            if (frac < 0.0f) frac = 0.0f;
+            if (frac > 1.0f) frac = 1.0f;
+            float alpha = 0.05f + 0.28f * sqrtf(frac);
+            int idx = py - (int)cy;
+            f1_fill_lut[idx]   = blend565(va_bg,   f1_fill_col, alpha);
+            f1_grid_lut[idx]   = blend565(va_grid, f1_fill_col, alpha);
+            f2_fill_lut[idx]   = blend565(va_bg,   va_cyan,     alpha);
+            f2_grid_lut[idx]   = blend565(va_grid, va_cyan,     alpha);
+            both_fill_lut[idx] = blend565(f1_fill_lut[idx], va_cyan, alpha);
+            both_grid_lut[idx] = blend565(f1_grid_lut[idx], va_cyan, alpha);
+        }
+    }
+
+    int eff_c2 = flt_link ? clamp_val(flt_cutoff + (flt2_cutoff - 64), 0, 127) : flt2_cutoff;
+    int clip_lo = ((int)ui_clip_top > (int)cy) ? (int)ui_clip_top : (int)cy;
+    int clip_hi = ((int)ui_clip_bot < floor_y) ? (int)ui_clip_bot : floor_y;
+
+    /* Translucent layered fills (Violet for F1, Cyan for F2, blended where they overlap) */
+    for (int px = 0; px <= plot_w; px++) {
+        float u = (float)px / (float)plot_w;
+        int iy1 = (int)roundf((float)floor_y - filter_eval_resp(flt_type, false, u, flt_cutoff, flt_reso) * pass_h);
+        int iy2 = (flt2_type > 0)
+            ? (int)roundf((float)floor_y - filter_eval_resp(flt2_type, true, u, eff_c2, flt2_reso) * pass_h)
+            : floor_y + 10;
+        int top_all = (iy1 < iy2) ? iy1 : iy2;
+        if (top_all < clip_lo) top_all = clip_lo;
+        int col_x = x0 + px;
+        bool on_vgrid = (col_x >= (int)cx + 44 && col_x < (int)(cx + w) - 10 && ((col_x - ((int)cx + 44)) % 44) == 0);
+        for (int py = top_all; py < clip_hi; py++) {
+            bool in1 = (py >= iy1);
+            bool in2 = (flt2_type > 0 && py >= iy2);
+            if (!in1 && !in2) continue;
+            bool on_hgrid = (py >= (int)cy + 20 && py < (int)(cy + h) - 6 && ((py - ((int)cy + 20)) & 15) == 0);
+            int idx = py - (int)cy;
+            uint16_t c;
+            if (in1 && in2) c = (on_vgrid || on_hgrid) ? both_grid_lut[idx] : both_fill_lut[idx];
+            else if (in1)   c = (on_vgrid || on_hgrid) ? f1_grid_lut[idx]   : f1_fill_lut[idx];
+            else            c = (on_vgrid || on_hgrid) ? f2_grid_lut[idx]   : f2_fill_lut[idx];
+            draw_fill((unsigned)col_x, (unsigned)py, 1, 1, c);
+        }
+    }
+
+    float prev_y1 = (float)floor_y - filter_eval_resp(flt_type, false, 0.0f, flt_cutoff, flt_reso) * pass_h;
+    for (int px = 0; px < plot_w; px++) {
+        float u = (float)(px + 1) / (float)plot_w;
+        float cur_y1 = (float)floor_y - filter_eval_resp(flt_type, false, u, flt_cutoff, flt_reso) * pass_h;
+        draw_aa_line_seg(x0 + px, prev_y1, x0 + px + 1, cur_y1, 2.0f, f1_line_col, va_bg, va_grid,
+                         cx, cy, w, h, floor_y, false, NULL, NULL);
+        prev_y1 = cur_y1;
+    }
+
+    if (flt2_type > 0) {
+        float prev_y2 = (float)floor_y - filter_eval_resp(flt2_type, true, 0.0f, eff_c2, flt2_reso) * pass_h;
+        for (int px = 0; px < plot_w; px++) {
+            float u = (float)(px + 1) / (float)plot_w;
+            float cur_y2 = (float)floor_y - filter_eval_resp(flt2_type, true, u, eff_c2, flt2_reso) * pass_h;
+            draw_aa_line_seg(x0 + px, prev_y2, x0 + px + 1, cur_y2, 2.0f, va_amber, va_bg, va_grid,
+                             cx, cy, w, h, floor_y, false, NULL, NULL);
+            prev_y2 = cur_y2;
+        }
+        float cu2 = 0.08f + ((float)eff_c2 / 127.0f) * 0.84f;
+        int nx2 = x0 + (int)roundf(cu2 * (float)plot_w);
+        int ny2 = (int)roundf((float)floor_y - filter_eval_resp(flt2_type, true, cu2, eff_c2, flt2_reso) * pass_h);
+        draw_aa_dot(nx2, ny2, 2.4f, 0xFFFF, va_amber);
+    }
+
+    if (flt_type > 0) {
+        float cu1 = 0.08f + ((float)flt_cutoff / 127.0f) * 0.84f;
+        int nx1 = x0 + (int)roundf(cu1 * (float)plot_w);
+        int ny1 = (int)roundf((float)floor_y - filter_eval_resp(flt_type, false, cu1, flt_cutoff, flt_reso) * pass_h);
+        draw_aa_dot(nx1, ny1, 2.4f, 0xFFFF, va_red);
+    }
+}
+
+static void render_drive_va(unsigned cx, unsigned cy, unsigned w, unsigned h) {
+    if (!ui_band_overlaps(cy, h)) return;
+    const uint16_t va_bg = 0x0841, va_grid = 0x18E3, va_amber = 0xFBE0, va_cyan = 0x079F;
+    draw_fill(cx, cy, w, h, va_bg);
+    draw_fill(cx, cy, w, 1, 0x3186);
+
+    int x0 = (int)cx + 12, plot_w = (int)w - 24;
+    int mid_y = (int)cy + 65;
+    draw_fill(cx + 4U, (unsigned)mid_y, w - 8U, 1, va_grid);
+    draw_fill(cx + w / 2U, cy + 20U, 1, h - 24U, va_grid);
+
+    char b1[20], b2[20];
+    snprintf(b1, sizeof(b1), "DRV:%s", drive_curves[drive_curve % 5]);
+    draw_text_aa(cx + 8U, cy + 4U, b1, &font_jb_11, (drive_curve > 0) ? va_amber : 0x7BEF, va_bg);
+    if (flt_fm_amt > 0) snprintf(b2, sizeof(b2), "FM:%s", flt_fm_sources[flt_fm_src % 4]);
+    else snprintf(b2, sizeof(b2), "FM:OFF");
+    unsigned bw2 = aa_text_width(&font_jb_11, b2);
+    draw_text_aa(cx + w - 8U - bw2, cy + 4U, b2, &font_jb_11, (flt_fm_amt > 0) ? va_cyan : 0x7BEF, va_bg);
+
+    uint16_t fill_lut[116], grid_lut[116];
+    for (int i = 0; i < (int)h && i < 116; i++) {
+        fill_lut[i] = va_bg;
+        grid_lut[i] = va_grid;
+    }
+    float gain = 1.0f + ((float)drive_amt / 127.0f) * 4.5f;
+    float amp_span = 38.0f;
+    uint16_t col = (drive_curve > 0 && drive_amt > 0) ? va_amber : 0x4A49;
+    float prev_y = (float)mid_y;
+    for (int px = 0; px <= plot_w; px++) {
+        float x = ((float)px / (float)plot_w) * 2.0f - 1.0f;
+        float gx = x * gain;
+        float y = x;
+        switch (drive_curve % 5) {
+            case 0: y = x; break;
+            case 1: y = gx / (1.0f + fabsf(gx)); break; /* TANH-like */
+            case 2: y = (gx >= 0.0f) ? (gx / (1.0f + gx)) : (gx / (1.0f - 2.0f * gx)); break; /* DIODE */
+            case 3: y = sinf(gx * 1.5707963f); break; /* SINE FOLD */
+            case 4: y = gx / (1.0f + 0.7f * gx * gx); break; /* MOOG FB */
+        }
+        if (y > 1.0f) y = 1.0f;
+        if (y < -1.0f) y = -1.0f;
+        float cur_y = (float)mid_y - y * amp_span;
+        if (px > 0) {
+            draw_aa_line_seg(x0 + px - 1, prev_y, x0 + px, cur_y, 2.0f, col, va_bg, va_grid,
+                             cx, cy, w, h, mid_y, false, fill_lut, grid_lut);
+        }
+        prev_y = cur_y;
+    }
+}
+
+static void render_keytrack_va(unsigned cx, unsigned cy, unsigned w, unsigned h) {
+    if (!ui_band_overlaps(cy, h)) return;
+    const uint16_t va_bg = 0x0841, va_grid = 0x18E3, va_purple = 0xAABE;
+    draw_fill(cx, cy, w, h, va_bg);
+    draw_fill(cx, cy, w, 1, 0x3186);
+
+    int x0 = (int)cx + 12, plot_w = (int)w - 24;
+    int top_y = (int)cy + 6;
+    int floor_y = (int)cy + (int)h - 14;
+    int mid_y = (top_y + floor_y) / 2;
+
+    const char *octs[] = {"A1", "A2", "A3", "A4", "A5", "A6", "A7"};
+    for (int i = 0; i < 7; i++) {
+        unsigned ox = (unsigned)(x0 + (i * plot_w) / 6);
+        draw_fill(ox, (unsigned)top_y, 1, (unsigned)(floor_y - top_y), va_grid);
+        draw_text_aa(ox - 5U, cy + h - 13U, octs[i], &font_jb_11, (i == 3) ? 0xFBE0 : 0x7BEF, va_bg);
+    }
+    draw_fill(cx + 4U, (unsigned)mid_y, w - 8U, 1, va_grid);
+
+    int curve_val = (int)key_trk_exp - 64;
+
+    if (!key_trk_sw) {
+        draw_fill((unsigned)x0, (unsigned)mid_y, (unsigned)plot_w, 2, 0x4A49);
+        return;
+    }
+
+    uint16_t fill_lut[116], grid_lut[116];
+    int lut_y0 = ((int)ui_clip_top > (int)cy) ? (int)ui_clip_top : (int)cy;
+    int lut_y1 = ((int)ui_clip_bot < (int)(cy + h)) ? (int)ui_clip_bot : (int)(cy + h);
+    float total_span = (float)(floor_y - top_y);
+    if (h <= 116U) {
+        for (int py = lut_y0; py < lut_y1; py++) {
+            float frac = (total_span > 1.0f) ? ((float)(floor_y - py) / total_span) : 0.5f;
+            if (frac < 0.0f) frac = 0.0f;
+            if (frac > 1.0f) frac = 1.0f;
+            float alpha = 0.04f + 0.30f * sqrtf(frac);
+            fill_lut[py - (int)cy] = blend565(va_bg,   va_purple, alpha);
+            grid_lut[py - (int)cy] = blend565(va_grid, va_purple, alpha);
+        }
+    }
+
+    float exp_offset = ((float)key_trk_exp - 64.0f) / 64.0f;
+    float dep_scale = (float)key_trk_dep / 64.0f;
+    float prev_y = (float)mid_y;
+    for (int px = 0; px <= plot_w; px++) {
+        float note = 33.0f + ((float)px / (float)plot_w) * 72.0f;
+        float note_offset = note - 69.0f;
+        float exp_weight = exp2f((note_offset * (1.0f / 36.0f)) * exp_offset);
+        float octaves = (note_offset * (1.0f / 12.0f)) * dep_scale * exp_weight;
+        float cur_y = (float)mid_y - octaves * 3.8f;
+        if (cur_y < (float)top_y) cur_y = (float)top_y;
+        if (cur_y > (float)floor_y) cur_y = (float)floor_y;
+        if (px > 0) {
+            draw_aa_line_seg(x0 + px - 1, prev_y, x0 + px, cur_y, 2.0f, va_purple, va_bg, va_grid,
+                             cx, cy, w, h, floor_y, false, fill_lut, grid_lut);
+        }
+        prev_y = cur_y;
+    }
+    draw_aa_dot(x0 + plot_w / 2, mid_y, 2.4f, 0xFFFF, va_purple);
+}
+
+static void draw_echo_hemi(int cx, int base_y, float rx, float ry, uint16_t col, int side_mask, int thick, unsigned box_y, unsigned box_h) {
+    /* Upper hemisphere (indices 16..32 where sin <= 0 -> y <= base_y).
+     * side_mask: 0 = full upper arch, -1 = left quadrant (16..24), +1 = right quadrant (24..32) */
+    static const int8_t c32[33] = {
+        127, 125, 117, 106, 90, 71, 49, 25, 0, -25, -49, -71, -90, -106, -117, -125,
+        -127, -125, -117, -106, -90, -71, -49, -25, 0, 25, 49, 71, 90, 106, 117, 125, 127
+    };
+    static const int8_t s32[33] = {
+        0, 25, 49, 71, 90, 106, 117, 125, 127, 125, 117, 106, 90, 71, 49, 25,
+        0, -25, -49, -71, -90, -106, -117, -125, -127, -125, -117, -106, -90, -71, -49, -25, 0
+    };
+    int clip_lo = ((int)ui_clip_top > (int)box_y + 18) ? (int)ui_clip_top : ((int)box_y + 18);
+    int clip_hi = ((int)ui_clip_bot < (int)(box_y + box_h) - 2) ? (int)ui_clip_bot : ((int)(box_y + box_h) - 2);
+    if (thick < 1) thick = 1;
+    if (thick > 3) thick = 3;
+    int half = thick / 2;
+    int i_start = (side_mask > 0) ? 24 : 16;
+    int i_end   = (side_mask < 0) ? 24 : 32;
+    for (int i = i_start; i < i_end; i++) {
+        int x1 = cx + (int)roundf(((float)c32[i] * (1.0f / 127.0f)) * rx);
+        int y1 = base_y + (int)roundf(((float)s32[i] * (1.0f / 127.0f)) * ry);
+        int x2 = cx + (int)roundf(((float)c32[i + 1] * (1.0f / 127.0f)) * rx);
+        int y2 = base_y + (int)roundf(((float)s32[i + 1] * (1.0f / 127.0f)) * ry);
+        int dx = x2 - x1, dy = y2 - y1;
+        int steps = (dx < 0 ? -dx : dx);
+        int ady = (dy < 0 ? -dy : dy);
+        if (ady > steps) steps = ady;
+        if (steps < 1) steps = 1;
+        for (int s = 0; s <= steps; s++) {
+            int px = x1 + (dx * s) / steps - half;
+            int py = y1 + (dy * s) / steps - half;
+            int px1 = px + thick;
+            int py1 = py + thick;
+            if (px < 10) px = 10;
+            if (px1 > 230) px1 = 230;
+            if (py < clip_lo) py = clip_lo;
+            if (py1 > clip_hi) py1 = clip_hi;
+            if (px1 > px && py1 > py) {
+                draw_fill((unsigned)px, (unsigned)py, (unsigned)(px1 - px), (unsigned)(py1 - py), col);
+            }
+        }
+    }
+}
+
+static void render_delay_va(unsigned cx, unsigned cy, unsigned w, unsigned h) {
+    if (!ui_band_overlaps(cy, h)) return;
+    const uint16_t va_bg = 0x0841, va_grid = 0x18E3, va_cyan = 0x079F, va_amber = 0xFBE0;
+    draw_fill(cx, cy, w, h, va_bg);
+    draw_fill(cx, cy, w, 1, 0x3186);
+
+    int mid_x = (int)(cx + w / 2U);
+    int base_y = (int)cy + (int)h - 10;
+    draw_fill(cx + 12U, (unsigned)base_y, w - 24U, 1, va_grid);
+    draw_fill((unsigned)mid_x, cy + 20U, 1, (unsigned)(base_y - ((int)cy + 20)), va_grid);
+
+    static const char *delay_mode_full[6] = {"SINGLE", "PING PONG", "DUAL TAP", "SPACE 1", "SPACE 2", "SPACE 3"};
+    char b2[16];
+    draw_text_aa(cx + 8U, cy + 4U, delay_mode_full[DelayMode_LCD % 6], &font_jb_11, DelaySw_LCD ? va_cyan : 0x7BEF, va_bg);
+    snprintf(b2, sizeof(b2), "MIX:%d", DelayMix_LCD);
+    unsigned bw2 = aa_text_width(&font_jb_11, b2);
+    draw_text_aa(cx + w - 8U - bw2, cy + 4U, b2, &font_jb_11, 0x9CF3, va_bg);
+
+    int num_taps = 2 + ((int)DelayFb_LCD * 4) / 127; /* 2..6 receding upper-hemisphere arches */
+    int thick    = 1 + ((int)DelayFb_LCD >= 42 ? 1 : 0) + ((int)DelayFb_LCD >= 85 ? 1 : 0);
+    float time_norm = (float)DelayTime_LCD / 127.0f;
+    float fb_norm   = 0.35f + ((float)DelayFb_LCD / 127.0f) * 0.60f;
+    float mix_norm  = 0.30f + ((float)DelayMix_LCD / 127.0f) * 0.70f;
+    float rx_max    = 56.0f + time_norm * 42.0f;
+    float ry_max    = 46.0f + time_norm * 34.0f;
+    float spread    = (DelayMode_LCD == 1 || DelayMode_LCD == 2) ? (((float)DelayXpand_LCD / 127.0f) * 26.0f) : 0.0f;
+    float wow_amt   = (DelayMode_LCD >= 3) ? (((float)DelayWow_LCD / 127.0f) * 4.5f) : 0.0f;
+    float pulse_pos = latched_dly_u * (float)(num_taps + 1);
+
+    for (int tap = num_taps; tap >= 1; tap--) {
+        float frac = (float)tap / 6.0f;
+        float rx = 14.0f + frac * (rx_max - 14.0f);
+        float ry = 12.0f + frac * (ry_max - 12.0f);
+        if (wow_amt > 0.1f) {
+            float wob = sinf((float)tap * 1.9f + latched_dly_u * 6.2831853f) * wow_amt;
+            rx += wob;
+            ry += wob * 0.8f;
+        }
+        float alpha = mix_norm;
+        for (int k = 1; k < tap; k++) alpha *= fb_norm;
+        float dist_to_pulse = fabsf(pulse_pos - (float)tap);
+        if (DelaySw_LCD && dist_to_pulse < 0.7f) alpha += (1.0f - dist_to_pulse / 0.7f) * 0.45f;
+        if (alpha > 1.0f) alpha = 1.0f;
+
+        if (!DelaySw_LCD) {
+            draw_echo_hemi(mid_x, base_y, rx, ry, 0x3186, 0, thick, cy, h);
+        } else if (DelayMode_LCD == 1) { /* PING PONG: unaltered L/R quadrants pushed outward with top horizontal bridge */
+            int side = (tap & 1) ? -1 : 1;
+            uint16_t base_c = (side < 0) ? va_cyan : va_amber;
+            uint16_t col = blend565(va_bg, base_c, alpha);
+            float rx_pp = rx * 0.74f;
+            float ry_pp = ry * 0.90f;
+            int sp = (int)roundf(spread);
+            draw_echo_hemi(mid_x + side * sp, base_y, rx_pp, ry_pp, col, side, thick, cy, h);
+            if (sp > 0) {
+                int half = thick / 2;
+                int clip_lo = ((int)ui_clip_top > (int)cy + 18) ? (int)ui_clip_top : ((int)cy + 18);
+                int clip_hi = ((int)ui_clip_bot < (int)(cy + h) - 2) ? (int)ui_clip_bot : ((int)(cy + h) - 2);
+                int bx0 = (side < 0) ? (mid_x - sp) : mid_x;
+                int bx1 = (side < 0) ? mid_x : (mid_x + sp);
+                int by0 = base_y - (int)roundf(ry_pp) - half;
+                int by1 = by0 + thick;
+                if (bx0 < 10) bx0 = 10;
+                if (bx1 > 230) bx1 = 230;
+                if (by0 < clip_lo) by0 = clip_lo;
+                if (by1 > clip_hi) by1 = clip_hi;
+                if (bx1 > bx0 && by1 > by0) {
+                    draw_fill((unsigned)bx0, (unsigned)by0, (unsigned)(bx1 - bx0), (unsigned)(by1 - by0), col);
+                }
+            }
+        } else if (DelayMode_LCD == 2) { /* DUAL TAP: offset L/R arches */
+            draw_echo_hemi(mid_x - (int)spread, base_y, rx * 0.74f, ry * 0.90f, blend565(va_bg, va_cyan, alpha), 0, thick, cy, h);
+            draw_echo_hemi(mid_x + (int)spread, base_y, rx * 0.74f, ry * 0.90f, blend565(va_bg, va_amber, alpha), 0, thick, cy, h);
+        } else {
+            uint16_t base_c = (DelayMode_LCD >= 3 && (tap & 1)) ? va_amber : va_cyan;
+            draw_echo_hemi(mid_x, base_y, rx, ry, blend565(va_bg, base_c, alpha), 0, thick, cy, h);
+        }
+    }
+
+    /* Dry center node at bottom horizon */
+    draw_aa_dot(mid_x, base_y, 2.8f, DelaySw_LCD ? 0xFFFF : 0x4A49, va_bg);
+
+    /* Live Echo Pulse traveling outward across the upper hemisphere */
+    if (DelaySw_LCD && pulse_pos > 0.15f && pulse_pos <= (float)num_taps + 0.3f) {
+        float p_frac = pulse_pos / 6.0f;
+        float p_max_frac = (float)num_taps / 6.0f;
+        if (p_frac > p_max_frac) p_frac = p_max_frac;
+        float prx = 14.0f + p_frac * (rx_max - 14.0f);
+        float pry = 12.0f + p_frac * (ry_max - 12.0f);
+        if (DelayMode_LCD == 1) {
+            int cur_tap = (int)pulse_pos;
+            if (cur_tap < 1) cur_tap = 1;
+            int side = (cur_tap & 1) ? -1 : 1;
+            int sp = (int)roundf(spread);
+            /* 45 deg up into the active L or R quadrant */
+            int px = mid_x + side * sp + (int)roundf((float)side * (prx * 0.74f) * 0.707f);
+            int py = base_y - (int)roundf((pry * 0.90f) * 0.707f);
+            draw_aa_dot(px, py, 2.5f, 0xFFFF, (side < 0) ? va_cyan : va_amber);
+        } else if (DelayMode_LCD == 2) {
+            draw_aa_dot(mid_x - (int)spread - (int)(prx * 0.74f * 0.707f), base_y - (int)(pry * 0.90f * 0.707f), 2.2f, 0xFFFF, va_cyan);
+            draw_aa_dot(mid_x + (int)spread + (int)(prx * 0.74f * 0.707f), base_y - (int)(pry * 0.90f * 0.707f), 2.2f, 0xFFFF, va_amber);
+        } else {
+            float ang = 3.14159265f * (1.0f - latched_dly_u); /* sweeps left -> top -> right along upper dome */
+            int px = mid_x + (int)roundf(sinf(ang + 1.5707963f) * prx);
+            int py = base_y - (int)roundf(sinf(ang) * pry);
+            draw_aa_dot(px, py, 2.4f, 0xFFFF, va_cyan);
+        }
+    }
+}
+
+static void render_reverb_va(unsigned cx, unsigned cy, unsigned w, unsigned h) {
+    if (!ui_band_overlaps(cy, h)) return;
+    const uint16_t va_bg = 0x0841, va_grid = 0x18E3, va_purple = 0xAABE;
+    draw_fill(cx, cy, w, h, va_bg);
+    draw_fill(cx, cy, w, 1, 0x3186);
+
+    for (unsigned gy = cy + 22U; gy < cy + h - 8U; gy += 22U) draw_fill(cx + 2U, gy, w - 4U, 1, va_grid);
+    for (unsigned gx = cx + 44U; gx < cx + w - 10U; gx += 44U) draw_fill(gx, cy + 20U, 1, h - 24U, va_grid);
+
+    char b2[16];
+    draw_text_aa(cx + 8U, cy + 4U, "REVERB", &font_jb_11, ReverbSw_LCD ? va_purple : 0x7BEF, va_bg);
+    snprintf(b2, sizeof(b2), "MIX:%d", ReverbMix_LCD);
+    unsigned bw2 = aa_text_width(&font_jb_11, b2);
+    draw_text_aa(cx + w - 8U - bw2, cy + 4U, b2, &font_jb_11, 0x9CF3, va_bg);
+
+    int x0 = (int)cx + 12, plot_w = (int)w - 24;
+    int floor_y = (int)cy + (int)h - 10;
+    int max_h = (int)h - 36;
+    uint16_t col = ReverbSw_LCD ? va_purple : 0x4A49;
+
+    uint16_t fill_lut[116], grid_lut[116];
+    int lut_y0 = ((int)ui_clip_top > (int)cy) ? (int)ui_clip_top : (int)cy;
+    int lut_y1 = ((int)ui_clip_bot < (int)(cy + h)) ? (int)ui_clip_bot : (int)(cy + h);
+    if (h <= 116U) {
+        for (int py = lut_y0; py < lut_y1; py++) {
+            float frac = (max_h > 1) ? ((float)(floor_y - py) / (float)max_h) : 0.5f;
+            if (frac < 0.0f) frac = 0.0f;
+            if (frac > 1.0f) frac = 1.0f;
+            float alpha = 0.05f + 0.30f * sqrtf(frac);
+            fill_lut[py - (int)cy] = blend565(va_bg, col, alpha);
+            grid_lut[py - (int)cy] = blend565(va_grid, col, alpha);
+        }
+    }
+
+    float decay_k = 1.2f + ((float)(127 - ReverbDecay_LCD) / 127.0f) * 4.5f;
+    float damp_scale = 1.0f - ((float)ReverbDamp_LCD / 127.0f) * 0.45f;
+    float mix_scale = 0.35f + ((float)ReverbMix_LCD / 127.0f) * 0.65f;
+    float prev_y = (float)floor_y - (float)max_h * mix_scale;
+    for (int px = 0; px < plot_w; px++) {
+        float u = (float)(px + 1) / (float)plot_w;
+        float env = expf(-u * decay_k) * (1.0f - u * (1.0f - damp_scale));
+        float cur_y = (float)floor_y - env * (float)max_h * mix_scale;
+        draw_aa_line_seg(x0 + px, prev_y, x0 + px + 1, cur_y, 2.0f, col, va_bg, va_grid,
+                         cx, cy, w, h, floor_y, false, fill_lut, grid_lut);
+        prev_y = cur_y;
+    }
+    draw_aa_dot(x0, (int)roundf((float)floor_y - (float)max_h * mix_scale), 2.4f, 0xFFFF, col);
+}
+
+static void render_chorus_va(unsigned cx, unsigned cy, unsigned w, unsigned h) {
+    if (!ui_band_overlaps(cy, h)) return;
+    const uint16_t va_bg = 0x0841, va_grid = 0x18E3, va_green = 0x3687, va_cyan = 0x079F;
+    draw_fill(cx, cy, w, h, va_bg);
+    draw_fill(cx, cy, w, 1, 0x3186);
+
+    int mid_y = (int)cy + 65;
+    draw_fill(cx + 4U, (unsigned)mid_y, w - 8U, 1, va_grid);
+    for (unsigned gx = cx + 44U; gx < cx + w - 10U; gx += 44U) draw_fill(gx, cy + 20U, 1, h - 24U, va_grid);
+
+    char b2[16];
+    draw_text_aa(cx + 8U, cy + 4U, "CHORUS", &font_jb_11, ChorusSw_LCD ? va_green : 0x7BEF, va_bg);
+    snprintf(b2, sizeof(b2), "MIX:%d", ChorusMix_LCD);
+    unsigned bw2 = aa_text_width(&font_jb_11, b2);
+    draw_text_aa(cx + w - 8U - bw2, cy + 4U, b2, &font_jb_11, 0x9CF3, va_bg);
+
+    int x0 = (int)cx + 10, plot_w = (int)w - 20;
+    float amp = 6.0f + ((float)ChorusDepth_LCD / 127.0f) * 30.0f;
+    float cyc = 1.5f + ((float)ChorusRate_LCD / 127.0f) * 4.5f;
+    uint16_t c1 = ChorusSw_LCD ? va_green : 0x4A49;
+    uint16_t c2 = ChorusSw_LCD ? va_cyan : 0x3186;
+    float prev_y1 = (float)mid_y;
+    float prev_y2 = (float)mid_y - sinf(2.1f) * amp;
+    for (int px = 0; px < plot_w; px++) {
+        float u = (float)(px + 1) / (float)plot_w;
+        float cur_y1 = (float)mid_y - sinf(u * cyc * 6.2831853f) * amp;
+        float cur_y2 = (float)mid_y - sinf(u * cyc * 6.2831853f + 2.1f) * amp;
+        draw_aa_line_seg(x0 + px, prev_y2, x0 + px + 1, cur_y2, 1.8f, c2, va_bg, va_grid, cx, cy, w, h, mid_y, false, NULL, NULL);
+        draw_aa_line_seg(x0 + px, prev_y1, x0 + px + 1, cur_y1, 2.0f, c1, va_bg, va_grid, cx, cy, w, h, mid_y, false, NULL, NULL);
+        prev_y1 = cur_y1;
+        prev_y2 = cur_y2;
+    }
+}
+
+static void render_phaser_va(unsigned cx, unsigned cy, unsigned w, unsigned h) {
+    if (!ui_band_overlaps(cy, h)) return;
+    const uint16_t va_bg = 0x0841, va_grid = 0x18E3, va_amber = 0xFBE0;
+    draw_fill(cx, cy, w, h, va_bg);
+    draw_fill(cx, cy, w, 1, 0x3186);
+
+    for (unsigned gy = cy + 22U; gy < cy + h - 8U; gy += 22U) draw_fill(cx + 2U, gy, w - 4U, 1, va_grid);
+    for (unsigned gx = cx + 44U; gx < cx + w - 10U; gx += 44U) draw_fill(gx, cy + 20U, 1, h - 24U, va_grid);
+
+    char b2[16];
+    draw_text_aa(cx + 8U, cy + 4U, "PHASER", &font_jb_11, PhaserSw_LCD ? va_amber : 0x7BEF, va_bg);
+    snprintf(b2, sizeof(b2), "MIX:%d", PhaserMix_LCD);
+    unsigned bw2 = aa_text_width(&font_jb_11, b2);
+    draw_text_aa(cx + w - 8U - bw2, cy + 4U, b2, &font_jb_11, 0x9CF3, va_bg);
+
+    int x0 = (int)cx + 10, plot_w = (int)w - 20;
+    int floor_y = (int)cy + (int)h - 10;
+    int top_y = (int)cy + 26;
+    float span = (float)(floor_y - top_y);
+    uint16_t col = PhaserSw_LCD ? va_amber : 0x4A49;
+
+    uint16_t fill_lut[116], grid_lut[116];
+    int lut_y0 = ((int)ui_clip_top > (int)cy) ? (int)ui_clip_top : (int)cy;
+    int lut_y1 = ((int)ui_clip_bot < (int)(cy + h)) ? (int)ui_clip_bot : (int)(cy + h);
+    if (h <= 116U) {
+        for (int py = lut_y0; py < lut_y1; py++) {
+            float frac = (span > 1.0f) ? ((float)(floor_y - py) / span) : 0.5f;
+            if (frac < 0.0f) frac = 0.0f;
+            if (frac > 1.0f) frac = 1.0f;
+            float alpha = 0.04f + 0.28f * sqrtf(frac);
+            fill_lut[py - (int)cy] = blend565(va_bg, col, alpha);
+            grid_lut[py - (int)cy] = blend565(va_grid, col, alpha);
+        }
+    }
+
+    int notches = 2 + (int)(PhaserStages_LCD % 3); /* 2, 3, or 4 notches */
+    float dep = 0.25f + ((float)PhaserDepth_LCD / 127.0f) * 0.65f;
+    float fb = ((float)PhaserFb_LCD / 127.0f) * 0.28f;
+    float prev_y = (float)top_y + span * 0.35f;
+    for (int px = 0; px < plot_w; px++) {
+        float u = (float)(px + 1) / (float)plot_w;
+        float s = sinf(u * (float)notches * 3.14159265f);
+        float notch_val = 0.65f + fb - dep * (s * s);
+        if (notch_val < 0.05f) notch_val = 0.05f;
+        if (notch_val > 0.96f) notch_val = 0.96f;
+        float cur_y = (float)floor_y - notch_val * span;
+        draw_aa_line_seg(x0 + px, prev_y, x0 + px + 1, cur_y, 2.0f, col, va_bg, va_grid,
+                         cx, cy, w, h, floor_y, false, fill_lut, grid_lut);
+        prev_y = cur_y;
+    }
+}
+
+static void render_ringmod_va(unsigned cx, unsigned cy, unsigned w, unsigned h) {
+    if (!ui_band_overlaps(cy, h)) return;
+    const uint16_t va_bg = 0x0841, va_grid = 0x18E3, va_red = 0xF228;
+    draw_fill(cx, cy, w, h, va_bg);
+    draw_fill(cx, cy, w, 1, 0x3186);
+
+    int mid_y = (int)cy + 65;
+    draw_fill(cx + 4U, (unsigned)mid_y, w - 8U, 1, va_grid);
+    for (unsigned gx = cx + 44U; gx < cx + w - 10U; gx += 44U) draw_fill(gx, cy + 20U, 1, h - 24U, va_grid);
+
+    char b2[16];
+    draw_text_aa(cx + 8U, cy + 4U, "RING MOD", &font_jb_11, RingModSw_LCD ? va_red : 0x7BEF, va_bg);
+    snprintf(b2, sizeof(b2), "MIX:%d", RingModMix_LCD);
+    unsigned bw2 = aa_text_width(&font_jb_11, b2);
+    draw_text_aa(cx + w - 8U - bw2, cy + 4U, b2, &font_jb_11, 0x9CF3, va_bg);
+
+    int x0 = (int)cx + 10, plot_w = (int)w - 20;
+    float amp = 14.0f + ((float)RingModMix_LCD / 127.0f) * 24.0f;
+    float f_car = 3.0f + ((float)RingModFreq_LCD / 127.0f) * 14.0f;
+    uint16_t col = RingModSw_LCD ? va_red : 0x4A49;
+    float prev_y = (float)mid_y;
+    for (int px = 0; px < plot_w; px++) {
+        float u = (float)(px + 1) / (float)plot_w;
+        float mod = sinf(u * 2.0f * 6.2831853f);
+        float cur_y = (float)mid_y - sinf(u * f_car * 6.2831853f) * mod * amp;
+        draw_aa_line_seg(x0 + px, prev_y, x0 + px + 1, cur_y, 1.8f, col, va_bg, va_grid, cx, cy, w, h, mid_y, false, NULL, NULL);
+        prev_y = cur_y;
+    }
+}
+
+static void render_panner_va(unsigned cx, unsigned cy, unsigned w, unsigned h) {
+    if (!ui_band_overlaps(cy, h)) return;
+    const uint16_t va_bg = 0x0841, va_grid = 0x18E3, va_blue = 0x539B, va_cyan = 0x079F;
+    draw_fill(cx, cy, w, h, va_bg);
+    draw_fill(cx, cy, w, 1, 0x3186);
+
+    char b2[16];
+    draw_text_aa(cx + 8U, cy + 4U, "AUTO PAN", &font_jb_11, (PanMode_LCD > 0) ? va_blue : 0x7BEF, va_bg);
+    snprintf(b2, sizeof(b2), "DEP:%d", PanDepth_LCD);
+    unsigned bw2 = aa_text_width(&font_jb_11, b2);
+    draw_text_aa(cx + w - 8U - bw2, cy + 4U, b2, &font_jb_11, 0x9CF3, va_bg);
+
+    int x0 = (int)cx + 16, bar_w = (int)w - 32;
+    int bar_y = (int)cy + 42;
+    draw_text_aa((unsigned)x0, (unsigned)(bar_y - 14), "L", &font_jb_11, 0x9CF3, va_bg);
+    draw_text_aa((unsigned)(x0 + bar_w / 2 - 3), (unsigned)(bar_y - 14), "C", &font_jb_11, 0x9CF3, va_bg);
+    draw_text_aa((unsigned)(x0 + bar_w - 6), (unsigned)(bar_y - 14), "R", &font_jb_11, 0x9CF3, va_bg);
+    draw_fill((unsigned)x0, (unsigned)bar_y, (unsigned)bar_w, 6, va_grid);
+    draw_fill((unsigned)(x0 + bar_w / 2), (unsigned)(bar_y - 2), 1, 10, 0x4A49);
+
+    int ctr_x = x0 + ((int)PanCenter_LCD * bar_w) / 127;
+    int half_sw = ((int)PanDepth_LCD * (bar_w / 2)) / 127;
+    int sw_l = ctr_x - half_sw; if (sw_l < x0) sw_l = x0;
+    int sw_r = ctr_x + half_sw; if (sw_r > x0 + bar_w) sw_r = x0 + bar_w;
+    if (PanMode_LCD > 0 && sw_r > sw_l) {
+        draw_fill((unsigned)sw_l, (unsigned)bar_y, (unsigned)(sw_r - sw_l), 6, va_blue);
+    }
+    draw_aa_dot(ctr_x, bar_y + 3, 3.0f, 0xFFFF, va_blue);
+
+    /* Pan LFO wave preview below the stereo bar */
+    int mid_y = (int)cy + 84;
+    float amp = 6.0f + ((float)PanDepth_LCD / 127.0f) * 16.0f;
+    float cyc = 1.0f + ((float)PanRate_LCD / 127.0f) * 5.0f;
+    uint16_t wcol = (PanMode_LCD > 0) ? va_cyan : 0x4A49;
+    float prev_y = (float)mid_y;
+    for (int px = 0; px < bar_w; px++) {
+        float u = (float)(px + 1) / (float)bar_w;
+        float cur_y = (float)mid_y - sinf(u * cyc * 6.2831853f) * amp;
+        draw_aa_line_seg(x0 + px, prev_y, x0 + px + 1, cur_y, 1.8f, wcol, va_bg, va_grid, cx, cy, w, h, mid_y, false, NULL, NULL);
+        prev_y = cur_y;
+    }
+}
+
+static const char *lfo_wave_short[6] = {"TRIAN", "SINE", "SAW UP", "SAW DN", "SQUAR", "RANDM"};
+
+static void render_lfo_wave_va(unsigned cx, unsigned cy, unsigned w, unsigned h,
+                               int wave, int speed, int depth, uint16_t accent_col, float anim_u,
+                               float speed_mod, float depth_mod) {
+    if (!ui_band_overlaps(cy, h)) return;
+    const uint16_t va_bg   = 0x0841;
+    const uint16_t va_grid = 0x18E3;
+    draw_fill(cx, cy, w, h, va_bg);
+    draw_fill(cx, cy, w, 1, 0x3186);
+
+    float hz = lfo_ui_speed_hz(speed) * speed_mod;
+    if (hz < 0.01f) hz = 0.01f;
+    float cycles = lfo_ui_cycles_f(hz);
+
+    for (unsigned gy = cy + 28U; gy < cy + h - 8U; gy += 34U) {
+        draw_fill(cx + 2U, gy, w - 4U, 1, va_grid);
+    }
+    for (unsigned gx = cx + 44U; gx < cx + w - 10U; gx += 44U) {
+        draw_fill(gx, cy + 20U, 1, h - 24U, va_grid);
+    }
+
+    draw_text_aa(cx + 10U, cy + 5U, lfo_wave_short[wave % 6], &font_jb_11, accent_col, va_bg);
+    char hz_str[16];
+    if (hz < 10.0f) snprintf(hz_str, sizeof(hz_str), "%.2f Hz", hz);
+    else snprintf(hz_str, sizeof(hz_str), "%.1f Hz", hz);
+    unsigned hw = aa_text_width(&font_jb_11, hz_str);
+    draw_text_aa(cx + w - 10U - hw, cy + 5U, hz_str, &font_jb_11, 0x9CF3, va_bg);
+
+    int x0 = (int)cx + 10;
+    int plot_w = (int)w - 20;
+    int mid_y = (int)cy + 65;
+    float eff_depth = (float)clamp_val(depth, 0, 127) * depth_mod;
+    if (eff_depth < 0.0f) eff_depth = 0.0f;
+    if (eff_depth > 127.0f) eff_depth = 127.0f;
+    float amp_span = 4.0f + (eff_depth / 127.0f) * 36.0f;
+    uint16_t trace_col = (eff_depth > 0.5f) ? accent_col : 0x4A49;
+
+    uint16_t fill_lut[116];
+    uint16_t grid_lut[116];
+    for (int i = 0; i < (int)h && i < 116; i++) {
+        fill_lut[i] = va_bg;
+        grid_lut[i] = va_grid;
+    }
+
+    int rnd_steps = (int)(cycles * 6.0f + 0.5f);
+    if (rnd_steps < 6) rnd_steps = 6;
+    float prev_y = (float)mid_y - lfo_wave_eval(wave, 0.0f, 0) * amp_span;
+    for (int px = 0; px < plot_w; px++) {
+        float t1 = (float)(px + 1) / (float)plot_w;
+        float cyc_pos = t1 * cycles;
+        float f = cyc_pos - floorf(cyc_pos);
+        int seg = (int)(t1 * (float)rnd_steps);
+        float cur_y = (float)mid_y - lfo_wave_eval(wave, f, seg) * amp_span;
+        draw_aa_line_seg(x0 + px, prev_y, x0 + px + 1, cur_y, 2.0f, trace_col, va_bg, va_grid,
+                         cx, cy, w, h, mid_y, false, fill_lut, grid_lut);
+        prev_y = cur_y;
+    }
+
+    if (hz <= 7.5f && plot_w > 0) {
+        float u = anim_u;
+        if (u < 0.0f) u = 0.0f;
+        if (u > 1.0f) u = 1.0f;
+        float cyc_pos = u * cycles;
+        float f = cyc_pos - floorf(cyc_pos);
+        int seg = (int)(u * (float)rnd_steps);
+        int nx = x0 + (int)roundf(u * (float)plot_w);
+        int ny = (int)roundf((float)mid_y - lfo_wave_eval(wave, f, seg) * amp_span);
+        draw_aa_dot(nx, ny, 2.6f, 0xFFFF, va_bg);
+    }
+}
+
+void bpsynth_ui_draw_splash_credits(void (*fill_fn)(unsigned x, unsigned y, unsigned w, unsigned h, uint16_t col)) {
+    draw_fill = fill_fn;
+#if !defined(FM1_HOST_TEST) || defined(FM1_OPEN_WEB)
+    bpsynth_get_paint_clip(&ui_paint_rendering, &ui_clip_top, &ui_clip_bot);
+#else
+    ui_paint_rendering = 1;
+    ui_clip_top = 0;
+    ui_clip_bot = 240;
+#endif
+    draw_text_aa_2x(55U, 182U, "Created by",     &font_jb_11, 0xDD5F, 0x0000);
+    draw_text_aa_2x(28U, 209U, "Blaine Perkins", &font_sg_14, 0xDD5F, 0x0000);
+}
+
 void bpsynth_ui_render(void (*fill_fn)(unsigned x, unsigned y, unsigned w, unsigned h, uint16_t col),
                        void (*text_fn)(unsigned x, unsigned y, const char *s, unsigned scale, uint16_t col, uint16_t bg)) {
     draw_fill = fill_fn;
@@ -3390,7 +5668,7 @@ void bpsynth_ui_render(void (*fill_fn)(unsigned x, unsigned y, unsigned w, unsig
 
     uint32_t now = HAL_GetTick();
 
-#ifndef FM1_HOST_TEST
+#if !defined(FM1_HOST_TEST) || defined(FM1_OPEN_WEB)
     bpsynth_get_paint_clip(&ui_paint_rendering, &ui_clip_top, &ui_clip_bot);
 #else
     ui_paint_rendering = 1;
@@ -3407,6 +5685,54 @@ void bpsynth_ui_render(void (*fill_fn)(unsigned x, unsigned y, unsigned w, unsig
         last_seq_step_drawn = seq_step;
         last_gater_step_drawn = gater_step;
         last_arp_anim_ms = now;
+        last_pwm_anim_ms = now;
+        latched_pwm_disp = get_live_pwm_disp();
+        last_pwm_duty_drawn = latched_pwm_disp;
+        last_glide_anim_ms = now;
+        latched_glide_prog = ui_live_glide_prog;
+        latched_glide_dir = ui_live_glide_dir;
+        last_glide_prog_drawn = (portamento > 0 && latched_glide_prog >= 0.0f) ? (int)roundf(latched_glide_prog * 200.0f) : -1;
+        last_env_anim_ms = now;
+        latched_amp_pos = ui_live_amp_pos;
+        latched_flt_pos = ui_live_flt_pos;
+        latched_pitch_pos = ui_live_pitch_pos;
+        latched_vibr_asr_pos = ui_live_vibr_asr_pos;
+        latched_trem_asr_pos = ui_live_trem_asr_pos;
+        latched_flt_asr_pos = ui_live_flt_asr_pos;
+        {
+            float apos = (env_tab == 0) ? latched_amp_pos : ((env_tab == 1) ? latched_flt_pos : latched_pitch_pos);
+            last_env_pos_drawn = (apos >= 0.0f) ? (int)roundf(apos * 200.0f) : -1;
+            float lapos = (lfo_tab == 0) ? latched_vibr_asr_pos : ((lfo_tab == 1) ? latched_trem_asr_pos : latched_flt_asr_pos);
+            last_lfo_env_pos_drawn = (lapos >= 0.0f) ? (int)roundf(lapos * 200.0f) : -1;
+        }
+        latched_max_voices = ui_live_max_voices;
+        latched_active_voices = ui_live_active_voices;
+        last_max_voices_drawn = latched_max_voices;
+        last_active_voices_drawn = latched_active_voices;
+        {
+            uint32_t dt_ms = now - last_lfo_anim_ms;
+            if (dt_ms > 250U) dt_ms = 40U;
+            last_lfo_anim_ms = now;
+            int spd = (lfo_tab == 0) ? vibr_speed : ((lfo_tab == 1) ? amp_lfo_rate : flt_lfo_speed);
+            latched_lfo_speed_mod = (lfo_tab == 0) ? ui_live_vibr_speed_mod : ((lfo_tab == 1) ? ui_live_trem_speed_mod : ui_live_flt_speed_mod);
+            latched_lfo_depth_mod = (lfo_tab == 0) ? ui_live_vibr_depth_mod : ((lfo_tab == 1) ? ui_live_trem_depth_mod : ui_live_flt_depth_mod);
+            float hz = lfo_ui_speed_hz(spd) * latched_lfo_speed_mod;
+            if (hz < 0.01f) hz = 0.01f;
+            float cycles = lfo_ui_cycles_f(hz);
+            latched_lfo_u += ((float)dt_ms * 0.001f * hz) / cycles;
+            latched_lfo_u -= floorf(latched_lfo_u);
+        }
+        {
+            uint32_t dt_dly = now - last_dly_anim_ms;
+            if (dt_dly > 250U) dt_dly = 40U;
+            last_dly_anim_ms = now;
+            float delay_s = 0.14f + ((float)DelayTime_LCD / 127.0f) * 0.90f;
+            float num_taps_f = 2.0f + ((float)DelayFb_LCD * 4.0f) / 127.0f;
+            float sweep_s = delay_s * (num_taps_f * 0.45f);
+            if (sweep_s < 0.25f) sweep_s = 0.25f;
+            latched_dly_u += ((float)dt_dly * 0.001f) / sweep_s;
+            latched_dly_u -= floorf(latched_dly_u);
+        }
         draw_fill(0, 0, 240, 240, COL_BG);
         return;
     }
@@ -3544,29 +5870,78 @@ void bpsynth_ui_render(void (*fill_fn)(unsigned x, unsigned y, unsigned w, unsig
     }
 
     /* 2. Top Header */
-    draw_fill(0, 0, 240, 24, COL_PANEL);
-    draw_fill(0, 24, 240, 1, COL_BORDER);
+    if (current_page == BPSYNTH_PAGE_ENV || current_page == BPSYNTH_PAGE_ENGINE ||
+        current_page == BPSYNTH_PAGE_LFO || current_page == BPSYNTH_PAGE_FILTER ||
+        current_page == BPSYNTH_PAGE_FX) {
+        const uint16_t hdr_bg = 0x0841;
+        draw_fill(0, 0, 240, 17, hdr_bg);
+        draw_fill(0, 17, 240, 1, 0x2104);
 
-    char top_left[16];
-    strcpy(top_left, activePresetBank == 1 ? "U:" : "P:");
-    if (activePresetSlot + 1 < 10) strcat(top_left, "00");
-    else if (activePresetSlot + 1 < 100) strcat(top_left, "0");
-    char pnum_str[8];
-    int_to_str(pnum_str, activePresetSlot + 1);
-    strcat(top_left, pnum_str);
-    draw_text_7x10(8, 7, top_left, COL_ACCENT, COL_PANEL);
+        char top_left[16];
+        strcpy(top_left, activePresetBank == 1 ? "U:" : "P:");
+        if (activePresetSlot + 1 < 10) strcat(top_left, "00");
+        else if (activePresetSlot + 1 < 100) strcat(top_left, "0");
+        char pnum_str[8];
+        int_to_str(pnum_str, activePresetSlot + 1);
+        strcat(top_left, pnum_str);
+        draw_text_aa(6, 3, top_left, &font_jb_11, 0xFBE0, hdr_bg);
 
-    /* Preset Name at top in Font11x18 (shifted left by 1 char / 12px to clear MONO 3-OSC) */
-    unsigned name_w = (unsigned)strlen(psMemCopy) * 12;
-    int center_name_x = ((240 - (int)name_w) / 2) - 12;
-    if (center_name_x < 52) center_name_x = 52;
-    draw_text_11x18(center_name_x, 3, psMemCopy, COL_TEXT, COL_PANEL);
+        char name_trim[16];
+        strncpy(name_trim, psMemCopy, 15);
+        name_trim[15] = '\0';
+        int nlen = (int)strlen(name_trim);
+        while (nlen > 0 && name_trim[nlen - 1] == ' ') name_trim[--nlen] = '\0';
 
-    /* Engine Type right-aligned */
-    const char *eng = get_engine_name(engineMode);
-    unsigned eng_len = strlen(eng);
-    unsigned eng_x = 232 - (eng_len * 6);
-    draw_text(eng_x, 7, eng, 1, COL_AMBER, COL_PANEL);
+        int max_v = latched_max_voices;
+        if (max_v < 1) max_v = 1;
+        if (max_v > 6) max_v = 6;
+        int act_v = latched_active_voices;
+        if (act_v < 0) act_v = 0;
+        if (act_v > max_v) act_v = max_v;
+
+        uint16_t pip_active_col = 0x2FE6; /* Green: voices available */
+        if (act_v >= max_v) {
+            pip_active_col = 0xF228;      /* Red: all voices used */
+        } else if (max_v >= 2 && act_v == max_v - 1) {
+            pip_active_col = 0xFFE0;      /* Yellow: 1 voice left */
+        }
+
+        for (int i = 0; i < max_v; i++) {
+            int px = 231 - (max_v - 1 - i) * 9;
+            uint16_t pcol = (i < act_v) ? pip_active_col : 0x4A49;
+            draw_aa_dot(px, 8, 2.6f, pcol, hdr_bg);
+        }
+
+        unsigned pips_left = (unsigned)(231 - (max_v - 1) * 9 - 8);
+        unsigned left_end = 6U + aa_text_width(&font_jb_11, top_left) + 6U;
+        unsigned name_w = aa_text_width(&font_jb_11, name_trim);
+        int name_x = (int)(left_end + ((pips_left > left_end + name_w) ? (pips_left - left_end - name_w) / 2U : 0U));
+        draw_text_aa((unsigned)name_x, 3, name_trim, &font_jb_11, 0xFFFF, hdr_bg);
+    } else {
+        draw_fill(0, 0, 240, 24, COL_PANEL);
+        draw_fill(0, 24, 240, 1, COL_BORDER);
+
+        char top_left[16];
+        strcpy(top_left, activePresetBank == 1 ? "U:" : "P:");
+        if (activePresetSlot + 1 < 10) strcat(top_left, "00");
+        else if (activePresetSlot + 1 < 100) strcat(top_left, "0");
+        char pnum_str[8];
+        int_to_str(pnum_str, activePresetSlot + 1);
+        strcat(top_left, pnum_str);
+        draw_text_7x10(8, 7, top_left, COL_ACCENT, COL_PANEL);
+
+        /* Preset Name at top in Font11x18 (shifted left by 1 char / 12px to clear MONO 3-OSC) */
+        unsigned name_w = (unsigned)strlen(psMemCopy) * 12;
+        int center_name_x = ((240 - (int)name_w) / 2) - 12;
+        if (center_name_x < 52) center_name_x = 52;
+        draw_text_11x18(center_name_x, 3, psMemCopy, COL_TEXT, COL_PANEL);
+
+        /* Engine Type right-aligned */
+        const char *eng = get_engine_name(engineMode);
+        unsigned eng_len = strlen(eng);
+        unsigned eng_x = 232 - (eng_len * 6);
+        draw_text(eng_x, 7, eng, 1, COL_AMBER, COL_PANEL);
+    }
 
     /* Toast Notification */
     if (now < toast_until && toast_msg) {
@@ -3781,36 +6156,23 @@ void bpsynth_ui_render(void (*fill_fn)(unsigned x, unsigned y, unsigned w, unsig
     if (current_page == BPSYNTH_PAGE_ENGINE) {
         /* Tab Bar */
         if (engineMode == 1) {
-            draw_fill(10, 28, 220, 16, COL_PANEL);
-            draw_fill(10, 44, 220, 1, COL_BORDER);
-            const char* etabs[] = {"1.OSC", "2.PWM", "3.SYNC", (classic_playMode == 0) ? "4.SUB" : "4.VCO3", "5.MOD"};
+            const char *ctabs[5] = {"OSC", "PWM", "SYNC", (classic_playMode == 0) ? "SUB" : "OSC3", "MOD"};
+            const unsigned ctabs_x[5] = {3U, 50U, 97U, 144U, 191U};
             for (int t = 0; t < 5; t++) {
-                unsigned tx = 12 + t * 43;
-                bool active = (engine_tab == t);
-                if (active) {
-                    draw_fill(tx, 30, 41, 14, COL_ACCENT);
-                    draw_text(tx + 2, 33, etabs[t], 1, COL_BG, COL_ACCENT);
-                } else {
-                    draw_text(tx + 2, 33, etabs[t], 1, COL_DIM, COL_PANEL);
-                }
+                draw_pill_tab(ctabs_x[t], 20U, 46U, 22U, ctabs[t], (engine_tab == t), 0x539B);
+            }
+        } else if (engineMode == 0) {
+            const char *stabs[3] = {"OSC", "PWM", "VOICE"};
+            const unsigned stabs_x[3] = {8U, 84U, 160U};
+            const unsigned stabs_w[3] = {72U, 72U, 72U};
+            for (int t = 0; t < 3; t++) {
+                draw_pill_tab(stabs_x[t], 20U, stabs_w[t], 22U, stabs[t], (engine_tab == t), 0x539B);
             }
         } else {
-            char tab_info[24];
-            int max_tabs = 2;
-            char t1[4], t2[4];
-            int_to_str(t1, engine_tab + 1);
-            int_to_str(t2, max_tabs);
-            strcpy(tab_info, "TAB ");
-            strcat(tab_info, t1);
-            strcat(tab_info, "/");
-            strcat(tab_info, t2);
-            draw_text(12, 32, tab_info, 1, COL_ACCENT, COL_BG);
-
-            /* Mode indicator next to Tab indicator on Tab 1 */
-            if (engine_tab == 1 && engineMode != 2) {
-                const char *mode_badge = (pwm_wav > 0) ? "[MANUAL SHAPE]" : ((pwm_depth > 0) ? "[LFO PWM]" : "[EG FOLLOW]");
-                uint16_t mode_badge_col = (pwm_wav > 0) ? COL_AMBER : ((pwm_depth > 0) ? COL_ACCENT : COL_LAVENDER);
-                draw_text(76, 32, mode_badge, 1, mode_badge_col, COL_BG);
+            const char *ftabs[2] = {"FM", "VOICE"};
+            const unsigned ftabs_x[2] = {8U, 122U};
+            for (int t = 0; t < 2; t++) {
+                draw_pill_tab(ftabs_x[t], 20U, 110U, 22U, ftabs[t], (engine_tab == t), 0x539B);
             }
         }
 
@@ -3898,508 +6260,452 @@ void bpsynth_ui_render(void (*fill_fn)(unsigned x, unsigned y, unsigned w, unsig
                 }
             }
         } else {
-            /* Engine Overview Hero Graphic in upper zone (y=48..122) */
-            if (ui_band_overlaps(48, 75)) {
-                draw_fill(12, 48, 216, 75, COL_BG);
-                draw_fill(12, 48, 216, 1, COL_BORDER);
-                draw_fill(12, 122, 216, 1, COL_BORDER);
-                if (engineMode == 1) {
+            /* Engine Overview Hero Graphic in upper zone */
+            if (engineMode == 0) {
+                if (ui_band_overlaps(44, 115)) {
+                    static const uint16_t super_cols[3] = { 0x079F, 0xF228, 0xFBE0 };
+                    draw_fill(8, 44, 224, 115, 0x0841);
+                    draw_fill(8, 44, 224, 1, 0x3186);
+                    if (engine_tab == 1) {
+                        bool has_p = false, has_w = false;
+                        get_engine_pwm_targets(&has_p, &has_w);
+                        unsigned tw = aa_text_width(&font_jb_11, "SUPER OSC");
+                        draw_text_aa(120U - tw / 2U, 48U, "SUPER OSC", &font_jb_11, 0x9CF3, 0x0841);
+                        if (!has_p && !has_w) {
+                            render_wave_graphic_col(14, 64, 212, 86, 0, pwm_wav, 0x4A49, 0x0841, 0x18E3);
+                        } else {
+                            int pwm_disp = (pwm_wav > 0) ? pwm_wav : latched_pwm_disp;
+                            render_wave_graphic_col(14, 64, 212, 86, super_wave, pwm_disp, super_cols[super_wave % 3], 0x0841, 0x18E3);
+                        }
+                    } else if (engine_tab == 2) {
+                        render_voice_routing_graphic(8, 44, 224, 115, legato, paraphonic_mode);
+                    } else if (super_focus_mode == SUPER_FOCUS_DETUNE) {
+                        render_super_detune_graphic(14, 50, 212, 103, super_spread, get_super_osc_count());
+                    } else if (super_focus_mode == SUPER_FOCUS_GLIDE) {
+                        render_glide_graphic(8, 44, 224, 115, portamento, 0x34DF);
+                    } else {
+                        unsigned tw = aa_text_width(&font_jb_11, "SUPER OSC");
+                        draw_text_aa(120U - tw / 2U, 48U, "SUPER OSC", &font_jb_11, 0x9CF3, 0x0841);
+                        int pwm_disp = (pwm_wav > 0) ? pwm_wav : latched_pwm_disp;
+                        render_wave_graphic_col(14, 64, 212, 86, super_wave, pwm_disp, super_cols[super_wave % 3], 0x0841, 0x18E3);
+                    }
+                }
+            } else if (engineMode == 1) {
+                if (ui_band_overlaps(44, 115)) {
+                    static const uint16_t wave_cols[5] = { 0x079F, 0xF228, 0xFBE0, 0xFBE0, 0x570E };
+                    draw_fill(8, 44, 224, 115, 0x0841);
+                    draw_fill(8, 44, 224, 1, 0x3186);
                     int w1 = (classic_playMode == 0) ? poly2_wave1 : mono_wave1;
                     int w2 = (classic_playMode == 0) ? poly2_wave2 : mono_wave2;
-                    draw_text_7x10(18, 52, (classic_playMode == 0) ? "CLASSIC 4V POLY" : "CLASSIC 3-OSC MONO", COL_AMBER, 0);
-                    render_wave_graphic(18, 66, 96, 50, w1, pwm_wav);
-                    render_wave_graphic(126, 66, 96, 50, w2, pwm_wav);
-                } else if (engineMode == 0) {
-                    draw_text_7x10(18, 52, get_super_wave_name(super_wave), COL_AMBER, 0);
-                    render_spread_graphic(18, 66, 204, 50, super_spread);
-                } else {
-                    draw_text_7x10(18, 52, "4-OP FM SYNTHESIS", COL_AMBER, 0);
-                    draw_text_11x18(24, 72, get_fm_template_name(fm_template), COL_ACCENT, 0);
-                    draw_text(24, 98, "SELECT: CHANGE ENGINE   ALGO: TABS", 1, COL_DIM, 0);
+                    int pwm_disp = (pwm_wav > 0) ? pwm_wav : latched_pwm_disp;
+                    if (engine_tab == 0 && classic_focus_mode == SUPER_FOCUS_GLIDE) {
+                        render_glide_graphic(8, 44, 224, 115, portamento, 0x34DF);
+                    } else {
+                        const char *tstr = (classic_playMode == 0) ? "CLASSIC POLY" : "CLASSIC MONO";
+                        unsigned tw = aa_text_width(&font_jb_11, tstr);
+                        draw_text_aa(120U - tw / 2U, 48U, tstr, &font_jb_11, 0x9CF3, 0x0841);
+                        if (engine_tab == 3) {
+                            if (classic_playMode == 0) {
+                                int swave = (sub_wave % 2 == 0) ? 1 : 4;
+                                uint16_t scol = (sub_vol > 0) ? ((sub_wave % 2 == 0) ? 0x539B : 0x570E) : 0x4A49;
+                                render_wave_graphic_col(14, 64, 212, 86, swave, 64, scol, 0x0841, 0x18E3);
+                            } else {
+                                render_wave_graphic_col(14, 64, 212, 86, mono_wave3, pwm_disp, wave_cols[mono_wave3 % 5], 0x0841, 0x18E3);
+                            }
+                        } else {
+                            uint16_t c2 = wave_cols[w2 % 5];
+                            if (engine_tab == 2 && mono_sync) c2 = 0xF228;
+                            else if (engine_tab == 4 && fm_depth > 0) c2 = 0xFBE0;
+                            render_wave_graphic_col(14, 64, 102, 86, w1, pwm_disp, wave_cols[w1 % 5], 0x0841, 0x18E3);
+                            render_wave_graphic_col(124, 64, 102, 86, w2, pwm_disp, c2, 0x0841, 0x18E3);
+                        }
+                    }
+                }
+            } else {
+                if (ui_band_overlaps(44, 115)) {
+                    draw_fill(8, 44, 224, 115, 0x0841);
+                    draw_fill(8, 44, 224, 1, 0x3186);
+                    if (engine_tab == 1) {
+                        if (fm_voice_glide_focus) {
+                            render_glide_graphic(8, 44, 224, 115, portamento, 0x34DF);
+                        } else {
+                            render_voice_routing_graphic(8, 44, 224, 115, legato, paraphonic_mode);
+                        }
+                    } else {
+                        unsigned tw = aa_text_width(&font_jb_11, "FM BASIC");
+                        draw_text_aa(120U - tw / 2U, 48U, "FM BASIC", &font_jb_11, 0x9CF3, 0x0841);
+                        const char *tname = get_fm_template_name(fm_template);
+                        draw_text_aa(16U, 96U, tname, &font_sg_16, 0xFFFF, 0x0841);
+                        render_fm_alg_diagram(116U, 66U, 110U, 86U, fm_template, fm_index, fm_feedback, fm_ratio);
+                    }
                 }
             }
         }
         {
-            /* Parameter Sliders depending on Engine and Tab */
+            /* Parameter Knobs depending on Engine and Tab */
             if (engineMode == 1) { /* CLASSIC MODE (POLY / MONO) */
+                draw_fill(0, 159, 240, 81, 0x2945);
                 if (engine_tab == 0) { /* 1.OSC */
                     int w1 = (classic_playMode == 0) ? poly2_wave1 : mono_wave1;
                     int w2 = (classic_playMode == 0) ? poly2_wave2 : mono_wave2;
                     int det = (classic_playMode == 0) ? poly2_detune : mono_detune;
-                    draw_slider(6,   55, 54, 40, "OSC 1", w1, 0, 4, false, get_wave_name(w1));
-                    draw_slider(65,  55, 54, 40, "OSC 2", w2, 0, 4, false, get_wave_name(w2));
-                    draw_slider(124, 55, 54, 40, "DETUNE", det, 0, 127, false, 0);
-                    draw_slider(183, 55, 54, 40, "GLIDE", portamento, 0, 127, false, 0);
+                    draw_staggered_knob(0, "OSC 1",  w1, 0, 4, get_wave_name(w1), 0x539B);
+                    draw_staggered_knob(1, "OSC 2",  w2, 0, 4, get_wave_name(w2), 0x539B);
+                    draw_staggered_knob(2, "DETUNE", det, 0, 127, 0, 0x539B);
+                    draw_staggered_knob(3, "GLIDE",  portamento, 0, 127, 0, 0x539B);
                 } else if (engine_tab == 1) { /* 2.PWM */
                     bool has_p = false, has_w = false;
                     get_engine_pwm_targets(&has_p, &has_w);
                     bool no_pulse = (!has_p && !has_w);
                     bool eg_follow = (pwm_wav == 0 && pwm_depth == 0);
                     bool manual = (pwm_wav > 0);
-                    draw_slider(6,   55, 54, 40, "PW SHP", pwm_wav, 0, 127, no_pulse, no_pulse ? "NO PULSE" : 0);
-                    draw_slider(65,  55, 54, 40, "PW DP", pwm_depth, 0, 127, no_pulse || manual, manual ? "MANUAL" : (eg_follow ? "EG MOD" : 0));
-                    draw_slider(124, 55, 54, 40, "PW RAT", pwm_rate, 0, 127, no_pulse || manual || eg_follow, (manual || eg_follow) ? "OFF" : 0);
-                    draw_mode_card(183, 55, 54, 40, "PW PHASE", pwm_phase_names[pwm_phase_mode % 5], (pwm_phase_mode > 0) ? COL_AMBER : COL_DIM);
+                    uint16_t c_shp = no_pulse ? 0x4A49 : 0x539B;
+                    uint16_t l_shp = no_pulse ? 0x7BEF : 0xFFFF;
+                    uint16_t c_dp  = (no_pulse || manual) ? 0x4A49 : 0x539B;
+                    uint16_t l_dp  = (no_pulse || manual) ? 0x7BEF : 0xFFFF;
+                    uint16_t c_rat = (no_pulse || manual || eg_follow) ? 0x4A49 : 0x539B;
+                    uint16_t l_rat = (no_pulse || manual || eg_follow) ? 0x7BEF : 0xFFFF;
+                    draw_staggered_knob_at(27,  "SHAPE", pwm_wav,   0, 127, no_pulse ? "OFF" : 0, c_shp, l_shp, no_pulse ? 0x7BEF : 0x539B);
+                    draw_staggered_knob_at(89,  "DEPTH", pwm_depth, 0, 127, no_pulse ? "OFF" : (manual ? "MANUAL" : (eg_follow ? "EG MOD" : 0)), c_dp, l_dp, (no_pulse || manual) ? 0x7BEF : 0x539B);
+                    draw_staggered_knob_at(151, "RATE",  pwm_rate,  0, 127, (no_pulse || manual || eg_follow) ? "OFF" : 0, c_rat, l_rat, (no_pulse || manual || eg_follow) ? 0x7BEF : 0x539B);
+                    draw_staggered_knob(3, "PHASE", pwm_phase_mode, 0, 4, pwm_phase_names[pwm_phase_mode % 5], 0x539B);
                 } else if (engine_tab == 2) { /* 3.SYNC */
                     if (classic_playMode == 0) {
-                        draw_slider(6,   55, 54, 40, "OSC1 T", poly2_off1, -24, 24, false, 0);
-                        draw_slider(65,  55, 54, 40, "OSC2 T", poly2_off2, -24, 24, false, 0);
+                        draw_staggered_knob(0, "OSC1 T", poly2_off1, -24, 24, 0, 0x539B);
+                        draw_staggered_knob(1, "OSC2 T", poly2_off2, -24, 24, 0, 0x539B);
                     } else {
-                        draw_slider(6,   55, 54, 40, "OSC1 T", mono_tune1 + 63, 0, 126, false, 0);
-                        draw_slider(65,  55, 54, 40, "OSC2 T", mono_tune2 + 63, 0, 126, false, 0);
+                        int st1 = (mono_tune1 >= 0) ? ((mono_tune1 * 24 + 31) / 63) : -(((-mono_tune1) * 24 + 31) / 63);
+                        int st2 = (mono_tune2 >= 0) ? ((mono_tune2 * 24 + 31) / 63) : -(((-mono_tune2) * 24 + 31) / 63);
+                        draw_staggered_knob(0, "OSC1 T", st1, -24, 24, 0, 0x539B);
+                        draw_staggered_knob(1, "OSC2 T", st2, -24, 24, 0, 0x539B);
                     }
-                    draw_slider(124, 55, 54, 40, "SYNC", mono_sync, 0, 1, false, mono_sync ? "ON" : "OFF");
-                    draw_slider(183, 55, 54, 40, "SYNC EG", mono_pdp + 63, 0, 126, !mono_sync, !mono_sync ? "OFF" : 0);
+                    draw_staggered_knob(2, "SYNC", mono_sync, 0, 1, mono_sync ? "ON" : "OFF", mono_sync ? 0xF228 : 0x539B);
+                    char sync_tag[12];
+                    if (mono_pdp > 0) snprintf(sync_tag, sizeof(sync_tag), "+%d", mono_pdp);
+                    else snprintf(sync_tag, sizeof(sync_tag), "%d", mono_pdp);
+                    draw_staggered_knob_at(213, "SYNC EG", mono_pdp + 63, 0, 126, !mono_sync ? "OFF" : sync_tag,
+                                           mono_sync ? 0xFBE0 : 0x4A49, mono_sync ? 0xFFFF : 0x7BEF, mono_sync ? 0xFBE0 : 0x7BEF);
                 } else if (engine_tab == 3) { /* 4.SUB / VCO3 & VOICE MODE */
                     if (classic_playMode == 0) {
-                        draw_slider(6,   55, 54, 40, "SUB VOL", sub_vol, 0, 127, false, (sub_vol == 0) ? "OFF" : 0);
-                        draw_mode_card(65, 55, 54, 40, "SUB WAVE", sub_wave_names[sub_wave % 2], (sub_vol > 0) ? COL_ACCENT : COL_DIM);
-                        draw_mode_card(124, 55, 54, 40, "SUB OCT", sub_oct_names[sub_oct % 2], (sub_vol > 0) ? COL_CYAN : COL_DIM);
-                        draw_mode_card(183, 55, 54, 40, "VOICE", "POLY (4)", COL_GREEN);
+                        static const char *sub_combo_names[4] = {"SQR-1", "SQR-2", "TRI-1", "TRI-2"};
+                        int sub_idx = ((sub_wave & 1) << 1) | (sub_oct & 1);
+                        draw_staggered_knob(0, "VOL",    sub_vol, 0, 127, (sub_vol == 0) ? "OFF" : 0, 0x539B);
+                        draw_staggered_knob(1, "SUB",    sub_idx, 0, 3,   sub_combo_names[sub_idx], 0x539B);
+                        draw_staggered_knob(2, "RETRIG", legato,  0, 1,   legato ? "LEGATO" : "MULTI", 0x539B);
+                        draw_staggered_knob(3, "VOICE",  paraphonic_mode, 0, 1, paraphonic_mode ? "PARA" : "POLY", 0x539B);
                     } else {
-                        draw_slider(6,   55, 54, 40, "OSC 3", mono_wave3, 0, 4, false, get_wave_name(mono_wave3));
-                        draw_slider(65,  55, 54, 40, "OSC1 T", mono_tune1 + 63, 0, 126, false, 0);
-                        draw_slider(124, 55, 54, 40, "OSC2 T", mono_tune2 + 63, 0, 126, false, 0);
-                        draw_mode_card(183, 55, 54, 40, "VOICE", "MONO (1)", COL_AMBER);
+                        int st1 = (mono_tune1 >= 0) ? ((mono_tune1 * 24 + 31) / 63) : -(((-mono_tune1) * 24 + 31) / 63);
+                        draw_staggered_knob(0, "OSC 3",  mono_wave3, 0, 4, get_wave_name(mono_wave3), 0x539B);
+                        draw_staggered_knob(1, "OSC1 T", st1, -24, 24, 0, 0x539B);
+                        draw_staggered_knob(2, "RETRIG", legato, 0, 1, legato ? "LEGATO" : "MULTI", 0x539B);
+                        draw_staggered_knob_at(213, "VOICE", 0, 0, 1, "MONO", 0x4A49, 0x7BEF, 0x7BEF);
                     }
                 } else if (engine_tab == 4) { /* 5.MOD / DRIFT */
-                    draw_slider(6,   55, 54, 40, "CR-FM", fm_depth, 0, 127, false, (fm_depth == 0) ? "OFF" : 0);
-                    draw_slider(65,  55, 54, 40, "FM EG", fm_env_mod + 64, 0, 127, false, 0);
-                    draw_slider(124, 55, 54, 40, "DRIFT", analog_drift, 0, 127, false, (analog_drift == 0) ? "OFF" : 0);
-                    int det = (classic_playMode == 0) ? poly2_detune : mono_detune;
-                    draw_slider(183, 55, 54, 40, "DETUNE", det, 0, 127, false, 0);
+                    int o2t = (classic_playMode == 0) ? poly2_off2 : ((mono_tune2 >= 0) ? ((mono_tune2 * 24 + 31) / 63) : -(((-mono_tune2) * 24 + 31) / 63));
+                    draw_staggered_knob(0, "X-FM",   fm_depth, 0, 127, (fm_depth == 0) ? "OFF" : 0, 0x539B);
+                    draw_staggered_knob(1, "FM EG",  fm_env_mod + 63, 0, 126, 0, 0x539B);
+                    draw_staggered_knob(2, "DRIFT",  analog_drift, 0, 127, (analog_drift == 0) ? "OFF" : 0, 0x539B);
+                    draw_staggered_knob(3, "OSC2 T", o2t, -24, 24, 0, 0x539B);
                 }
 
             } else if (engineMode == 0) { /* SUPER OSC */
                 if (engine_tab == 0) {
-                    draw_slider(6,   55, 54, 40, "WAVE", super_wave, 0, 2, false, get_super_wave_name(super_wave));
-                    draw_slider(65,  55, 54, 40, "DETUNE", super_spread, 0, 127, false, 0);
-                    draw_slider(124, 55, 54, 40, "GLIDE", portamento, 0, 127, false, 0);
+                    static const char *super_wave_short[3] = {"SAW", "PULSE", "WAVE"};
                     int osc_cnt = get_super_osc_count();
-                    const char* osc_str = (osc_cnt == 3) ? "3 OSC" : ((osc_cnt == 4) ? "4 OSC" : "5 OSC");
-                    draw_slider(183, 55, 54, 40, "OSCS", super_stereo_width, 0, 127, false, osc_str);
+                    const char *osc_str = (osc_cnt == 3) ? "3 OSC" : ((osc_cnt == 4) ? "4 OSC" : "5 OSC");
+                    draw_fill(0, 159, 240, 81, 0x2945);
+                    draw_staggered_knob(0, "WAVE",   super_wave, 0, 2, super_wave_short[super_wave % 3], 0x539B);
+                    draw_staggered_knob(1, "GLIDE",  portamento, 0, 127, 0, 0x539B);
+                    draw_staggered_knob(2, "DETUNE", super_spread, 0, 127, 0, 0x539B);
+                    draw_staggered_knob(3, "OSCS",   super_stereo_width, 0, 127, osc_str, 0x539B);
                 } else if (engine_tab == 1) {
+                    static const char *super_wave_short[3] = {"SAW", "PULSE", "WAVE"};
                     bool has_p = false, has_w = false;
                     get_engine_pwm_targets(&has_p, &has_w);
                     bool no_pulse = (!has_p && !has_w);
                     bool eg_follow = (pwm_wav == 0 && pwm_depth == 0);
                     bool manual = (pwm_wav > 0);
-                    draw_slider(6,   55, 54, 40, "PW SHP", pwm_wav, 0, 127, no_pulse, no_pulse ? "NO PULSE" : 0);
-                    draw_slider(65,  55, 54, 40, "PW DP", pwm_depth, 0, 127, no_pulse || manual, manual ? "MANUAL" : (eg_follow ? "EG MOD" : 0));
-                    draw_slider(124, 55, 54, 40, "PW RAT", pwm_rate, 0, 127, no_pulse || manual || eg_follow, (manual || eg_follow) ? "OFF" : 0);
-                    draw_mode_card(183, 55, 54, 40, "PW MODE", manual ? "SHAPE" : (eg_follow ? "EG FOLW" : "PWM LFO"), manual ? COL_AMBER : (eg_follow ? COL_LAVENDER : COL_ACCENT));
+                    draw_fill(0, 159, 240, 81, 0x2945);
+                    uint16_t c_shp = no_pulse ? 0x4A49 : 0x539B;
+                    uint16_t l_shp = no_pulse ? 0x7BEF : 0xFFFF;
+                    uint16_t c_dp  = (no_pulse || manual) ? 0x4A49 : 0x539B;
+                    uint16_t l_dp  = (no_pulse || manual) ? 0x7BEF : 0xFFFF;
+                    uint16_t c_rat = (no_pulse || manual || eg_follow) ? 0x4A49 : 0x539B;
+                    uint16_t l_rat = (no_pulse || manual || eg_follow) ? 0x7BEF : 0xFFFF;
+                    draw_staggered_knob_at(27,  "SHAPE", pwm_wav,   0, 127, no_pulse ? "OFF" : 0, c_shp, l_shp, no_pulse ? 0x7BEF : 0x539B);
+                    draw_staggered_knob_at(89,  "DEPTH", pwm_depth, 0, 127, no_pulse ? "OFF" : (manual ? "MANUAL" : (eg_follow ? "EG MOD" : 0)), c_dp, l_dp, (no_pulse || manual) ? 0x7BEF : 0x539B);
+                    draw_staggered_knob_at(151, "RATE",  pwm_rate,  0, 127, (no_pulse || manual || eg_follow) ? "OFF" : 0, c_rat, l_rat, (no_pulse || manual || eg_follow) ? 0x7BEF : 0x539B);
+                    draw_staggered_knob(3, "PHASE", pwm_phase_mode, 0, 4, pwm_phase_names[pwm_phase_mode % 5], 0x539B);
+                } else if (engine_tab == 2) {
+                    draw_fill(0, 159, 240, 81, 0x2945);
+                    draw_staggered_knob_at(70,  "RETRIG", legato, 0, 1, legato ? "LEGATO" : "MULTI", 0x539B, 0xFFFF, 0x539B);
+                    draw_staggered_knob_at(170, "VOICE",  paraphonic_mode, 0, 1, paraphonic_mode ? "PARA" : "POLY", 0x539B, 0xFFFF, 0x539B);
                 }
-            } else if (engineMode == 2) { /* 4-OP FM */
+            } else if (engineMode == 2) { /* FM BASIC */
+                draw_fill(0, 159, 240, 81, 0x2945);
                 if (engine_tab == 0) {
-                    draw_slider(6,   55, 54, 40, "TEMPL", fm_template, 0, 5, false, get_fm_template_name(fm_template));
-                    draw_slider(65,  55, 54, 40, "INDEX", fm_index, 0, 127, false, 0);
-                    draw_slider(124, 55, 54, 40, "ENV DP", fm_envdep + 63, 0, 126, false, 0);
-                    draw_slider(183, 55, 54, 40, "FDBK", fm_feedback, 0, 127, false, 0);
+                    draw_staggered_knob(0, "INDEX",  fm_index, 0, 127, 0, 0x539B);
+                    draw_staggered_knob(1, "ENV DP", fm_envdep + 63, 0, 126, 0, 0x539B);
+                    draw_staggered_knob(2, "FDBK",   fm_feedback, 0, 127, 0, 0x539B);
+                    draw_staggered_knob(3, "RATIO",  fm_ratio + 63, 0, 126, 0, 0x539B);
                 } else if (engine_tab == 1) {
-                    draw_slider(6,   55, 54, 40, "RATIO", fm_ratio + 63, 0, 126, false, 0);
-                    draw_slider(65,  55, 54, 40, "GLIDE", portamento, 0, 127, false, 0);
-                    draw_slider(124, 55, 54, 40, "---", 0, 0, 0, true, "UNUSED");
-                    draw_slider(183, 55, 54, 40, "---", 0, 0, 0, true, "UNUSED");
+                    draw_staggered_knob_at(46,  "GLIDE",  portamento, 0, 127, 0, 0x539B, 0xFFFF, 0x539B);
+                    draw_staggered_knob_at(120, "RETRIG", legato, 0, 1, legato ? "LEGATO" : "MULTI", 0x539B, 0xFFFF, 0x539B);
+                    draw_staggered_knob_at(194, "VOICE",  paraphonic_mode, 0, 1, paraphonic_mode ? "PARA" : "POLY", 0x539B, 0xFFFF, 0x539B);
                 }
             }
         }
-
-        if (engineMode == 1) {
-            if (engine_tab == 3) {
-                draw_text(8, 200, "K1-K3: SUB/VCO3   K4: SWITCH POLY/MONO", 1, COL_ACCENT, COL_BG);
-            } else {
-                draw_text(8, 200, "SELECT: ENGINE TYPE   ALGORITHM: TABS", 1, COL_DIM, COL_BG);
-            }
-        } else {
-            draw_text(8, 200, "SELECT: ENGINE TYPE   ALGORITHM: TABS", 1, COL_DIM, COL_BG);
-        }
-        draw_text(8, 215, "TAP [EDIT] TO FLIP TABS   [HOME]: EXIT", 1, COL_DIM, COL_BG);
     }
 
     if (current_page == BPSYNTH_PAGE_FILTER) {
-        /* Tab Bar: 5 Tabs (FLT1, FLT2, DRIVE, KEY TRK, EG) */
-        draw_fill(10, 28, 220, 16, COL_PANEL);
-        draw_fill(10, 44, 220, 1, COL_BORDER);
+        const uint16_t va_red    = 0xF228;
+        const uint16_t va_cyan   = 0x079F;
+        const uint16_t va_amber  = 0xFBE0;
+        const uint16_t va_purple = 0xAABE;
 
-        const char* ftabs[] = {"1.FLT1", "2.FLT2", "3.DRV", "4.KTRK", "5.EG"};
-        for (int t = 0; t < 5; t++) {
-            unsigned tx = 12 + t * 43;
-            bool active = (filter_tab == t);
-            if (active) {
-                draw_fill(tx, 30, 41, 14, COL_ACCENT);
-                draw_text(tx + 2, 33, ftabs[t], 1, COL_BG, COL_ACCENT);
-            } else {
-                draw_text(tx + 2, 33, ftabs[t], 1, COL_DIM, COL_PANEL);
-            }
+        /* Rounded Pill Tabs (4 Tabs: FLT1, FLT2, DRIVE, KTRK) */
+        const char *ftabs[4] = {"FLT1", "FLT2", "DRIVE", "KTRK"};
+        const uint16_t ftabs_col[4] = {va_red, va_cyan, va_amber, va_purple};
+        const unsigned ftabs_x[4] = {8U, 65U, 122U, 181U};
+        const unsigned ftabs_w[4] = {53U, 53U, 55U, 51U};
+        for (int t = 0; t < 4; t++) {
+            draw_pill_tab(ftabs_x[t], 20U, ftabs_w[t], 22U, ftabs[t], (filter_tab == t), ftabs_col[t]);
         }
 
-        /* Hero Graphic */
         if (filter_tab == 0) {
-            render_filter_curve(12, 50, 216, 75, flt_type, flt_cutoff, flt_reso);
-            /* Type Tag Badge */
-            char type_badge[24];
-            strcpy(type_badge, "FLT1: ");
-            strcat(type_badge, flt_types[flt_type]);
-            draw_text(18, 54, type_badge, 1, COL_AMBER, COL_BG);
-
-            /* Routing & Link Status Badge */
-            char rt_badge[24];
-            strcpy(rt_badge, flt_routings[flt_routing]);
-            strcat(rt_badge, flt_link ? " [LINK]" : "");
-            draw_text(150, 54, rt_badge, 1, COL_ACCENT, COL_BG);
-
-            /* Sliders */
-            draw_slider(6,   135, 54, 40, "CUTOFF", flt_cutoff, 0, 127, false, 0);
-            draw_slider(65,  135, 54, 40, "RESO",   flt_reso,   0, 127, false, 0);
+            render_dual_filter_va(8, 44, 224, 115);
+            draw_fill(0, 159, 240, 81, 0x2945);
             char eg_tag[12];
-            if (flt_eg_depth > 0) {
-                strcpy(eg_tag, "+");
-                char dnum[8];
-                int_to_str(dnum, flt_eg_depth);
-                strcat(eg_tag, dnum);
-            } else {
-                int_to_str(eg_tag, flt_eg_depth);
-            }
-            draw_slider(124, 135, 54, 40, "EG DEP", flt_eg_depth + 63, 0, 126, false, eg_tag);
-            draw_slider(183, 135, 54, 40, "LINK", flt_link, 0, 1, false, flt_link ? "ON" : "OFF");
-
-            draw_text(8, 200, "SELECT: FLT1 TYPE   ALGO: TABS (1-5)", 1, COL_DIM, COL_BG);
-            draw_text(8, 215, "K1:CUTOFF  K2:RESO  K3:EG DEP  K4:LINK", 1, COL_DIM, COL_BG);
+            if (flt_eg_depth > 0) snprintf(eg_tag, sizeof(eg_tag), "+%d", flt_eg_depth);
+            else snprintf(eg_tag, sizeof(eg_tag), "%d", flt_eg_depth);
+            draw_staggered_knob(0, "CUTOFF", flt_cutoff, 0, 127, 0, va_red);
+            draw_staggered_knob(1, "RESO",   flt_reso,   0, 127, 0, va_red);
+            draw_staggered_knob(2, "EG DEP", flt_eg_depth + 63, 0, 126, eg_tag, va_red);
+            draw_staggered_knob(3, "LINK",   flt_link,   0, 1,   flt_link ? "ON" : "OFF", va_red);
         } else if (filter_tab == 1) {
-            render_filter2_curve(12, 50, 216, 75, flt2_type, flt2_cutoff, flt2_reso);
-            /* Type Tag Badge */
-            char type_badge[24];
-            strcpy(type_badge, "FLT2: ");
-            strcat(type_badge, flt2_types[flt2_type]);
-            draw_text(18, 54, type_badge, 1, COL_AMBER, COL_BG);
-
-            /* Route Badge */
-            char rt_badge[24];
-            strcpy(rt_badge, "ROUTE: ");
-            strcat(rt_badge, flt_routings[flt_routing]);
-            draw_text(140, 54, rt_badge, 1, COL_ACCENT, COL_BG);
-
-            /* Sliders */
-            const char* cut_label = flt_link ? "SPREAD" : "CUTOFF 2";
-            draw_slider(6,   135, 54, 40, cut_label, flt2_cutoff, 0, 127, false, 0);
-            draw_slider(65,  135, 54, 40, "RESO 2",  flt2_reso,   0, 127, false, 0);
-            draw_slider(124, 135, 54, 40, "TYPE",    flt2_type,   0, 4,   false, flt2_types[flt2_type]);
-            draw_slider(183, 135, 54, 40, "ROUTING", flt_routing, 0, 1,   false, flt_routings[flt_routing]);
-
-            draw_text(8, 200, "SELECT: FLT2 TYPE   ALGO: TABS (1-5)", 1, COL_DIM, COL_BG);
-            draw_text(8, 215, "K1:CUT2/SPRD  K2:RESO2  K3:TYPE  K4:ROUTE", 1, COL_DIM, COL_BG);
+            render_dual_filter_va(8, 44, 224, 115);
+            draw_fill(0, 159, 240, 81, 0x2945);
+            const char *cut_label = flt_link ? "SPREAD" : "CUT 2";
+            draw_staggered_knob(0, cut_label, flt2_cutoff, 0, 127, 0, va_cyan);
+            draw_staggered_knob(1, "RESO 2",  flt2_reso,   0, 127, 0, va_cyan);
+            draw_staggered_knob(2, "TYPE",    flt2_type,   0, 4,   flt2_types[flt2_type % 5], va_cyan);
+            draw_staggered_knob(3, "ROUTE",   flt_routing, 0, 1,   flt_routing ? "PARAL" : "SERIL", va_cyan);
         } else if (filter_tab == 2) {
-            render_drive_curve(12, 50, 216, 75, drive_curve, drive_amt);
-            /* Curve Badge */
-            char crv_badge[24];
-            strcpy(crv_badge, "DRV: ");
-            strcat(crv_badge, drive_curves[drive_curve]);
-            draw_text(18, 54, crv_badge, 1, COL_AMBER, COL_BG);
-
-            /* FM Info Badge */
-            char fm_badge[24];
-            if (flt_fm_amt == 0) {
-                strcpy(fm_badge, "FM: OFF");
-            } else {
-                strcpy(fm_badge, "FM: ");
-                strcat(fm_badge, flt_fm_sources[flt_fm_src]);
-            }
-            draw_text(130, 54, fm_badge, 1, (flt_fm_amt > 0) ? COL_ACCENT : COL_DIM, COL_BG);
-
-            /* Sliders */
-            draw_slider(6,   135, 54, 40, "DRIVE",   drive_amt,   0, 127, false, 0);
-            draw_slider(65,  135, 54, 40, "CURVE",   drive_curve, 0, 4,   false, drive_curves[drive_curve]);
-            draw_slider(124, 135, 54, 40, "FLT FM",  flt_fm_amt,  0, 127, false, 0);
-            draw_slider(183, 135, 54, 40, "FM SRC",  flt_fm_src,  0, 3,   false, flt_fm_sources[flt_fm_src]);
-
-            draw_text(8, 200, "SELECT: DRIVE & FM SRC   ALGO: TABS (1-5)", 1, COL_DIM, COL_BG);
-            draw_text(8, 215, "K1:DRIVE  K2:CURVE  K3:FLT FM  K4:FM SRC", 1, COL_DIM, COL_BG);
-        } else if (filter_tab == 3) {
-            render_key_track_graphic(12, 50, 216, 75, key_trk_sw, key_trk_dep, key_trk_exp);
-
-            /* Sliders */
-            draw_slider(6,   135, 54, 40, "TRACK", key_trk_sw, 0, 1, false, key_trk_sw ? "ON" : "OFF");
-            draw_slider(65,  135, 54, 40, "DEPTH", key_trk_dep, 0, 127, !key_trk_sw, 0);
+            render_drive_va(8, 44, 224, 115);
+            draw_fill(0, 159, 240, 81, 0x2945);
+            draw_staggered_knob(0, "DRIVE",  drive_amt,   0, 127, 0, va_amber);
+            draw_staggered_knob(1, "CURVE",  drive_curve, 0, 4,   drive_curves[drive_curve % 5], va_amber);
+            draw_staggered_knob(2, "FLT FM", flt_fm_amt,  0, 127, 0, va_amber);
+            draw_staggered_knob(3, "FM SRC", flt_fm_src,  0, 3,   flt_fm_sources[flt_fm_src % 4], va_amber);
+        } else {
+            render_keytrack_va(8, 44, 224, 115);
+            draw_fill(0, 159, 240, 81, 0x2945);
             int curve_val = (int)key_trk_exp - 64;
             char c_tag[12];
-            if (curve_val > 0) {
-                strcpy(c_tag, "+");
-                char cnum[8];
-                int_to_str(cnum, curve_val);
-                strcat(c_tag, cnum);
-            } else {
-                int_to_str(c_tag, curve_val);
-            }
-            draw_slider(124, 135, 54, 40, "CURVE", key_trk_exp, 0, 128, !key_trk_sw, c_tag);
-            draw_slider(183, 135, 54, 40, "CUTOFF", flt_cutoff, 0, 127, false, 0);
-
-            draw_text(8, 200, "SELECT: TRACK ON/OFF   ALGO: TABS (1-5)", 1, COL_DIM, COL_BG);
-            draw_text(8, 215, "K1:TRACK  K2:DEPTH  K3:CURVE (-64..+64)  K4:CUTOFF", 1, COL_DIM, COL_BG);
-        } else if (filter_tab == 4) {
-            render_adsr_graphic(12, 50, 216, 75, "EG Depth:", flt_atk, flt_dec, flt_sus, flt_rel, flt_eg_depth, 0);
-
-            /* Sliders */
-            draw_slider(6,   135, 54, 40, "ATTACK",  flt_atk, 0, 127, false, 0);
-            draw_slider(65,  135, 54, 40, "DECAY",   flt_dec, 0, 127, false, 0);
-            draw_slider(124, 135, 54, 40, "SUSTAIN", flt_sus, 0, 127, false, 0);
-            draw_slider(183, 135, 54, 40, "RELEASE", flt_rel, 0, 127, false, 0);
-
-            draw_text(8, 200, "SELECT: EG DEPTH (-63..+63)   ALGO: TABS (1-5)", 1, COL_DIM, COL_BG);
-            draw_text(8, 215, "K1:ATTACK  K2:DECAY  K3:SUSTAIN  K4:RELEASE", 1, COL_DIM, COL_BG);
+            if (curve_val > 0) snprintf(c_tag, sizeof(c_tag), "+%d", curve_val);
+            else snprintf(c_tag, sizeof(c_tag), "%d", curve_val);
+            draw_staggered_knob(0, "TRACK",  key_trk_sw,  0, 1,   key_trk_sw ? "ON" : "OFF", va_purple);
+            draw_staggered_knob_at(89,  "DEPTH", key_trk_dep, 0, 127, 0, key_trk_sw ? va_purple : 0x4A49, key_trk_sw ? 0xFFFF : 0x7BEF, key_trk_sw ? va_purple : 0x7BEF);
+            draw_staggered_knob_at(151, "CURVE", key_trk_exp, 0, 128, c_tag, key_trk_sw ? va_purple : 0x4A49, key_trk_sw ? 0xFFFF : 0x7BEF, key_trk_sw ? va_purple : 0x7BEF);
+            draw_staggered_knob(3, "CUTOFF", flt_cutoff,  0, 127, 0, va_purple);
         }
         return;
     }
 
     if (current_page == BPSYNTH_PAGE_ENV) {
-        /* Tab Bar: 3 Tabs (1.AMP EG, 2.FILTER EG, 3.PITCH EG) */
-        draw_fill(10, 28, 220, 16, COL_PANEL);
-        draw_fill(10, 44, 220, 1, COL_BORDER);
+        const uint16_t va_cyan   = 0x079F; /* #00f0ff Turquoise Blue */
+        const uint16_t va_purple = 0xAABE; /* #a855f7 Filter Purple */
+        const uint16_t va_amber  = 0xFBE0; /* Vintage Amber #f59e0b */
+        const uint16_t va_red    = 0xF228; /* Warm Red-Orange #ef4444 */
 
-        const char* etabs[] = {"1.AMP EG", "2.FILTER EG", "3.PITCH EG"};
+        /* Rounded Pill Tabs (3 Tabs: AMP, FILTER, PITCH) */
+        const char *etabs[3] = {"AMP", "FILTER", "PITCH"};
+        const uint16_t etabs_col[3] = {va_cyan, va_red, va_amber};
+        const unsigned etabs_x[3] = {8U, 72U, 158U};
+        const unsigned etabs_w[3] = {60U, 82U, 74U};
         for (int t = 0; t < 3; t++) {
-            unsigned tx = 14 + t * 74;
-            bool active = (env_tab == t);
-            if (active) {
-                draw_fill(tx, 30, 68, 14, COL_ACCENT);
-                draw_text(tx + 6, 33, etabs[t], 1, COL_BG, COL_ACCENT);
-            } else {
-                draw_text(tx + 6, 33, etabs[t], 1, COL_DIM, COL_PANEL);
-            }
+            draw_pill_tab(etabs_x[t], 20U, etabs_w[t], 22U, etabs[t], (env_tab == t), etabs_col[t]);
         }
 
         if (env_tab == 0) {
-            /* AMP EG Hero */
             char vel_badge[24];
-            strcpy(vel_badge, "[");
-            char vnum[8];
-            int_to_str(vnum, amp_velocity);
-            strcat(vel_badge, vnum);
-            strcat(vel_badge, "]");
-            render_adsr_graphic(12, 50, 216, 75, "Velocity:", amp_atk, amp_dec, amp_sus, amp_rel, 63, vel_badge);
+            snprintf(vel_badge, sizeof(vel_badge), "VEL:%d %s", amp_velocity, legato ? "LEG" : "RET");
+            render_adsr_graphic_va(8, 44, 224, 115, "", amp_atk, amp_dec, amp_sus, amp_rel, 63, vel_badge, 0xF624, va_cyan, latched_amp_pos);
+            draw_fill(0, 159, 240, 81, 0x2945);
 
-            /* Sliders */
-            draw_slider(6,   135, 54, 40, "ATTACK",  amp_atk, 0, 127, false, 0);
-            draw_slider(65,  135, 54, 40, "DECAY",   amp_dec, 0, 127, false, 0);
-            draw_slider(124, 135, 54, 40, "SUSTAIN", amp_sus, 0, 127, false, 0);
-            draw_slider(183, 135, 54, 40, "RELEASE", amp_rel, 0, 127, false, 0);
-
-            draw_text(8, 200, "SELECT: VELOCITY (0..127)   ALGO: TABS (1-3)", 1, COL_DIM, COL_BG);
-            draw_text(8, 215, "K1:ATTACK  K2:DECAY  K3:SUSTAIN  K4:RELEASE", 1, COL_DIM, COL_BG);
+            draw_staggered_knob(0, "ATTACK",  amp_atk, 0, 127, 0, va_cyan);
+            draw_staggered_knob(1, "DECAY",   amp_dec, 0, 127, 0, va_cyan);
+            draw_staggered_knob(2, "SUSTAIN", amp_sus, 0, 127, 0, va_cyan);
+            draw_staggered_knob(3, "RELEASE", amp_rel, 0, 127, 0, va_cyan);
         } else if (env_tab == 1) {
-            /* FILTER EG Hero (with Inversion) */
-            render_adsr_graphic(12, 50, 216, 75, "EG Depth:", flt_atk, flt_dec, flt_sus, flt_rel, flt_eg_depth, 0);
+            const char *feg_title = paraphonic_mode ? (legato ? "PARA LEG" : "PARA RET") : "";
+            uint16_t kcol = va_red;
+            render_adsr_graphic_va(8, 44, 224, 115, feg_title, flt_atk, flt_dec, flt_sus, flt_rel, flt_eg_depth, 0, va_red, va_purple, latched_flt_pos);
+            draw_fill(0, 159, 240, 81, 0x2945);
 
-            /* Sliders */
-            draw_slider(6,   135, 54, 40, "ATTACK",  flt_atk, 0, 127, false, 0);
-            draw_slider(65,  135, 54, 40, "DECAY",   flt_dec, 0, 127, false, 0);
-            draw_slider(124, 135, 54, 40, "SUSTAIN", flt_sus, 0, 127, false, 0);
-            draw_slider(183, 135, 54, 40, "RELEASE", flt_rel, 0, 127, false, 0);
-
-            draw_text(8, 200, "SELECT: EG DEPTH (-63..+63)   ALGO: TABS (1-3)", 1, COL_DIM, COL_BG);
-            draw_text(8, 215, "K1:ATTACK  K2:DECAY  K3:SUSTAIN  K4:RELEASE", 1, COL_DIM, COL_BG);
+            draw_staggered_knob(0, "ATTACK",  flt_atk, 0, 127, 0, kcol);
+            draw_staggered_knob(1, "DECAY",   flt_dec, 0, 127, 0, kcol);
+            draw_staggered_knob(2, "SUSTAIN", flt_sus, 0, 127, 0, kcol);
+            draw_staggered_knob(3, "RELEASE", flt_rel, 0, 127, 0, kcol);
         } else if (env_tab == 2) {
-            /* PITCH EG Hero (with Inversion) */
-            render_pitch_eg_graphic(12, 50, 216, 75, pitch_atk, pitch_dec, pitch_sus, pitch_pdp, pitch_bend_range);
+            uint16_t kcol = va_amber;
+            render_adsr_graphic_va(8, 44, 224, 115, "", pitch_atk, pitch_dec, pitch_sus, -1, pitch_pdp, 0, va_amber, va_amber, latched_pitch_pos);
+            draw_fill(0, 159, 240, 81, 0x2945);
 
-            /* Sliders */
             char pdp_tag[12];
-            if (pitch_pdp > 0) {
-                strcpy(pdp_tag, "+");
-                char num[8];
-                int_to_str(num, pitch_pdp);
-                strcat(pdp_tag, num);
-            } else {
-                int_to_str(pdp_tag, pitch_pdp);
-            }
-            draw_slider(6,   135, 54, 40, "ATTACK",  pitch_atk, 0, 127, false, 0);
-            draw_slider(65,  135, 54, 40, "DECAY",   pitch_dec, 0, 127, false, 0);
-            draw_slider(124, 135, 54, 40, "SUSTAIN", pitch_sus, 0, 127, false, 0);
-            draw_slider(183, 135, 54, 40, "DEPTH",   pitch_pdp + 63, 0, 126, false, pdp_tag);
+            if (pitch_pdp > 0) snprintf(pdp_tag, sizeof(pdp_tag), "+%d", pitch_pdp);
+            else snprintf(pdp_tag, sizeof(pdp_tag), "%d", pitch_pdp);
 
-            draw_text(8, 200, "SELECT: BEND RANGE (1..24st)   ALGO: TABS (1-3)", 1, COL_DIM, COL_BG);
-            draw_text(8, 215, "K1:ATTACK  K2:DECAY  K3:SUSTAIN  K4:DEPTH", 1, COL_DIM, COL_BG);
+            draw_staggered_knob(0, "ATTACK",  pitch_atk, 0, 127, 0, kcol);
+            draw_staggered_knob(1, "DECAY",   pitch_dec, 0, 127, 0, kcol);
+            draw_staggered_knob(2, "SUSTAIN", pitch_sus, 0, 127, 0, kcol);
+            draw_staggered_knob(3, "DEPTH",   pitch_pdp + 63, 0, 126, pdp_tag, kcol);
         }
         return;
     }
 
     if (current_page == BPSYNTH_PAGE_LFO) {
-        /* Tab Bar: 3 Tabs (1.FILTER LFO, 2.TREMOLO, 3.VIBRATO) */
-        draw_fill(10, 28, 220, 16, COL_PANEL);
-        draw_fill(10, 44, 220, 1, COL_BORDER);
+        const uint16_t va_green  = 0x3687; /* Vibrato Green */
+        const uint16_t va_amber  = 0xFBE0; /* Tremolo Amber */
+        const uint16_t va_red    = 0xF228; /* Filter Red */
+        const uint16_t va_cyan   = 0x079F;
+        const uint16_t va_coral  = 0xF624;
+        const uint16_t va_purple = 0xAABE;
 
-        const char* ltabs[] = {"1.FLT LFO", "2.TREMOLO", "3.VIBRATO"};
+        /* Rounded Pill Tabs (3 Tabs: VIBR, TREM, FILTER) */
+        const char *ltabs[3] = {"VIBR", "TREM", "FILTER"};
+        const uint16_t ltabs_col[3] = {va_green, va_amber, va_red};
+        const unsigned ltabs_x[3] = {8U, 82U, 156U};
+        const unsigned ltabs_w[3] = {70U, 70U, 76U};
         for (int t = 0; t < 3; t++) {
-            unsigned tx = 14 + t * 74;
-            bool active = (lfo_tab == t);
-            if (active) {
-                draw_fill(tx, 30, 68, 14, COL_ACCENT);
-                draw_text(tx + 4, 33, ltabs[t], 1, COL_BG, COL_ACCENT);
-            } else {
-                draw_text(tx + 4, 33, ltabs[t], 1, COL_DIM, COL_PANEL);
-            }
+            draw_pill_tab(ltabs_x[t], 20U, ltabs_w[t], 22U, ltabs[t], (lfo_tab == t), ltabs_col[t]);
         }
 
-        if (lfo_tab == 0) { /* FILTER LFO */
+        if (lfo_tab == 0) { /* VIBRATO */
             if (lfo_subtab == 0) {
-                render_lfo_wave_graphic(12, 50, 216, 75, "VCF LFO", flt_lfo_wave, flt_lfo_speed, flt_lfo_depth);
-                draw_slider(6,   135, 54, 40, "WAVE",  flt_lfo_wave, 0, 5, false, lfo_wave_names[flt_lfo_wave % 6]);
-                draw_slider(65,  135, 54, 40, "SPEED", flt_lfo_speed, 0, 127, false, 0);
-                draw_slider(124, 135, 54, 40, "DEPTH", flt_lfo_depth, 0, 127, false, 0);
-                draw_slider(183, 135, 54, 40, "CUTOFF", flt_cutoff, 0, 127, false, 0);
-
-                draw_text(8, 200, "SELECT: WAVE   ALGO: TABS   TAP [LFO]: ASR ENV", 1, COL_DIM, COL_BG);
-                draw_text(8, 215, "K1:WAVE  K2:SPEED  K3:DEPTH  K4:CUTOFF", 1, COL_DIM, COL_BG);
+                render_lfo_wave_va(8, 44, 224, 115, vibr_wave, vibr_speed, vibr_depth, va_green, latched_lfo_u, latched_lfo_speed_mod, latched_lfo_depth_mod);
+                draw_fill(0, 159, 240, 81, 0x2945);
+                draw_staggered_knob(0, "WAVE",    vibr_wave, 0, 5, lfo_wave_short[vibr_wave % 6], va_green);
+                draw_staggered_knob(1, "SPEED",   vibr_speed, 0, 127, 0, va_green);
+                draw_staggered_knob(2, "DEPTH",   vibr_depth, 0, 127, 0, va_green);
+                draw_staggered_knob(3, "BEND RG", pitch_bend_range, 1, 24, 0, va_green);
             } else {
-                render_asr_graphic(12, 50, 216, 75, "VCF LFO", flt_lfo_atk, flt_lfo_sus, flt_lfo_rel, flt_lfo_inv, flt_lfo_des, flt_lfo_des_names[flt_lfo_des]);
-                draw_slider(6,   135, 54, 40, "ATTACK",  flt_lfo_atk, 0, 127, false, 0);
-                draw_slider(65,  135, 54, 40, "SUSTAIN", flt_lfo_sus, 0, 127, false, 0);
-                draw_slider(124, 135, 54, 40, "RELEASE", flt_lfo_rel, 0, 127, false, 0);
-                draw_slider(183, 135, 54, 40, "DEST",    flt_lfo_des, 0, 2, false, flt_lfo_des_names[flt_lfo_des]);
-
-                draw_text(8, 200, "SELECT: INVERT (CW:ON CCW:OFF)   TAP [LFO]: CORE", 1, COL_DIM, COL_BG);
-                draw_text(8, 215, "K1:ATTACK  K2:SUSTAIN  K3:RELEASE  K4:DEST", 1, COL_DIM, COL_BG);
+                const char *badge = vibr_inv ? "INV: ON" : "INV: OFF";
+                render_adsr_graphic_va(8, 44, 224, 115, vibr_des_names[vibr_des % 3], vibr_atk, -1, vibr_sus, vibr_rel, vibr_inv ? -63 : 63, badge, va_amber, va_green, latched_vibr_asr_pos);
+                draw_fill(0, 159, 240, 81, 0x2945);
+                draw_staggered_knob(0, "ATTACK",  vibr_atk, 0, 127, 0, va_amber);
+                draw_staggered_knob(1, "SUSTAIN", vibr_sus, 0, 127, 0, va_amber);
+                draw_staggered_knob(2, "RELEASE", vibr_rel, 0, 127, 0, va_amber);
+                draw_staggered_knob(3, "DEST",    vibr_des, 0, 2, vibr_des_names[vibr_des % 3], va_amber);
             }
         } else if (lfo_tab == 1) { /* TREMOLO */
             if (lfo_subtab == 0) {
-                render_lfo_wave_graphic(12, 50, 216, 75, "TREMOLO", amp_lfo_wave, amp_lfo_rate, amp_lfo_depth);
-                draw_slider(6,   135, 54, 40, "WAVE",  amp_lfo_wave, 0, 5, false, lfo_wave_names[amp_lfo_wave % 6]);
-                draw_slider(65,  135, 54, 40, "SPEED", amp_lfo_rate, 0, 127, false, 0);
-                draw_slider(124, 135, 54, 40, "DEPTH", amp_lfo_depth, 0, 127, false, 0);
-                draw_slider(183, 135, 54, 40, "VOLUME", amp_volume, 0, 127, false, 0);
-
-                draw_text(8, 200, "SELECT: WAVE   ALGO: TABS   TAP [LFO]: ASR ENV", 1, COL_DIM, COL_BG);
-                draw_text(8, 215, "K1:WAVE  K2:SPEED  K3:DEPTH  K4:VOLUME", 1, COL_DIM, COL_BG);
+                render_lfo_wave_va(8, 44, 224, 115, amp_lfo_wave, amp_lfo_rate, amp_lfo_depth, va_amber, latched_lfo_u, latched_lfo_speed_mod, latched_lfo_depth_mod);
+                draw_fill(0, 159, 240, 81, 0x2945);
+                draw_staggered_knob(0, "WAVE",   amp_lfo_wave, 0, 5, lfo_wave_short[amp_lfo_wave % 6], va_amber);
+                draw_staggered_knob(1, "SPEED",  amp_lfo_rate, 0, 127, 0, va_amber);
+                draw_staggered_knob(2, "DEPTH",  amp_lfo_depth, 0, 127, 0, va_amber);
+                draw_staggered_knob(3, "VOLUME", amp_volume, 0, 127, 0, va_amber);
             } else {
-                render_asr_graphic(12, 50, 216, 75, "TREMOLO", trem_atk, trem_sus, trem_rel, trem_inv, trem_des, trem_des_names[trem_des]);
-                draw_slider(6,   135, 54, 40, "ATTACK",  trem_atk, 0, 127, false, 0);
-                draw_slider(65,  135, 54, 40, "SUSTAIN", trem_sus, 0, 127, false, 0);
-                draw_slider(124, 135, 54, 40, "RELEASE", trem_rel, 0, 127, false, 0);
-                draw_slider(183, 135, 54, 40, "DEST",    trem_des, 0, 2, false, trem_des_names[trem_des]);
-
-                draw_text(8, 200, "SELECT: INVERT (CW:ON CCW:OFF)   TAP [LFO]: CORE", 1, COL_DIM, COL_BG);
-                draw_text(8, 215, "K1:ATTACK  K2:SUSTAIN  K3:RELEASE  K4:DEST", 1, COL_DIM, COL_BG);
+                const char *badge = trem_inv ? "INV: ON" : "INV: OFF";
+                render_adsr_graphic_va(8, 44, 224, 115, trem_des_names[trem_des % 3], trem_atk, -1, trem_sus, trem_rel, trem_inv ? -63 : 63, badge, va_cyan, va_coral, latched_trem_asr_pos);
+                draw_fill(0, 159, 240, 81, 0x2945);
+                draw_staggered_knob(0, "ATTACK",  trem_atk, 0, 127, 0, va_cyan);
+                draw_staggered_knob(1, "SUSTAIN", trem_sus, 0, 127, 0, va_cyan);
+                draw_staggered_knob(2, "RELEASE", trem_rel, 0, 127, 0, va_cyan);
+                draw_staggered_knob(3, "DEST",    trem_des, 0, 2, trem_des_names[trem_des % 3], va_cyan);
             }
-        } else if (lfo_tab == 2) { /* VIBRATO */
+        } else if (lfo_tab == 2) { /* FILTER LFO */
             if (lfo_subtab == 0) {
-                render_lfo_wave_graphic(12, 50, 216, 75, "VIBRATO", vibr_wave, vibr_speed, vibr_depth);
-                draw_slider(6,   135, 54, 40, "WAVE",  vibr_wave, 0, 5, false, lfo_wave_names[vibr_wave % 6]);
-                draw_slider(65,  135, 54, 40, "SPEED", vibr_speed, 0, 127, false, 0);
-                draw_slider(124, 135, 54, 40, "DEPTH", vibr_depth, 0, 127, false, 0);
-                draw_slider(183, 135, 54, 40, "BEND RG", pitch_bend_range, 1, 24, false, 0);
-
-                draw_text(8, 200, "SELECT: WAVE   ALGO: TABS   TAP [LFO]: ASR ENV", 1, COL_DIM, COL_BG);
-                draw_text(8, 215, "K1:WAVE  K2:SPEED  K3:DEPTH  K4:BEND RG", 1, COL_DIM, COL_BG);
+                render_lfo_wave_va(8, 44, 224, 115, flt_lfo_wave, flt_lfo_speed, flt_lfo_depth, va_red, latched_lfo_u, latched_lfo_speed_mod, latched_lfo_depth_mod);
+                draw_fill(0, 159, 240, 81, 0x2945);
+                draw_staggered_knob(0, "WAVE",   flt_lfo_wave, 0, 5, lfo_wave_short[flt_lfo_wave % 6], va_red);
+                draw_staggered_knob(1, "SPEED",  flt_lfo_speed, 0, 127, 0, va_red);
+                draw_staggered_knob(2, "DEPTH",  flt_lfo_depth, 0, 127, 0, va_red);
+                draw_staggered_knob(3, "CUTOFF", flt_cutoff, 0, 127, 0, va_red);
             } else {
-                render_asr_graphic(12, 50, 216, 75, "VIBRATO", vibr_atk, vibr_sus, vibr_rel, vibr_inv, vibr_des, vibr_des_names[vibr_des]);
-                draw_slider(6,   135, 54, 40, "ATTACK",  vibr_atk, 0, 127, false, 0);
-                draw_slider(65,  135, 54, 40, "SUSTAIN", vibr_sus, 0, 127, false, 0);
-                draw_slider(124, 135, 54, 40, "RELEASE", vibr_rel, 0, 127, false, 0);
-                draw_slider(183, 135, 54, 40, "DEST",    vibr_des, 0, 2, false, vibr_des_names[vibr_des]);
-
-                draw_text(8, 200, "SELECT: INVERT (CW:ON CCW:OFF)   TAP [LFO]: CORE", 1, COL_DIM, COL_BG);
-                draw_text(8, 215, "K1:ATTACK  K2:SUSTAIN  K3:RELEASE  K4:DEST", 1, COL_DIM, COL_BG);
+                const char *badge = flt_lfo_inv ? "INV: ON" : "INV: OFF";
+                render_adsr_graphic_va(8, 44, 224, 115, flt_lfo_des_names[flt_lfo_des % 3], flt_lfo_atk, -1, flt_lfo_sus, flt_lfo_rel, flt_lfo_inv ? -63 : 63, badge, va_purple, va_red, latched_flt_asr_pos);
+                draw_fill(0, 159, 240, 81, 0x2945);
+                draw_staggered_knob(0, "ATTACK",  flt_lfo_atk, 0, 127, 0, va_purple);
+                draw_staggered_knob(1, "SUSTAIN", flt_lfo_sus, 0, 127, 0, va_purple);
+                draw_staggered_knob(2, "RELEASE", flt_lfo_rel, 0, 127, 0, va_purple);
+                draw_staggered_knob(3, "DEST",    flt_lfo_des, 0, 2, flt_lfo_des_names[flt_lfo_des % 3], va_purple);
             }
-        }
-
-        /* Subtab Indicator Badge on Hero Header */
-        if (lfo_subtab == 0) {
-            draw_fill(72, 52, 58, 11, COL_ACCENT);
-            draw_text(76, 54, "[A: CORE]", 1, COL_BG, COL_ACCENT);
-        } else {
-            draw_fill(70, 52, 74, 11, COL_AMBER);
-            draw_text(74, 54, "[B: ASR ENV]", 1, COL_BG, COL_AMBER);
         }
         return;
     }
 
     if (current_page == BPSYNTH_PAGE_FX) {
-        /* Tab Bar: 5 Tabs (1.DLY, 2.REV, 3.CHO, 4.PHS, 5.RNG) */
-        draw_fill(10, 28, 220, 16, COL_PANEL);
-        draw_fill(10, 44, 220, 1, COL_BORDER);
+        const uint16_t va_cyan   = 0x079F;
+        const uint16_t va_purple = 0xAABE;
+        const uint16_t va_green  = 0x3687;
+        const uint16_t va_amber  = 0xFBE0;
+        const uint16_t va_red    = 0xF228;
+        const uint16_t va_blue   = 0x539B;
 
-        const char *fxtabs[] = {"1.DLY", "2.REV", "3.CHO", "4.PHS", "5.RNG"};
-        uint8_t fx_switches[] = {DelaySw_LCD, ReverbSw_LCD, ChorusSw_LCD, PhaserSw_LCD, RingModSw_LCD};
+        const char *fxtabs[6] = {"DLY", "REV", "CHO", "PHS", "RNG", "PAN"};
+        const uint16_t fxtabs_col[6] = {va_cyan, va_purple, va_green, va_amber, va_red, va_blue};
+        uint8_t fx_switches[6] = {DelaySw_LCD, ReverbSw_LCD, ChorusSw_LCD, PhaserSw_LCD, RingModSw_LCD, (PanMode_LCD > 0) ? 1 : 0};
 
-        for (int t = 0; t < 5; t++) {
-            unsigned tx = 12 + t * 44;
+        for (int t = 0; t < 6; t++) {
+            unsigned tx = 8U + (unsigned)t * 38U;
             bool active = (fx_tab == t);
-            if (active) {
-                draw_fill(tx, 30, 42, 14, COL_ACCENT);
-                draw_text(tx + 4, 33, fxtabs[t], 1, COL_BG, COL_ACCENT);
-            } else {
-                draw_text(tx + 4, 33, fxtabs[t], 1, COL_DIM, COL_PANEL);
-            }
-            /* Active ON indicator dot */
-            if (fx_switches[t]) {
-                draw_fill(tx + 36, 33, 3, 3, active ? COL_BG : COL_GREEN);
-            }
+            draw_pill_tab_ex(tx, 20U, 34U, 22U, fxtabs[t], active, fx_switches[t] != 0, fxtabs_col[t]);
         }
 
-        /* Hero Graphic Area */
         if (fx_tab == 0) {
-            render_delay_graphic(12, 50, 216, 75);
-            draw_slider(6,   135, 54, 40, "MODE", DelayMode_LCD, 0, 5, false, delay_mode_names[DelayMode_LCD % 6]);
-            draw_slider(65,  135, 54, 40, "TIME", DelayTime_LCD, 0, 127, false, 0);
-            draw_slider(124, 135, 54, 40, "FEEDBK", DelayFb_LCD, 0, 127, false, 0);
-            if (DelayMode_LCD < 3) {
-                draw_slider(183, 135, 54, 40, "XPAND", DelayXpand_LCD, 0, 127, false, 0);
-            } else {
-                draw_slider(183, 135, 54, 40, "WOW", DelayWow_LCD, 0, 127, false, 0);
-            }
-            draw_text(8, 200, "SELECT: ON/OFF    ALGO: WET MIX (0-127)", 1, COL_DIM, COL_BG);
-            draw_text(8, 215, "K1:MODE K2:TIME K3:FEEDBK K4:XPAND/WOW", 1, COL_DIM, COL_BG);
+            render_delay_va(8, 44, 224, 115);
+            draw_fill(0, 159, 240, 81, 0x2945);
+            draw_staggered_knob(0, "MODE",   DelayMode_LCD, 0, 5, delay_mode_names[DelayMode_LCD % 6], va_cyan);
+            draw_staggered_knob(1, "TIME",   DelayTime_LCD, 0, 127, 0, va_cyan);
+            draw_staggered_knob(2, "FEEDBK", DelayFb_LCD,   0, 127, 0, va_cyan);
+            if (DelayMode_LCD < 3) draw_staggered_knob(3, "XPAND", DelayXpand_LCD, 0, 127, 0, va_cyan);
+            else                   draw_staggered_knob(3, "WOW",   DelayWow_LCD,   0, 127, 0, va_cyan);
         } else if (fx_tab == 1) {
-            render_reverb_graphic(12, 50, 216, 75);
-            draw_slider(6,   135, 54, 40, "MODE",  ReverbMode_LCD, 0, 5, false, reverb_mode_names[ReverbMode_LCD % 6]);
-            draw_slider(65,  135, 54, 40, "DECAY", ReverbDecay_LCD, 0, 127, false, 0);
-            draw_slider(124, 135, 54, 40, "DAMP",  ReverbDamp_LCD, 0, 127, false, 0);
-            const char *verb_sizes[] = {"TIGHT", "MEDIUM", "PLATE", "SPRING", "SHIMMER", "SPACE"};
-            draw_slider(183, 135, 54, 40, "SPACE", ReverbMode_LCD, 0, 5, false, verb_sizes[ReverbMode_LCD % 6]);
-            draw_text(8, 200, "SELECT: ON/OFF    ALGO: WET MIX (0-127)", 1, COL_DIM, COL_BG);
-            draw_text(8, 215, "K1:MODE  K2:DECAY  K3:DAMP  K4:SPACE", 1, COL_DIM, COL_BG);
+            render_reverb_va(8, 44, 224, 115);
+            draw_fill(0, 159, 240, 81, 0x2945);
+            draw_staggered_knob(0, "MODE",  ReverbMode_LCD,  0, 5, reverb_mode_names[ReverbMode_LCD % 6], va_purple);
+            draw_staggered_knob(1, "DECAY", ReverbDecay_LCD, 0, 127, 0, va_purple);
+            draw_staggered_knob(2, "DAMP",  ReverbDamp_LCD,  0, 127, 0, va_purple);
+            draw_staggered_knob(3, "MIX",   ReverbMix_LCD,   0, 127, 0, va_purple);
         } else if (fx_tab == 2) {
-            render_chorus_graphic(12, 50, 216, 75);
-            draw_slider(6,   135, 54, 40, "RATE",  ChorusRate_LCD, 0, 127, false, 0);
-            draw_slider(65,  135, 54, 40, "DEPTH", ChorusDepth_LCD, 0, 127, false, 0);
-            draw_slider(124, 135, 54, 40, "SPREAD", 100, 0, 127, false, "WIDE");
-            draw_slider(183, 135, 54, 40, "VOICES", 2, 0, 2, false, "DUAL");
-            draw_text(8, 200, "SELECT: ON/OFF    ALGO: WET MIX (0-127)", 1, COL_DIM, COL_BG);
-            draw_text(8, 215, "K1:RATE  K2:DEPTH  K3:SPREAD  K4:VOICES", 1, COL_DIM, COL_BG);
+            render_chorus_va(8, 44, 224, 115);
+            draw_fill(0, 159, 240, 81, 0x2945);
+            draw_staggered_knob_at(46,  "RATE",  ChorusRate_LCD,  0, 127, 0, va_green, 0xFFFF, va_green);
+            draw_staggered_knob_at(120, "DEPTH", ChorusDepth_LCD, 0, 127, 0, va_green, 0xFFFF, va_green);
+            draw_staggered_knob_at(194, "MIX",   ChorusMix_LCD,   0, 127, 0, va_green, 0xFFFF, va_green);
         } else if (fx_tab == 3) {
-            render_phaser_graphic(12, 50, 216, 75);
-            draw_slider(6,   135, 54, 40, "STAGES", PhaserStages_LCD, 0, 2, false, phaser_stage_names[PhaserStages_LCD % 3]);
-            draw_slider(65,  135, 54, 40, "RATE",   PhaserRate_LCD, 0, 127, false, 0);
-            draw_slider(124, 135, 54, 40, "DEPTH",  PhaserDepth_LCD, 0, 127, false, 0);
-            draw_slider(183, 135, 54, 40, "FEEDBK", PhaserFb_LCD, 0, 127, false, 0);
-            draw_text(8, 200, "SELECT: ON/OFF    ALGO: WET MIX (0-127)", 1, COL_DIM, COL_BG);
-            draw_text(8, 215, "K1:STAGES K2:RATE K3:DEPTH K4:FEEDBK", 1, COL_DIM, COL_BG);
+            render_phaser_va(8, 44, 224, 115);
+            draw_fill(0, 159, 240, 81, 0x2945);
+            draw_staggered_knob(0, "STAGES", PhaserStages_LCD, 0, 2, phaser_stage_names[PhaserStages_LCD % 3], va_amber);
+            draw_staggered_knob(1, "RATE",   PhaserRate_LCD,   0, 127, 0, va_amber);
+            draw_staggered_knob(2, "DEPTH",  PhaserDepth_LCD,  0, 127, 0, va_amber);
+            draw_staggered_knob(3, "FEEDBK", PhaserFb_LCD,     0, 127, 0, va_amber);
         } else if (fx_tab == 4) {
-            render_ringmod_graphic(12, 50, 216, 75);
+            render_ringmod_va(8, 44, 224, 115);
+            draw_fill(0, 159, 240, 81, 0x2945);
             char rm_dep_tag[12];
             int st = (((int)RingModDepth_LCD - 64) * 48) / 64;
-            if (st > 0) {
-                strcpy(rm_dep_tag, "+");
-                char snum[8];
-                int_to_str(snum, st);
-                strcat(rm_dep_tag, snum);
-                strcat(rm_dep_tag, "st");
-            } else if (st < 0) {
-                char snum[8];
-                int_to_str(snum, st);
-                strcpy(rm_dep_tag, snum);
-                strcat(rm_dep_tag, "st");
-            } else {
-                strcpy(rm_dep_tag, "0st");
-            }
-            draw_slider(6,   135, 54, 40, "FREQ",   RingModFreq_LCD, 0, 127, false, 0);
-            draw_slider(65,  135, 54, 40, "P-EG DP", RingModDepth_LCD, 0, 127, false, rm_dep_tag);
-            draw_slider(124, 135, 54, 40, "LFO DP", RingModLfo_LCD, 0, 127, false, 0);
-            draw_slider(183, 135, 54, 40, "KEY TRK", RingModTrk_LCD, 0, 1, false, RingModTrk_LCD ? "ON" : "OFF");
-            draw_text(8, 200, "SELECT: ON/OFF    ALGO: WET MIX (0-127)", 1, COL_DIM, COL_BG);
-            draw_text(8, 215, "K1:FREQ K2:P-EG K3:LFO K4:KEY TRK", 1, COL_DIM, COL_BG);
+            if (st > 0) snprintf(rm_dep_tag, sizeof(rm_dep_tag), "+%dst", st);
+            else snprintf(rm_dep_tag, sizeof(rm_dep_tag), "%dst", st);
+            draw_staggered_knob(0, "FREQ",    RingModFreq_LCD,  0, 127, 0, va_red);
+            draw_staggered_knob(1, "P-EG DP", RingModDepth_LCD, 0, 127, rm_dep_tag, va_red);
+            draw_staggered_knob(2, "LFO DP",  RingModLfo_LCD,   0, 127, 0, va_red);
+            draw_staggered_knob(3, "KEY TRK", RingModTrk_LCD,   0, 1,   RingModTrk_LCD ? "ON" : "OFF", va_red);
+        } else {
+            render_panner_va(8, 44, 224, 115);
+            draw_fill(0, 159, 240, 81, 0x2945);
+            char pan_ctr_tag[12];
+            int cval = (int)PanCenter_LCD - 64;
+            if (cval > 0) snprintf(pan_ctr_tag, sizeof(pan_ctr_tag), "R%d", cval);
+            else if (cval < 0) snprintf(pan_ctr_tag, sizeof(pan_ctr_tag), "L%d", -cval);
+            else snprintf(pan_ctr_tag, sizeof(pan_ctr_tag), "CTR");
+            draw_staggered_knob(0, "MODE",    PanMode_LCD,   0, 15,  pan_mode_names[PanMode_LCD % 16], va_blue);
+            draw_staggered_knob(1, "RATE",    PanRate_LCD,   0, 127, 0, va_blue);
+            draw_staggered_knob(2, "CENTER",  PanCenter_LCD, 0, 127, pan_ctr_tag, va_blue);
+            draw_staggered_knob(3, "ENV MOD", PanEnv_LCD,    0, 3,   pan_env_names[PanEnv_LCD % 4], va_blue);
         }
-
-        draw_text(8, 230, "TAP [FX] TO FLIP TABS   [HOME]: EXIT", 1, COL_ACCENT, COL_BG);
         return;
     }
 
@@ -4546,8 +6852,11 @@ void bpsynth_ui_render(void (*fill_fn)(unsigned x, unsigned y, unsigned w, unsig
             snprintf(bbuf, sizeof(bbuf), "TEMPO: %d BPM | SWING: %d%%", bpm, 50 + seq_swing / 2);
             draw_text(24, 80, bbuf, 1, COL_TEXT, COL_PANEL);
 
+            char bl_name[24];
+            seq_format_beat_loop_name(seq_beat_loop, bl_name, sizeof(bl_name));
+
             char bl_info[48];
-            snprintf(bl_info, sizeof(bl_info), "BEAT LOOP: %s", seq_beat_loop_names[seq_beat_loop]);
+            snprintf(bl_info, sizeof(bl_info), "BEAT LOOP: %s", bl_name);
             draw_text(24, 100, bl_info, 1, COL_CYAN, COL_PANEL);
 
             char bpm_str[16];
@@ -4558,7 +6867,7 @@ void bpsynth_ui_render(void (*fill_fn)(unsigned x, unsigned y, unsigned w, unsig
 
             draw_slider(6,   130, 54, 40, "TEMPO", ArpTempo_LCD,   0, 127, false, bpm_str);
             draw_slider(65,  130, 54, 40, "SWING", seq_swing,      0, 50,  false, sw_str);
-            draw_slider(124, 130, 54, 40, "BEAT",  seq_beat_loop,  0, 14,  false, seq_beat_loop_names[seq_beat_loop]);
+            draw_slider(124, 130, 54, 40, "BEAT",  (seq_beat_loop < SEQ_BL_COUNT) ? seq_beat_loop : 14,  0, 14,  false, bl_name);
             draw_slider(183, 130, 54, 40, "LOAD",  0,              0, 3,   false, "TEMPLATE");
 
             draw_text(8, 198, "SELECT: STEP (01-32)  ALGO: PLAY MODE", 1, COL_DIM, COL_BG);

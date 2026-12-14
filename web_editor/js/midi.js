@@ -802,6 +802,37 @@ class MidiManager {
         this.sendBP5SysEx(this.CMD_LIVE_TWEAK, 0x39 + s, [d]);
     }
 
+    // --- PER-VOICE PANNING FX SYSEX API (CMD 0x01, SubCmd 0x50..0x55) ---
+    sendPanMode(val) {
+        const v = Math.max(0, Math.min(15, parseInt(val, 10) || 0));
+        this.sendBP5SysEx(this.CMD_LIVE_TWEAK, 0x50, [v]);
+    }
+
+    sendPanDepth(val) {
+        const v = Math.max(0, Math.min(127, parseInt(val, 10) || 0));
+        this.sendBP5SysEx(this.CMD_LIVE_TWEAK, 0x51, [v]);
+    }
+
+    sendPanRate(val) {
+        const v = Math.max(0, Math.min(127, parseInt(val, 10) || 0));
+        this.sendBP5SysEx(this.CMD_LIVE_TWEAK, 0x52, [v]);
+    }
+
+    sendPanCenter(val) {
+        const v = Math.max(0, Math.min(127, parseInt(val, 10) || 64));
+        this.sendBP5SysEx(this.CMD_LIVE_TWEAK, 0x53, [v]);
+    }
+
+    sendPanEnvMod(val) {
+        const v = Math.max(0, Math.min(3, parseInt(val, 10) || 0));
+        this.sendBP5SysEx(this.CMD_LIVE_TWEAK, 0x54, [v]);
+    }
+
+    sendPanPolarity(val) {
+        const v = Math.max(0, Math.min(2, parseInt(val, 10) || 0));
+        this.sendBP5SysEx(this.CMD_LIVE_TWEAK, 0x55, [v]);
+    }
+
     // --- PATCH MANAGEMENT SYSEX API (CMD 0x03) ---
 
     sendBankSelect(bank) {
@@ -1026,18 +1057,50 @@ class MidiManager {
                 }
             }
         } else if (cmd === this.CMD_PATCH_DUMP) {
-            if (subCmd === 0x11) { // Single Patch Dump: bank(2), slot(2), 160 bytes as 320 nibbles
-                if (data.length >= 8 + 4 + 320) {
+            if (subCmd === 0x11) {
+                // Chunked Single Patch Dump: 12 header + 64 nibbles + 0xF7 = 77 bytes
+                if (data.length === 77 || (data.length >= 12 && data[11] > 1)) {
+                    const bank = data[8];
+                    const slot = data[9];
+                    const chunkIdx = data[10];
+                    const totalChunks = data[11];
+                    const chunkNibbles = Array.from(data.slice(12, 12 + 64));
+                    const chunkBytes = this.fromNibbles(chunkNibbles);
+
+                    if (!this.patchChunkAssembler) {
+                        this.patchChunkAssembler = {};
+                    }
+                    const key = `${bank}_${slot}`;
+                    if (!this.patchChunkAssembler[key] || this.patchChunkAssembler[key].total !== totalChunks) {
+                        this.patchChunkAssembler[key] = {
+                            total: totalChunks,
+                            received: new Set(),
+                            buffer: new Uint8Array(totalChunks * 32)
+                        };
+                    }
+                    const assembler = this.patchChunkAssembler[key];
+                    assembler.buffer.set(chunkBytes, chunkIdx * 32);
+                    assembler.received.add(chunkIdx);
+
+                    if (assembler.received.size === totalChunks) {
+                        const fullPatch = assembler.buffer;
+                        delete this.patchChunkAssembler[key];
+                        console.log(`[MIDI RX] Single Patch Dump fully assembled - Bank: ${bank}, Slot: ${slot}, Bytes: ${fullPatch.length}`);
+                        if (window.presetManager && typeof window.presetManager.handlePatchDump === 'function') {
+                            window.presetManager.handlePatchDump(bank, slot, fullPatch);
+                        }
+                    }
+                } else if (data.length >= 8 + 4 + 320) {
                     const bank = ((data[8] & 0x0F) << 4) | (data[9] & 0x0F);
                     const slot = ((data[10] & 0x0F) << 4) | (data[11] & 0x0F);
                     const nibbles = Array.from(data.slice(12, 12 + 320));
                     const rawBytes = this.fromNibbles(nibbles);
-                    console.log(`[MIDI RX] Single Patch Dump received - Bank: ${bank}, Slot: ${slot}, Bytes: ${rawBytes.length}`);
+                    console.log(`[MIDI RX] Single Patch Dump received (legacy) - Bank: ${bank}, Slot: ${slot}, Bytes: ${rawBytes.length}`);
                     if (window.presetManager && typeof window.presetManager.handlePatchDump === 'function') {
                         window.presetManager.handlePatchDump(bank, slot, rawBytes);
                     }
                 } else {
-                    console.warn(`[MIDI RX] SysEx 0x11 payload too short: ${data.length} bytes (expected >= 332)`);
+                    console.warn(`[MIDI RX] SysEx 0x11 unexpected length: ${data.length}`);
                 }
             } else if (subCmd === 0x14 || subCmd === 0x15) { // Patch Names Chunk Response
                 const minNibbles = 192; // 8 presets minimum (192 nibbles)

@@ -29,6 +29,26 @@ __attribute__((aligned(32))) static uint16_t audio_buffer[AUDIO_BUFF_SIZE];
 
 // Block-rate PWM LFO state (advances once per half-buffer at ~88 Hz)
 static float pwm_lfo_phase = 0.0f;
+volatile float ui_live_pwm_duty = 0.5f;
+static int ui_glide_voice = -1;
+static float ui_glide_start_note = 0.0f;
+volatile float ui_live_glide_prog = -1.0f;
+volatile int ui_live_glide_dir = 1;
+static int ui_env_voice = -1;
+volatile float ui_live_amp_pos = -1.0f;
+volatile float ui_live_flt_pos = -1.0f;
+volatile float ui_live_pitch_pos = -1.0f;
+volatile float ui_live_vibr_asr_pos = -1.0f;
+volatile float ui_live_trem_asr_pos = -1.0f;
+volatile float ui_live_flt_asr_pos  = -1.0f;
+volatile float ui_live_vibr_speed_mod = 1.0f;
+volatile float ui_live_trem_speed_mod = 1.0f;
+volatile float ui_live_flt_speed_mod  = 1.0f;
+volatile float ui_live_vibr_depth_mod = 1.0f;
+volatile float ui_live_trem_depth_mod = 1.0f;
+volatile float ui_live_flt_depth_mod  = 1.0f;
+volatile int ui_live_max_voices = 6;
+volatile int ui_live_active_voices = 0;
 
 volatile bool tone_active = false;
 volatile uint8_t last_midi_status = 0;
@@ -37,6 +57,8 @@ volatile uint8_t last_midi_vel = 0;
 volatile bool midi_rx_event = false;
 volatile float pitch_bend_factor = 1.0f;
 volatile float pitch_bend_target = 1.0f;
+volatile float pitch_wheel_norm = 0.0f;
+volatile float pitch_wheel_val = 0.0f;
 extern volatile bool screen_dirty;
 
 void audio_pitch_bend(uint8_t lsb, uint8_t msb) {
@@ -45,6 +67,7 @@ void audio_pitch_bend(uint8_t lsb, uint8_t msb) {
     float semiPitch = mapPitch / 8192.0f;
     float adjSemiPitch = semiPitch * (float)pitch_bend_range;
     pitch_bend_target = exp2f(adjSemiPitch / 12.0f);
+    pitch_wheel_norm = semiPitch;
 }
 
 #define MIDI_QUEUE_SIZE 64
@@ -344,6 +367,9 @@ static uint8_t flt_snh_state = 0;
 static float flt_snh_val = 0.0f;
 static uint32_t flt_rng_seed = 0x9ABCDEF0;
 
+static float pan_lfo_phase = 0.0f;
+static float pan_pingpong_val = -1.0f;
+
 static float fscale(float originalMin, float originalMax, float newBegin, float newEnd, float inputValue, float curve) {
     if (inputValue < originalMin) inputValue = originalMin;
     if (inputValue > originalMax) inputValue = originalMax;
@@ -386,6 +412,57 @@ static void ADSR_set_block_params(ADSR_t* env, int atk, int dec, int sus, int re
     env->releaseRate = 1.0f / (relTime * ENVELOPE_UPDATE_RATE);
 }
 
+// Pre-cached global envelope rates (updated only on parameter change to eliminate powf() bursts in audio ISR)
+static float g_amp_attackRate = 0.01f;
+static float g_amp_decayRate = 0.01f;
+static float g_amp_sustainLevel = 1.0f;
+static float g_amp_releaseRate = 0.01f;
+
+static float g_flt_attackRate = 0.01f;
+static float g_flt_decayRate = 0.01f;
+static float g_flt_sustainLevel = 1.0f;
+static float g_flt_releaseRate = 0.01f;
+
+static float g_seq_amp_releaseRate = 0.01f;
+static float g_seq_flt_releaseRate = 0.01f;
+
+static float g_pitch_attackRate = 0.01f;
+static float g_pitch_decayRate = 0.01f;
+static float g_pitch_sustainLevel = 1.0f;
+
+static void update_global_envelope_rates(void) {
+    float atkTime = fscale(0.0f, 127.0f, 0.0f, 10.0f, (float)amp_atk, -3.0f) + 0.001f;
+    float decTime = fscale(0.0f, 127.0f, 0.0f, 5.0f, (float)amp_dec, -3.0f) + 0.001f;
+    float relTime = fscale(0.0f, 127.0f, 0.0f, 6.65f, (float)amp_rel, -3.0f) + 0.001f;
+    if (relTime < 0.004f) relTime = 0.004f;
+
+    g_amp_attackRate = 1.386294f / (atkTime * SAMPLERATE);
+    g_amp_decayRate = 3.0f / (decTime * SAMPLERATE);
+    g_amp_sustainLevel = (float)amp_sus / 127.0f;
+    g_amp_releaseRate = 1.0f / (relTime * SAMPLERATE);
+
+    float f_atkTime = fscale(0.0f, 127.0f, 0.0f, 10.0f, (float)flt_atk, -3.0f) + 0.001f;
+    float f_decTime = fscale(0.0f, 127.0f, 0.0f, 5.0f, (float)flt_dec, -3.0f) + 0.001f;
+    float f_relTime = fscale(0.0f, 127.0f, 0.0f, 5.0f, (float)flt_rel, -3.0f) + 0.001f;
+    if (f_relTime < 0.004f) f_relTime = 0.004f;
+
+    g_flt_attackRate = 1.386294f / (f_atkTime * ENVELOPE_UPDATE_RATE);
+    g_flt_decayRate = 3.0f / (f_decTime * ENVELOPE_UPDATE_RATE);
+    g_flt_sustainLevel = (float)flt_sus / 127.0f;
+    g_flt_releaseRate = 1.0f / (f_relTime * ENVELOPE_UPDATE_RATE);
+
+    float seqRelTime = fscale(0.0f, 127.0f, 0.0f, 5.0f, 5.0f, -3.0f) + 0.001f;
+    if (seqRelTime < 0.004f) seqRelTime = 0.004f;
+    g_seq_amp_releaseRate = 1.0f / (seqRelTime * SAMPLERATE);
+    g_seq_flt_releaseRate = 1.0f / (seqRelTime * ENVELOPE_UPDATE_RATE);
+
+    float p_atkTime = fscale(0.0f, 127.0f, 0.0f, 10.0f, (float)pitch_atk, -3.0f) + 0.001f;
+    float p_decTime = fscale(0.0f, 127.0f, 0.0f, 5.0f, (float)pitch_dec, -3.0f) + 0.001f;
+    g_pitch_attackRate = 1.386294f / (p_atkTime * ENVELOPE_UPDATE_RATE);
+    g_pitch_decayRate = 3.0f / (p_decTime * ENVELOPE_UPDATE_RATE);
+    g_pitch_sustainLevel = (float)pitch_sus / 127.0f;
+}
+
 static inline float ADSR_computeSample(ADSR_t *env) {
     switch (env->state) {
         case ENV_ATTACK:
@@ -425,6 +502,95 @@ static inline float ADSR_computeSample(ADSR_t *env) {
     }
     return env->value;
 }
+
+static inline float ui_fast_neg_ln(float x) {
+    if (x <= 0.02f) return 3.912f;
+    if (x >= 1.0f) return 0.0f;
+    union { float f; uint32_t u; } v = { x };
+    int e = (int)((v.u >> 23) & 0xFFU) - 127;
+    v.u = (v.u & 0x007FFFFFU) | 0x3F800000U;
+    float m = v.f - 1.0f;
+    float ln_m = m * (1.0f - m * (0.5f - m * 0.3333333f));
+    return -((float)e * 0.6931472f + ln_m);
+}
+
+static inline float ui_calc_env_pos(const ADSR_t *env, bool has_rel, int *prev_state, float *rel_start) {
+    int st = env->state;
+    float pos = -1.0f;
+    switch (st) {
+        case ENV_ATTACK: {
+            float u = env->value;
+            if (u < 0.0f) u = 0.0f;
+            if (u > 1.0f) u = 1.0f;
+            pos = u;
+            break;
+        }
+        case ENV_DECAY: {
+            float denom = 1.0f - env->sustainLevel;
+            float u_exp = (denom > 0.01f) ? ((1.0f - env->value) / denom) : 1.0f;
+            if (u_exp >= 0.98f) {
+                pos = 2.5f;
+            } else {
+                if (u_exp < 0.0f) u_exp = 0.0f;
+                /* Invert exponential RC decay (1 - u_exp = e^-kt) so visual travel is constant-speed */
+                float u = ui_fast_neg_ln(1.0f - u_exp) * (1.0f / 3.912f); /* ln(0.02) = -3.912 */
+                if (u > 1.0f) u = 1.0f;
+                pos = 1.0f + u;
+            }
+            break;
+        }
+        case ENV_SUSTAIN:
+            pos = 2.5f;
+            break;
+        case ENV_RELEASE: {
+            if (!has_rel) {
+                pos = -1.0f;
+                break;
+            }
+            if (*prev_state != ENV_RELEASE) {
+                *rel_start = (env->value > 0.02f) ? env->value : 0.02f;
+            }
+            float ratio = env->value / (*rel_start);
+            if (ratio <= 0.02f) {
+                pos = 4.0f;
+            } else {
+                if (ratio > 1.0f) ratio = 1.0f;
+                float u = ui_fast_neg_ln(ratio) * (1.0f / 3.912f);
+                if (u > 1.0f) u = 1.0f;
+                pos = 3.0f + u;
+            }
+            break;
+        }
+        default:
+            pos = -1.0f;
+            break;
+    }
+    *prev_state = st;
+    return pos;
+}
+
+static inline float ui_calc_asr_pos(const ASR_t *eg, bool invert) {
+    if (eg->state == ASR_IDLE || eg->state == ASR_HOLD_RELEASE) return -1.0f;
+    if (eg->state == ASR_ATTACK) {
+        float denom = invert ? (1.0f - eg->sustain_level) : eg->sustain_level;
+        float u = (denom > 0.01f) ? ((invert ? (1.0f - eg->value) : eg->value) / denom) : 1.0f;
+        if (u < 0.0f) u = 0.0f;
+        if (u > 1.0f) u = 1.0f;
+        return u;
+    }
+    if (eg->state == ASR_SUSTAIN) return 2.5f;
+    if (eg->state == ASR_RELEASE) {
+        float denom = invert ? (1.0f - eg->sustain_level) : eg->sustain_level;
+        float u = (denom > 0.01f) ? ((invert ? (eg->value - eg->sustain_level) : (eg->sustain_level - eg->value)) / denom) : 1.0f;
+        if (u < 0.0f) u = 0.0f;
+        if (u > 1.0f) u = 1.0f;
+        return 3.0f + u;
+    }
+    return -1.0f;
+}
+
+static int ui_amp_prev_state = ENV_DONE, ui_flt_prev_state = ENV_DONE, ui_pitch_prev_state = ENV_DONE;
+static float ui_amp_rel_start = 1.0f, ui_flt_rel_start = 1.0f, ui_pitch_rel_start = 1.0f;
 
 typedef struct {
     float f;
@@ -1145,6 +1311,9 @@ typedef struct {
     DSPfilter vcf2;
     DCBlock_t osc_dcblock;
     float duty;
+    float pan_pos;
+    float pan_rand_val;
+    float pan_pol_mult;
     uint32_t timestamp;
 } PolyVoice_t;
 
@@ -1186,73 +1355,82 @@ static inline int get_engine_max_voices(void) {
         return 1;
     }
 
+    // 2. Paraphonic Mode (shared single filter for all voices):
+    if (paraphonic_mode) {
+        return 6;
+    }
+
     bool rev = (reverbON != 0 || ReverbSw_LCD != 0);
     bool dly = (delayON != 0 || DelaySw_LCD != 0);
     bool cho = (chorusON != 0 || ChorusSw_LCD != 0);
     bool pha = (phaserON != 0 || PhaserSw_LCD != 0);
     bool ring = (ringmodON != 0 || RingModSw_LCD != 0);
+    bool pan = (PanMode_LCD > 0);
     bool is_lt_or_off = (flt_type == 0 || flt_type == 3 || flt_type == 4);
-    bool heavy_fx = (rev && dly);
-
-    // 2. Super Osc (engineMode == 0):
-    if (engineMode == 0) {
-        int oscs = get_super_osc_count();
-        if (oscs == 3) {
-            // 3 Oscillators: baseline 4 voices!
-            // Only drops to 3 voices if Dual Filter AND Heavy FX are both active
-            if (flt2_type != 0 && heavy_fx) return 3;
-            return 4;
-        } else if (oscs == 4) {
-            // 4 Oscillators: 4 voices with single filter or light FX
-            if (flt2_type != 0 || (!is_lt_or_off && heavy_fx)) return 3;
-            return 4;
-        } else {
-            // 5 Oscillators:
-            if (flt2_type != 0 && heavy_fx) return 2;
-            if (flt2_type != 0 || (!is_lt_or_off && heavy_fx)) return 3;
-            return 4;
-        }
-    }
-
-    // 3. 4-OP FM (engineMode == 2 || engineMode == 4):
-    if (engineMode == 2 || engineMode == 4) {
-        int fx_count = (rev ? 1 : 0) + (dly ? 1 : 0) + (cho ? 1 : 0) + (pha ? 1 : 0) + (ring ? 1 : 0);
-
-        // 3+ active effects or Reverb + another effect (e.g. U:002, U:004, U:024, U:028): max 2 voices
-        if (fx_count >= 3 || (rev && fx_count >= 2)) {
-            return 2;
-        }
-        // Heavy multi-FX combination: Phaser + Chorus or Phaser + Delay (e.g. U:002 Bell ARP, U:028 QuietOrgn)
-        if (pha && (cho || dly)) {
-            return 2;
-        }
-        // 4-pole ladder filter with any active FX: max 2 voices
-        if (!is_lt_or_off && fx_count >= 1) {
-            return 2;
-        }
-        // Solo Reverb, 2 moderate FX (e.g. DLY + CHO like U:018 OpperHeim, U:026 Chained2U), or Clean Ladder Filter: max 3 voices
-        if (rev || fx_count >= 2 || !is_lt_or_off) {
-            return 3;
-        }
-        // Clean FM or 1 lightweight effect: max 4 voices
-        return 4;
-    }
-
-    // 4. Classic Poly (engineMode == 1, classic_playMode == 0 - formerly Poly-2):
     bool dual_flt = (flt2_type != 0);
 
-    if (flt_type == 0 && !dual_flt) {
-        // Filter OFF: 6 voices max (clean, zero audio cutting)
-        return heavy_fx ? 5 : 6;
-    } else if ((flt_type == 3 || flt_type == 4) && !dual_flt) {
-        // Single 2-pole SVF (Lowpass LT / Highpass LT): 5 voices clean, 4 with heavy FX
-        return heavy_fx ? 4 : 5;
+    // Dynamic CPU Voice & FX Budget Allocator
+    // Total Load = (Voices * voice_cost) + master_fx_cost <= 25 (Cortex-M4 DMA Budget)
+
+    // Master FX Fixed Overhead (runs once per stereo sample on master bus)
+    int master_fx_cost = 0;
+    if (rev)  master_fx_cost += 3;
+    if (dly)  master_fx_cost += 2;
+    if (pha)  master_fx_cost += 1;
+    if (cho)  master_fx_cost += 1;
+    if (ring) master_fx_cost += 1;
+
+    // Per-Voice Cost (runs per sample per active voice)
+    int voice_cost = 2; // base 2-osc poly
+    if (dual_flt) {
+        voice_cost = 7; // Dual Filters (Moog Ladder + SVF)
+    } else if (!is_lt_or_off) {
+        voice_cost = 5; // 4-pole Moog Ladder or 4-pole HP
+    } else if (flt_type == 3 || flt_type == 4) {
+        voice_cost = 3; // 2-pole SVF (LowpassLT / HighpassLT)
     } else {
-        // 4-pole Ladder Filter OR Dual Filters (Filter 1 + Filter 2):
-        // Standard baseline: 4 solid voices for chords & leads!
-        // Only drops to 3 voices under extreme worst-case (Heavy FX: Reverb + Space Delay) to prevent DMA starvation
-        return (heavy_fx && (dual_flt || delay_mode >= 3)) ? 3 : 4;
+        voice_cost = 2; // Filter OFF
     }
+
+    // Per-Voice Dynamic Panner (compute_voice_pan_gains per sample per voice)
+    if (pan) {
+        voice_cost += 1;
+    }
+
+    // SuperOsc extra oscillator burden
+    if (engineMode == 0) {
+        int oscs = get_super_osc_count();
+        if (oscs >= 5) {
+            voice_cost += 2;
+        } else if (oscs == 4) {
+            voice_cost += 1;
+        }
+    } else if (engineMode == 2 || engineMode == 4) {
+        // 4-OP FM carrier/modulator workload
+        voice_cost += 1;
+    }
+
+    int max_v = (25 - master_fx_cost) / voice_cost;
+
+    // Heavy FX safety clamp:
+    // When both Reverb and Delay are active with 2-pole SVF filtering, 6 simultaneous
+    // voices exceeds the 128-frame (~2.9ms) DMA deadline on the JieLi DSP core.
+    // Cap at 5 voices so playing a 6th note cleanly steals an active voice without watchdog reboot.
+    if (rev && dly && (flt_type == 3 || flt_type == 4) && max_v > 5) {
+        max_v = 5;
+    }
+
+    // Hard ceiling per engine:
+    if (engineMode == 0) {
+        if (max_v > 4) max_v = 4; // SuperOsc max 4 voices
+    } else {
+        if (max_v > 6) max_v = 6; // Classic Poly / FM max 6 voices
+    }
+
+    // Musical guarantee: always allow at least a 3-note triad
+    if (max_v < 3) max_v = 3;
+
+    return max_v;
 }
 
 #define MONO_NOTE_STACK_SIZE 16
@@ -1292,6 +1470,10 @@ static void mono_note_stack_pop(uint8_t note) {
 }
 
 EPIC2_DSP_DATA static PolyVoice_t voices[POLY_VOICES];
+EPIC2_DSP_DATA static DSPfilter global_vcf;
+EPIC2_DSP_DATA static DSPfilter global_vcf2;
+EPIC2_DSP_DATA static ADSR_t global_flt_env;
+EPIC2_DSP_DATA static int paraphonic_held_notes = 0;
 static float last_played_note = 0.0f;
 EPIC2_DSP_DATA static float midi_note_freq[128] = {0};
 static bool midi_freq_table_initialized = false;
@@ -1329,7 +1511,7 @@ static void audio_note_on_internal(uint8_t note, uint8_t velocity, bool is_seq) 
     }
 
     bool is_legato = false;
-    if (engineMode == 3 || (engineMode == 1 && classic_playMode == 1)) {
+    if (!is_seq && (engineMode == 3 || (engineMode == 1 && classic_playMode == 1))) {
         if (mono_note_stack_size > 0 && voices[0].active && 
             voices[0].amp_env.state != ENV_DONE && voices[0].amp_env.state != ENV_RELEASE) {
             is_legato = true;
@@ -1340,18 +1522,21 @@ static void audio_note_on_internal(uint8_t note, uint8_t velocity, bool is_seq) 
     int max_v = get_engine_max_voices();
     int voice_idx = -1;
 
-    if (engineMode == 3 || (engineMode == 1 && classic_playMode == 1)) {
+    if (is_seq) {
+        voice_idx = 0; // Monophonic sequencer always operates on dedicated Voice 0
+    } else if (engineMode == 3 || (engineMode == 1 && classic_playMode == 1)) {
         voice_idx = 0; // Strictly monophonic: Voice 0 only
     } else {
-        // Polyphonic voice allocation
-        for (int i = 0; i < max_v; i++) {
+        // Polyphonic voice allocation (keyboard notes): skip Voice 0 if running sequencer
+        int start_v = (voices[0].active && voices[0].is_seq) ? 1 : 0;
+        for (int i = start_v; i < max_v; i++) {
             if (!voices[i].active || voices[i].amp_env.state == ENV_DONE) {
                 voice_idx = i;
                 break;
             }
         }
         if (voice_idx < 0) {
-            for (int i = 0; i < max_v; i++) {
+            for (int i = start_v; i < max_v; i++) {
                 if (voices[i].active && voices[i].note == note && voices[i].is_seq == is_seq) {
                     voice_idx = i;
                     break;
@@ -1360,7 +1545,7 @@ static void audio_note_on_internal(uint8_t note, uint8_t velocity, bool is_seq) 
         }
         if (voice_idx < 0) {
             uint32_t oldest_rel = 0xFFFFFFFF;
-            for (int i = 0; i < max_v; i++) {
+            for (int i = start_v; i < max_v; i++) {
                 if (voices[i].amp_env.state == ENV_RELEASE && voices[i].timestamp < oldest_rel) {
                     oldest_rel = voices[i].timestamp;
                     voice_idx = i;
@@ -1369,28 +1554,46 @@ static void audio_note_on_internal(uint8_t note, uint8_t velocity, bool is_seq) 
         }
         if (voice_idx < 0) {
             uint32_t oldest_time = 0xFFFFFFFF;
-            for (int i = 0; i < max_v; i++) {
+            for (int i = start_v; i < max_v; i++) {
                 if (voices[i].timestamp < oldest_time) {
                     oldest_time = voices[i].timestamp;
                     voice_idx = i;
                 }
             }
         }
-        if (voice_idx < 0) voice_idx = 0;
+        if (voice_idx < 0) voice_idx = (start_v < max_v) ? start_v : 0;
     }
 
     PolyVoice_t* v = &voices[voice_idx];
     bool was_playing = (v->active && v->amp_env.state != ENV_DONE && v->amp_env.value > 0.0001f);
-    // Untied sequencer steps always receive a fresh attack and phase reset
-    if (is_seq) {
-        was_playing = false;
-    }
     v->note = note;
     v->velocity = velocity;
     v->is_seq = is_seq;
     float amp_vel_depth = 1.0f - ((float)amp_velocity / 127.0f) * 0.999f;
     v->velocity_scale = amp_vel_depth + ((float)velocity / 127.0f) * (1.0f - amp_vel_depth);
     v->timestamp = HAL_GetTick();
+    static uint32_t pan_note_rng = 0x12345678;
+    pan_note_rng = pan_note_rng * 1664525u + 1013904223u;
+    // 7 discrete stereo positions: Hard L, Mid-L, Soft-L, Center, Soft-R, Mid-R, Hard R
+    static const float pan_7_pos[7] = { -1.0f, -0.6667f, -0.3333f, 0.0f, 0.3333f, 0.6667f, 1.0f };
+    uint32_t pan_slot = (pan_note_rng >> 16) % 7;
+    v->pan_rand_val = pan_7_pos[pan_slot];
+    static uint8_t pan_alt_note_toggle = 0;
+    if (PanPol_LCD == 2) {
+        pan_alt_note_toggle ^= 1;
+        v->pan_pol_mult = pan_alt_note_toggle ? -1.0f : 1.0f;
+    } else {
+        v->pan_pol_mult = (PanPol_LCD == 1) ? -1.0f : 1.0f;
+    }
+    if (!was_playing) {
+        if (PanMode_LCD == 12) {
+            float center = ((float)PanCenter_LCD - 64.0f) / 64.0f;
+            float depth = (float)PanDepth_LCD / 127.0f;
+            v->pan_pos = center + v->pan_rand_val * depth * v->pan_pol_mult;
+        } else {
+            v->pan_pos = ((float)PanCenter_LCD - 64.0f) / 64.0f;
+        }
+    }
 
     // Untied sequencer notes always hit target pitch immediately; glide only occurs when steps are tied
     if (portamento == 0 || is_seq) {
@@ -1406,6 +1609,20 @@ static void audio_note_on_internal(uint8_t note, uint8_t velocity, bool is_seq) 
     }
     if (v->current_note < 1.0f) v->current_note = (float)note;
     if (v->current_note > 127.0f) v->current_note = 127.0f;
+
+    ui_env_voice = voice_idx;
+    ui_amp_prev_state = ENV_DONE;
+    ui_flt_prev_state = ENV_DONE;
+    ui_pitch_prev_state = ENV_DONE;
+    if (portamento > 0 && !is_seq && fabsf((float)note - v->current_note) > 0.05f) {
+        ui_glide_voice = voice_idx;
+        ui_glide_start_note = v->current_note;
+        ui_live_glide_dir = ((float)note >= v->current_note) ? 1 : -1;
+        ui_live_glide_prog = 0.0f;
+    } else {
+        ui_glide_voice = -1;
+        ui_live_glide_prog = -1.0f;
+    }
 
     // Set initial phase increments from starting glide pitch (current_note)
     float base_start_freq = 440.0f * exp2f((v->current_note - 69.0f) * 0.08333333f);
@@ -1525,25 +1742,48 @@ static void audio_note_on_internal(uint8_t note, uint8_t velocity, bool is_seq) 
     }
 
     if (!(is_legato && legato)) {
-        uint8_t eff_amp_rel = is_seq ? 5 : amp_rel;
-        ADSR_set_params(&v->amp_env, amp_atk, amp_dec, amp_sus, eff_amp_rel);
-        // Catch-and-ramp: Start attack from running envelope level to avoid hard transient clicks (clean reset for sequencer steps)
-        if (v->amp_env.state == ENV_DONE || v->amp_env.value < 0.0001f || is_seq) {
+        v->amp_env.attackRate = g_amp_attackRate;
+        v->amp_env.decayRate = g_amp_decayRate;
+        v->amp_env.sustainLevel = g_amp_sustainLevel;
+        v->amp_env.releaseRate = is_seq ? g_seq_amp_releaseRate : g_amp_releaseRate;
+        // Catch-and-ramp: Start attack from running envelope level to avoid hard transient clicks
+        if (v->amp_env.state == ENV_DONE || v->amp_env.value < 0.0001f) {
             v->amp_env.value = 0.0f;
         }
         v->amp_env.target = 1.0f;
         v->amp_env.state = ENV_ATTACK;
 
-        uint8_t eff_flt_rel = is_seq ? 5 : flt_rel;
-        ADSR_set_block_params(&v->flt_env, flt_atk, flt_dec, flt_sus, eff_flt_rel);
-        // Catch-and-ramp for filter envelope as well
-        if (v->flt_env.state == ENV_DONE || v->flt_env.value < 0.0001f || is_seq) {
+        v->flt_env.attackRate = g_flt_attackRate;
+        v->flt_env.decayRate = g_flt_decayRate;
+        v->flt_env.sustainLevel = g_flt_sustainLevel;
+        v->flt_env.releaseRate = is_seq ? g_seq_flt_releaseRate : g_flt_releaseRate;
+        // Smooth catch-and-ramp: Start filter attack from running level to prevent sharp cutoff clicks
+        if (v->flt_env.state == ENV_DONE || v->flt_env.value < 0.0001f) {
             v->flt_env.value = 0.0f;
         }
         v->flt_env.target = 1.0f;
         v->flt_env.state = ENV_ATTACK;
 
-        ADSR_set_block_params(&v->pitch_env, pitch_atk, pitch_dec, pitch_sus, 0);
+        if (paraphonic_mode) {
+            paraphonic_held_notes++;
+            bool trig = (legato == 0) || (paraphonic_held_notes == 1);
+            if (trig) {
+                global_flt_env.attackRate = g_flt_attackRate;
+                global_flt_env.decayRate = g_flt_decayRate;
+                global_flt_env.sustainLevel = g_flt_sustainLevel;
+                global_flt_env.releaseRate = is_seq ? g_seq_flt_releaseRate : g_flt_releaseRate;
+                if (global_flt_env.state == ENV_DONE || global_flt_env.value < 0.0001f) {
+                    global_flt_env.value = 0.0f;
+                }
+                global_flt_env.target = 1.0f;
+                global_flt_env.state = ENV_ATTACK;
+            }
+        }
+
+        v->pitch_env.attackRate = g_pitch_attackRate;
+        v->pitch_env.decayRate = g_pitch_decayRate;
+        v->pitch_env.sustainLevel = g_pitch_sustainLevel;
+        v->pitch_env.releaseRate = 0.0f;
         v->pitch_env.value = 0.0f;
         v->pitch_env.target = 1.0f;
         v->pitch_env.state = ENV_ATTACK;
@@ -1570,22 +1810,28 @@ static void audio_note_on_internal(uint8_t note, uint8_t velocity, bool is_seq) 
         }
     }
 
-    float base_hz = Lin2Exp((float)flt_cutoff, 20.0f, 16000.0f);
-    SetFilterValue(&v->vcf, base_hz / 44100.0f);
-    SetReso(&v->vcf, (float)(flt_reso & 0x7F) / 127.0f);
-
-    float effective_flt2_cutoff = (float)flt2_cutoff;
-    if (flt_link == 1) {
-        effective_flt2_cutoff = (float)flt_cutoff + ((float)flt2_cutoff - 64.0f);
-        if (effective_flt2_cutoff < 0.0f) effective_flt2_cutoff = 0.0f;
-        if (effective_flt2_cutoff > 127.0f) effective_flt2_cutoff = 127.0f;
-    }
-    float base_hz2 = Lin2Exp(effective_flt2_cutoff, 20.0f, 16000.0f);
-    SetFilterValue(&v->vcf2, base_hz2 / 44100.0f);
-    SetReso(&v->vcf2, (float)(flt2_reso & 0x7F) / 127.0f);
-    
-    // Only zero internal filter states if the voice was completely idle/done
+    // Only reinitialize filter values and states if the voice was completely idle/done
     if (!was_playing) {
+        float flt_vel_depth = 1.0f - ((float)flt_vel / 127.0f) * 0.999f;
+        float v_filtVel = fscale(0.0f, 1.0f, flt_vel_depth, 1.0f, (float)velocity / 127.0f, -3.0f);
+        float base_hz = Lin2Exp((float)flt_cutoff, 20.0f, 16000.0f) * v_filtVel;
+        if (base_hz < 20.0f) base_hz = 20.0f;
+        if (base_hz > 20000.0f) base_hz = 20000.0f;
+        SetFilterValue(&v->vcf, base_hz / 44100.0f);
+        SetReso(&v->vcf, (float)(flt_reso & 0x7F) / 127.0f);
+
+        float effective_flt2_cutoff = (float)flt2_cutoff;
+        if (flt_link == 1) {
+            effective_flt2_cutoff = (float)flt_cutoff + ((float)flt2_cutoff - 64.0f);
+            if (effective_flt2_cutoff < 0.0f) effective_flt2_cutoff = 0.0f;
+            if (effective_flt2_cutoff > 127.0f) effective_flt2_cutoff = 127.0f;
+        }
+        float base_hz2 = Lin2Exp(effective_flt2_cutoff, 20.0f, 16000.0f) * v_filtVel;
+        if (base_hz2 < 20.0f) base_hz2 = 20.0f;
+        if (base_hz2 > 20000.0f) base_hz2 = 20000.0f;
+        SetFilterValue(&v->vcf2, base_hz2 / 44100.0f);
+        SetReso(&v->vcf2, (float)(flt2_reso & 0x7F) / 127.0f);
+
         v->vcf.g_smooth = v->vcf.g;
         v->vcf.g_step = 0.0f;
         v->vcf.r_smooth = v->vcf.q;
@@ -1672,6 +1918,28 @@ static void audio_note_off_internal(uint8_t note, bool is_seq) {
     __disable_irq();
     note &= 0x7F;
 
+    if (is_seq) {
+        // Dedicated monophonic sequencer voice (Voice 0 only)
+        if (voices[0].active && voices[0].is_seq && (note == 0 || voices[0].note == note)) {
+            voices[0].amp_env.releaseRate = g_seq_amp_releaseRate;
+            voices[0].amp_env.target = 0.0f;
+            voices[0].amp_env.state = ENV_RELEASE;
+
+            voices[0].flt_env.releaseRate = g_seq_flt_releaseRate;
+            voices[0].flt_env.target = 0.0f;
+            voices[0].flt_env.state = ENV_RELEASE;
+
+            if (vibr_atk > 0) ASR_keyOff(&voices[0].vibr_asr, (uint8_t)vibr_rel);
+            else { voices[0].vibr_asr.value = 1.0f; voices[0].vibr_asr.state = ASR_SUSTAIN; }
+            if (trem_atk > 0) ASR_keyOff(&voices[0].trem_asr, (uint8_t)trem_rel);
+            else { voices[0].trem_asr.value = 1.0f; voices[0].trem_asr.state = ASR_SUSTAIN; }
+            if (flt_lfo_atk > 0) ASR_keyOff(&voices[0].flt_lfo_asr, (uint8_t)flt_lfo_rel);
+            else { voices[0].flt_lfo_asr.value = 1.0f; voices[0].flt_lfo_asr.state = ASR_SUSTAIN; }
+        }
+        __set_PRIMASK(primask);
+        return;
+    }
+
     if (engineMode == 3 || (engineMode == 1 && classic_playMode == 1)) {
         mono_note_stack_pop(note);
         if (mono_note_stack_size > 0) {
@@ -1684,13 +1952,11 @@ static void audio_note_off_internal(uint8_t note, bool is_seq) {
             return;
         } else {
             // Stack is empty - release voice 0
-            uint8_t eff_amp_rel = voices[0].is_seq ? 5 : amp_rel;
-            ADSR_set_params(&voices[0].amp_env, amp_atk, amp_dec, amp_sus, eff_amp_rel);
+            voices[0].amp_env.releaseRate = voices[0].is_seq ? g_seq_amp_releaseRate : g_amp_releaseRate;
             voices[0].amp_env.target = 0.0f;
             voices[0].amp_env.state = ENV_RELEASE;
 
-            uint8_t eff_flt_rel = voices[0].is_seq ? 5 : flt_rel;
-            ADSR_set_block_params(&voices[0].flt_env, flt_atk, flt_dec, flt_sus, eff_flt_rel);
+            voices[0].flt_env.releaseRate = voices[0].is_seq ? g_seq_flt_releaseRate : g_flt_releaseRate;
             voices[0].flt_env.target = 0.0f;
             voices[0].flt_env.state = ENV_RELEASE;
 
@@ -1709,13 +1975,11 @@ static void audio_note_off_internal(uint8_t note, bool is_seq) {
     bool matched = false;
     for (int i = 0; i < POLY_VOICES; i++) {
         if (voices[i].active && voices[i].note == note && voices[i].is_seq == is_seq) {
-            uint8_t eff_amp_rel = voices[i].is_seq ? 5 : amp_rel;
-            ADSR_set_params(&voices[i].amp_env, amp_atk, amp_dec, amp_sus, eff_amp_rel);
+            voices[i].amp_env.releaseRate = voices[i].is_seq ? g_seq_amp_releaseRate : g_amp_releaseRate;
             voices[i].amp_env.target = 0.0f;
             voices[i].amp_env.state = ENV_RELEASE;
 
-            uint8_t eff_flt_rel = voices[i].is_seq ? 5 : flt_rel;
-            ADSR_set_block_params(&voices[i].flt_env, flt_atk, flt_dec, flt_sus, eff_flt_rel);
+            voices[i].flt_env.releaseRate = voices[i].is_seq ? g_seq_flt_releaseRate : g_flt_releaseRate;
             voices[i].flt_env.target = 0.0f;
             voices[i].flt_env.state = ENV_RELEASE;
 
@@ -1733,13 +1997,11 @@ static void audio_note_off_internal(uint8_t note, bool is_seq) {
     if (!matched) {
         for (int i = 0; i < POLY_VOICES; i++) {
             if (voices[i].active && voices[i].note == note) {
-                uint8_t eff_amp_rel = voices[i].is_seq ? 5 : amp_rel;
-                ADSR_set_params(&voices[i].amp_env, amp_atk, amp_dec, amp_sus, eff_amp_rel);
+                voices[i].amp_env.releaseRate = voices[i].is_seq ? g_seq_amp_releaseRate : g_amp_releaseRate;
                 voices[i].amp_env.target = 0.0f;
                 voices[i].amp_env.state = ENV_RELEASE;
 
-                uint8_t eff_flt_rel = voices[i].is_seq ? 5 : flt_rel;
-                ADSR_set_block_params(&voices[i].flt_env, flt_atk, flt_dec, flt_sus, eff_flt_rel);
+                voices[i].flt_env.releaseRate = voices[i].is_seq ? g_seq_flt_releaseRate : g_flt_releaseRate;
                 voices[i].flt_env.target = 0.0f;
                 voices[i].flt_env.state = ENV_RELEASE;
 
@@ -1750,6 +2012,24 @@ static void audio_note_off_internal(uint8_t note, bool is_seq) {
                 if (flt_lfo_atk > 0) ASR_keyOff(&voices[i].flt_lfo_asr, (uint8_t)flt_lfo_rel);
                 else { voices[i].flt_lfo_asr.value = 1.0f; voices[i].flt_lfo_asr.state = ASR_SUSTAIN; }
             }
+        }
+    }
+
+    if (paraphonic_mode) {
+        if (paraphonic_held_notes > 0) paraphonic_held_notes--;
+        bool any_held = false;
+        for (int i = 0; i < POLY_VOICES; i++) {
+            if (voices[i].active && voices[i].amp_env.state != ENV_RELEASE && voices[i].amp_env.state != ENV_DONE) {
+                any_held = true;
+                break;
+            }
+        }
+        if (!any_held) {
+            paraphonic_held_notes = 0;
+            uint8_t eff_flt_rel = is_seq ? 5 : flt_rel;
+            ADSR_set_block_params(&global_flt_env, flt_atk, flt_dec, flt_sus, eff_flt_rel);
+            global_flt_env.target = 0.0f;
+            global_flt_env.state = ENV_RELEASE;
         }
     }
     __set_PRIMASK(primask);
@@ -1767,6 +2047,9 @@ void audio_all_notes_off(void) {
     uint32_t primask = __get_PRIMASK();
     __disable_irq();
     mono_note_stack_size = 0;
+    paraphonic_held_notes = 0;
+    global_flt_env.state = ENV_DONE;
+    global_flt_env.value = 0.0f;
     for (int i = 0; i < POLY_VOICES; i++) {
         voices[i].active = false;
         voices[i].is_seq = false;
@@ -1787,11 +2070,50 @@ void audio_all_notes_off(void) {
     __set_PRIMASK(primask);
 }
 
+void audio_seq_all_notes_off(void) {
+    uint32_t primask = __get_PRIMASK();
+    __disable_irq();
+    for (int i = 0; i < POLY_VOICES; i++) {
+        if (voices[i].is_seq) {
+            voices[i].amp_env.releaseRate = g_seq_amp_releaseRate;
+            voices[i].amp_env.target = 0.0f;
+            voices[i].amp_env.state = ENV_RELEASE;
+            voices[i].flt_env.releaseRate = g_seq_flt_releaseRate;
+            voices[i].flt_env.target = 0.0f;
+            voices[i].flt_env.state = ENV_RELEASE;
+            voices[i].is_seq = false;
+        }
+    }
+    __set_PRIMASK(primask);
+}
+
 bool audio_note_slide(uint8_t old_note, uint8_t new_note) {
     uint32_t primask = __get_PRIMASK();
     __disable_irq();
     old_note &= 0x7F;
     new_note &= 0x7F;
+
+    // Fast path: dedicated sequencer voice (Voice 0)
+    if (voices[0].is_seq) {
+        voices[0].active = true;
+        voices[0].note = new_note;
+        last_played_note = (float)new_note;
+        if (portamento == 0) {
+            voices[0].current_note = (float)old_note;
+        }
+        if (voices[0].amp_env.state == ENV_RELEASE || voices[0].amp_env.state == ENV_DONE) {
+            voices[0].amp_env.state = ENV_SUSTAIN;
+            float sus = (g_amp_sustainLevel > 0.1f) ? g_amp_sustainLevel : 1.0f;
+            voices[0].amp_env.target = sus;
+            if (voices[0].amp_env.value < 0.1f) {
+                voices[0].amp_env.value = sus;
+            }
+            voices[0].flt_env.state = ENV_SUSTAIN;
+            voices[0].flt_env.target = g_flt_sustainLevel;
+        }
+        __set_PRIMASK(primask);
+        return true;
+    }
 
     if (engineMode == 3) {
         if (voices[0].active && voices[0].amp_env.state != ENV_DONE) {
@@ -1842,6 +2164,120 @@ static void init_filter_tables(void) {
     }
 }
 
+static inline void compute_voice_pan_gains(
+    uint8_t v,
+    float flt_env_val,
+    uint8_t flt_env_state,
+    float amp_env_val,
+    uint8_t amp_env_state,
+    float vel_scale,
+    uint8_t note,
+    float pan_lfo_val,
+    float *gain_L,
+    float *gain_R,
+    float center,
+    float depth,
+    float slew
+) {
+    if (PanMode_LCD == 0) {
+        *gain_L = 1.0f;
+        *gain_R = 1.0f;
+        return;
+    }
+
+    float pol = (PanPol_LCD == 2) ? voices[v].pan_pol_mult : ((PanPol_LCD == 1) ? -1.0f : 1.0f);
+
+    // Dynamic envelope scaling (0=NONE, 1=FLT EG, 2=AMP EG, 3=VEL)
+    float env_mod = 1.0f;
+    if (PanEnv_LCD == 1) {
+        env_mod = flt_env_val;
+    } else if (PanEnv_LCD == 2) {
+        env_mod = amp_env_val;
+    } else if (PanEnv_LCD == 3) {
+        env_mod = vel_scale;
+    }
+
+    float offset = 0.0f;
+    switch (PanMode_LCD) {
+        case 1: // STATIC: fixed stereo placement at PanCenter
+            offset = 0.0f;
+            break;
+        case 2: // FLT CROSS: Attack: Start -> Center; Decay/Rel: Center -> Opposite
+            offset = (flt_env_state == ENV_ATTACK) ? -(1.0f - flt_env_val) : (1.0f - flt_env_val);
+            break;
+        case 3: // FLT BOUNCE: Attack: Edge -> Opposite; Decay/Rel returns back
+            offset = flt_env_val * 2.0f - 1.0f;
+            break;
+        case 4: // AMP CROSS: Attack: Start -> Center; Decay/Rel: Center -> Opposite
+            offset = (amp_env_state == ENV_ATTACK) ? -(1.0f - amp_env_val) : (1.0f - amp_env_val);
+            break;
+        case 5: // AMP BOUNCE: dynamic outward stereo bloom returning on release
+            offset = amp_env_val * 2.0f - 1.0f;
+            break;
+        case 6: // FLT LFO: tracks existing filter LFO
+        case 7: // AMP LFO: tracks existing tremolo LFO
+        case 8: // LFO TRI: dedicated triangle auto-pan
+        case 9: // LFO SINE: dedicated sine auto-pan
+        case 10: // LFO RAMP: continuous unidirectional sweep
+        case 11: // PING-PONG: square hop L <-> R (smoothed)
+            offset = pan_lfo_val;
+            break;
+        case 12: // RAND NOTE: 7 discrete positions per note-on (keyboard, arp, seq)
+            offset = voices[v].pan_rand_val;
+            break;
+        case 13: // ALT VOICE: alternating L/R per voice index
+            offset = (v & 1) ? 1.0f : -1.0f;
+            break;
+        case 14: // KEYTRACK: low notes Left -> high notes Right
+            offset = ((float)note - 60.0f) * 0.04166667f;
+            break;
+        case 15: // PITCH CROSS: Pitch EG & Wheel Stereo Crossing
+            {
+                float p_sig = 0.0f;
+                if (pitch_pdp != 0) {
+                    float p_val = voices[v].pitch_env.value;
+                    float cross;
+                    if (pitch_atk == 0) {
+                        // Instant attack: cross full stereo field from Start to Opposite over decay
+                        cross = 1.0f - 2.0f * p_val; // -1.0 (at p_val=1.0) -> +1.0 (at p_val=0.0)
+                    } else {
+                        // Two-stage cross: Attack: Start -> Center; Decay: Center -> Opposite
+                        cross = (voices[v].pitch_env.state == ENV_ATTACK) ? -(1.0f - p_val) : (1.0f - p_val);
+                    }
+                    p_sig = (pitch_pdp > 0) ? cross : -cross;
+                } else {
+                    // When Pitch EG depth is 0, respond to pitch wheel (-1.0 .. +1.0)
+                    p_sig = pitch_wheel_val;
+                }
+                offset = p_sig;
+            }
+            break;
+        default:
+            offset = 0.0f;
+            break;
+    }
+
+    float target_pos = center + offset * depth * env_mod * pol;
+    if (target_pos < -1.0f) target_pos = -1.0f;
+    else if (target_pos > 1.0f) target_pos = 1.0f;
+
+    // Slew smoothing for stepped modes (STATIC, RAND NOTE, ALT VOICE, KEYTRACK)
+    if (PanMode_LCD == 1 || PanMode_LCD == 12 || PanMode_LCD == 13 || PanMode_LCD == 14) {
+        voices[v].pan_pos += (target_pos - voices[v].pan_pos) * slew;
+    } else {
+        voices[v].pan_pos = target_pos;
+    }
+
+    float norm = (voices[v].pan_pos + 1.0f) * 0.5f; // 0.0 .. 1.0
+    if (norm < 0.0f) norm = 0.0f;
+    else if (norm > 1.0f) norm = 1.0f;
+    int idx = (int)(norm * 256.0f);
+    if (idx > 256) idx = 256;
+
+    *gain_L = sinetable[256 - idx];
+    *gain_R = sinetable[idx];
+}
+
 EPIC2_DSP_CODE void fill_audio_half(uint16_t* ptr, uint16_t samples) {
     Delay_sync_params();
     Chorus_sync_params();
@@ -1863,9 +2299,22 @@ EPIC2_DSP_CODE void fill_audio_half(uint16_t* ptr, uint16_t samples) {
             voices[i].amp_env.value = 0.0f;
         }
     }
+    int active_v = 0;
+    for (int i = 0; i < current_max_voices; i++) {
+        if (voices[i].active && voices[i].amp_env.state != ENV_DONE) {
+            active_v++;
+        }
+    }
+    ui_live_max_voices = current_max_voices;
+    ui_live_active_voices = active_v;
 
     float inv_frames = (samples > 0) ? (2.0f / (float)samples) : (1.0f / 500.0f);
     float block_scale = (float)(samples >> 1) * (1.0f / 500.0f);
+
+    // Precompute block-rate panning constants (eliminates inner-loop divisions)
+    float pan_center_pre = ((float)PanCenter_LCD - 64.0f) * 0.015625f;
+    float pan_depth_pre = (float)PanDepth_LCD * 0.0078740157f;
+    float pan_slew_pre = 0.002f + ((float)PanRate_LCD * 0.0078740157f) * 0.048f;
 
     // --- INDEPENDENT GATER CLOCK (Sample-rate locked, 0% CPU/SysTick dependency) ---
     float gater_phase_inc = 0.0f;
@@ -1963,10 +2412,15 @@ EPIC2_DSP_CODE void fill_audio_half(uint16_t* ptr, uint16_t samples) {
         }
 
         // Gate length check: if non-tied note, release when gate fraction reached
-        if (!seq_gate_released && last_seq_midi_note > 0) {
+        bool cur_step_is_tied = (customSeqPatterns[0].gate_lengths[seq_step & 31] == 3) ||
+                                ((customSeqPatterns[0].ties & (1U << (seq_step & 31))) != 0);
+        if (!cur_step_is_tied && !seq_gate_released && last_seq_midi_note > 0) {
             uint8_t glen = customSeqPatterns[0].gate_lengths[seq_step & 31];
             float gate_frac = (glen == 0) ? 0.25f : (glen == 1) ? 0.50f : (glen == 2) ? 0.75f : 1.0f;
-            if (glen < 3 && seq_phase >= gate_frac) {
+            if (seq_step_was_tied && gate_frac < 0.85f) {
+                gate_frac = 0.85f;
+            }
+            if (seq_phase >= gate_frac) {
                 audio_seq_note_off(last_seq_midi_note);
                 seq_gate_released = true;
             }
@@ -2009,6 +2463,22 @@ EPIC2_DSP_CODE void fill_audio_half(uint16_t* ptr, uint16_t samples) {
         current_duty = 0.5f + sinf(pwm_lfo_phase * 6.28318530f) * lfo_depth;
         if (current_duty < 0.05f) current_duty = 0.05f;
         if (current_duty > 0.95f) current_duty = 0.95f;
+    }
+
+    if (pwm_wav > 0 || pwm_depth > 0) {
+        ui_live_pwm_duty = current_duty;
+    } else {
+        float eg_duty = 0.5f;
+        for (int v = 0; v < 6; v++) {
+            if (voices[v].active) {
+                float d = 0.5f + voices[v].flt_env.value * 0.44f;
+                if (d < 0.05f) d = 0.05f;
+                if (d > 0.95f) d = 0.95f;
+                eg_duty = d;
+                break;
+            }
+        }
+        ui_live_pwm_duty = eg_duty;
     }
 
     // --- Precompute Pitch & Detune Ratios (block-rate, ~88 Hz) ---
@@ -2083,57 +2553,16 @@ EPIC2_DSP_CODE void fill_audio_half(uint16_t* ptr, uint16_t samples) {
 
     // --- Cache global envelope rates (only recompute when values change, avoiding 72 powf calls every 11ms!) ---
     static int last_amp_atk = -1, last_amp_dec = -1, last_amp_sus = -1, last_amp_rel = -1;
-    static float g_amp_attackRate, g_amp_decayRate, g_amp_sustainLevel, g_amp_releaseRate;
-
-    if (amp_atk != last_amp_atk || amp_dec != last_amp_dec || amp_sus != last_amp_sus || amp_rel != last_amp_rel) {
-        last_amp_atk = amp_atk; last_amp_dec = amp_dec; last_amp_sus = amp_sus; last_amp_rel = amp_rel;
-        float atkTime = fscale(0.0f, 127.0f, 0.0f, 10.0f, (float)amp_atk, -3.0f) + 0.001f;
-        float decTime = fscale(0.0f, 127.0f, 0.0f, 5.0f, (float)amp_dec, -3.0f) + 0.001f;
-        float relTime = fscale(0.0f, 127.0f, 0.0f, 6.65f, (float)amp_rel, -3.0f) + 0.001f;
-        if (relTime < 0.004f) relTime = 0.004f;
-
-        g_amp_attackRate = 1.386294f / (atkTime * SAMPLERATE);
-        g_amp_decayRate = 3.0f / (decTime * SAMPLERATE);
-        g_amp_sustainLevel = (float)amp_sus / 127.0f;
-        g_amp_releaseRate = 1.0f / (relTime * SAMPLERATE);
-    }
-
     static int last_flt_atk = -1, last_flt_dec = -1, last_flt_sus = -1, last_flt_rel = -1;
-    static float g_flt_attackRate, g_flt_decayRate, g_flt_sustainLevel, g_flt_releaseRate;
-
-    if (flt_atk != last_flt_atk || flt_dec != last_flt_dec || flt_sus != last_flt_sus || flt_rel != last_flt_rel) {
-        last_flt_atk = flt_atk; last_flt_dec = flt_dec; last_flt_sus = flt_sus; last_flt_rel = flt_rel;
-        float atkTime = fscale(0.0f, 127.0f, 0.0f, 10.0f, (float)flt_atk, -3.0f) + 0.001f;
-        float decTime = fscale(0.0f, 127.0f, 0.0f, 5.0f, (float)flt_dec, -3.0f) + 0.001f;
-        float relTime = fscale(0.0f, 127.0f, 0.0f, 5.0f, (float)flt_rel, -3.0f) + 0.001f;
-        if (relTime < 0.004f) relTime = 0.004f;
-
-        g_flt_attackRate = 1.386294f / (atkTime * ENVELOPE_UPDATE_RATE);
-        g_flt_decayRate = 3.0f / (decTime * ENVELOPE_UPDATE_RATE);
-        g_flt_sustainLevel = (float)flt_sus / 127.0f;
-        g_flt_releaseRate = 1.0f / (relTime * ENVELOPE_UPDATE_RATE);
-    }
-
-    static float g_seq_amp_releaseRate = 0.0f;
-    static float g_seq_flt_releaseRate = 0.0f;
-    if (g_seq_amp_releaseRate == 0.0f) {
-        float seqRelTime = fscale(0.0f, 127.0f, 0.0f, 5.0f, 5.0f, -3.0f) + 0.001f;
-        if (seqRelTime < 0.004f) seqRelTime = 0.004f;
-        g_seq_amp_releaseRate = 1.0f / (seqRelTime * SAMPLERATE);
-        g_seq_flt_releaseRate = 1.0f / (seqRelTime * ENVELOPE_UPDATE_RATE);
-    }
-
     static int last_pitch_atk = -1, last_pitch_dec = -1, last_pitch_sus = -1;
-    static float g_pitch_attackRate, g_pitch_decayRate, g_pitch_sustainLevel;
 
-    if (pitch_atk != last_pitch_atk || pitch_dec != last_pitch_dec || pitch_sus != last_pitch_sus) {
+    if (amp_atk != last_amp_atk || amp_dec != last_amp_dec || amp_sus != last_amp_sus || amp_rel != last_amp_rel ||
+        flt_atk != last_flt_atk || flt_dec != last_flt_dec || flt_sus != last_flt_sus || flt_rel != last_flt_rel ||
+        pitch_atk != last_pitch_atk || pitch_dec != last_pitch_dec || pitch_sus != last_pitch_sus) {
+        last_amp_atk = amp_atk; last_amp_dec = amp_dec; last_amp_sus = amp_sus; last_amp_rel = amp_rel;
+        last_flt_atk = flt_atk; last_flt_dec = flt_dec; last_flt_sus = flt_sus; last_flt_rel = flt_rel;
         last_pitch_atk = pitch_atk; last_pitch_dec = pitch_dec; last_pitch_sus = pitch_sus;
-        float atkTime = fscale(0.0f, 127.0f, 0.0f, 10.0f, (float)pitch_atk, -3.0f) + 0.001f;
-        float decTime = fscale(0.0f, 127.0f, 0.0f, 5.0f, (float)pitch_dec, -3.0f) + 0.001f;
-
-        g_pitch_attackRate = 1.386294f / (atkTime * ENVELOPE_UPDATE_RATE);
-        g_pitch_decayRate = 3.0f / (decTime * ENVELOPE_UPDATE_RATE);
-        g_pitch_sustainLevel = (float)pitch_sus / 127.0f;
+        update_global_envelope_rates();
     }
 
     float log2_base_hz = log2f(base_hz);
@@ -2251,6 +2680,8 @@ EPIC2_DSP_CODE void fill_audio_half(uint16_t* ptr, uint16_t samples) {
             // Apply portamento slide per voice ONCE per block
             if (portaRate > 0.0f) {
                 voices[v].current_note += ((float)voices[v].note - voices[v].current_note) * (portaStep * block_scale);
+            } else if (voices[v].is_seq && fabsf((float)voices[v].note - voices[v].current_note) > 0.01f) {
+                voices[v].current_note += ((float)voices[v].note - voices[v].current_note) * (0.15f * block_scale);
             } else {
                 voices[v].current_note = (float)voices[v].note;
             }
@@ -2262,6 +2693,31 @@ EPIC2_DSP_CODE void fill_audio_half(uint16_t* ptr, uint16_t samples) {
             bool is_sync = (mono_sync == 1 && (engineMode == 1 || engineMode == 3));
 
             // Pitch EG: Only advance while key is held down (disabled when Hard Sync is active)
+            if (v == ui_glide_voice) {
+                if (portaRate > 0.0f) {
+                    float span = fabsf((float)voices[v].note - ui_glide_start_note);
+                    float rem  = fabsf((float)voices[v].note - voices[v].current_note);
+                    if (span > 0.05f && rem > 0.03f) {
+                        float ratio = rem / span;
+                        if (ratio <= 0.02f) {
+                            ui_glide_voice = -1;
+                            ui_live_glide_prog = -1.0f;
+                        } else {
+                            if (ratio > 1.0f) ratio = 1.0f;
+                            float p = ui_fast_neg_ln(ratio) * (1.0f / 3.912f);
+                            if (p < 0.0f) p = 0.0f;
+                            if (p > 1.0f) p = 1.0f;
+                            ui_live_glide_prog = p;
+                        }
+                    } else {
+                        ui_glide_voice = -1;
+                        ui_live_glide_prog = -1.0f;
+                    }
+                } else {
+                    ui_glide_voice = -1;
+                    ui_live_glide_prog = -1.0f;
+                }
+            }
             if (!is_sync) {
                 if (voices[v].amp_env.state != ENV_RELEASE) {
                     voices[v].pitch_env.attackRate = g_pitch_attackRate * block_scale;
@@ -2277,6 +2733,18 @@ EPIC2_DSP_CODE void fill_audio_half(uint16_t* ptr, uint16_t samples) {
             voices[v].flt_env.releaseRate = (voices[v].is_seq ? g_seq_flt_releaseRate : g_flt_releaseRate) * block_scale;
 
             ADSR_computeSample(&voices[v].flt_env);
+
+            if (v == ui_env_voice) {
+                ui_live_amp_pos = voices[v].active ? ui_calc_env_pos(&voices[v].amp_env, true, &ui_amp_prev_state, &ui_amp_rel_start) : -1.0f;
+                ui_live_flt_pos = paraphonic_mode
+                    ? ui_calc_env_pos(&global_flt_env, true, &ui_flt_prev_state, &ui_flt_rel_start)
+                    : (voices[v].active ? ui_calc_env_pos(&voices[v].flt_env, true, &ui_flt_prev_state, &ui_flt_rel_start) : -1.0f);
+                ui_live_pitch_pos = (voices[v].active && voices[v].amp_env.state != ENV_RELEASE && voices[v].amp_env.state != ENV_DONE)
+                    ? ui_calc_env_pos(&voices[v].pitch_env, false, &ui_pitch_prev_state, &ui_pitch_rel_start) : -1.0f;
+                ui_live_vibr_asr_pos = voices[v].active ? ui_calc_asr_pos(&voices[v].vibr_asr, vibr_inv == 1) : -1.0f;
+                ui_live_trem_asr_pos = voices[v].active ? ui_calc_asr_pos(&voices[v].trem_asr, trem_inv == 1) : -1.0f;
+                ui_live_flt_asr_pos  = voices[v].active ? ui_calc_asr_pos(&voices[v].flt_lfo_asr, flt_lfo_inv == 1) : -1.0f;
+            }
 
             if (pwm_wav > 0 || pwm_depth > 0) {
                 voices[v].duty = current_duty;
@@ -2402,6 +2870,35 @@ EPIC2_DSP_CODE void fill_audio_half(uint16_t* ptr, uint16_t samples) {
     }
     int newest_active_voice = (newest_held_voice >= 0) ? newest_held_voice : newest_rel_voice;
 
+    if (paraphonic_mode) {
+        global_flt_env.attackRate = g_flt_attackRate * block_scale;
+        global_flt_env.decayRate = g_flt_decayRate * block_scale;
+        global_flt_env.sustainLevel = g_flt_sustainLevel;
+        global_flt_env.releaseRate = g_flt_releaseRate * block_scale;
+        ADSR_computeSample(&global_flt_env);
+
+        float key_octaves = 0.0f;
+        if (key_trk_sw && newest_active_voice >= 0) {
+            float note_offset = (float)voices[newest_active_voice].note - 69.0f;
+            float exp_offset = ((float)key_trk_exp - 64.0f) / 64.0f;
+            float exp_weight = exp2f((note_offset * (1.0f / 36.0f)) * exp_offset);
+            key_octaves = (note_offset * (1.0f / 12.0f)) * ((float)key_trk_dep / 64.0f) * exp_weight;
+        }
+
+        float eg_octaves = global_flt_env.value * (((float)flt_eg_depth / 63.0f) * 6.0f);
+        float f_octaves = log2_base_hz + eg_octaves + key_octaves;
+        float target_hz = exp2f(f_octaves);
+        if (target_hz < 20.0f) target_hz = 20.0f;
+        if (target_hz > 20000.0f) target_hz = 20000.0f;
+        SetFilterRamp(&global_vcf, target_hz / 44100.0f, reso, inv_frames);
+
+        float f2_octaves = log2_base_hz2 + eg_octaves + key_octaves;
+        float target_hz2 = exp2f(f2_octaves);
+        if (target_hz2 < 20.0f) target_hz2 = 20.0f;
+        if (target_hz2 > 20000.0f) target_hz2 = 20000.0f;
+        SetFilterRamp(&global_vcf2, target_hz2 / 44100.0f, reso2, inv_frames);
+    }
+
     // --- Precompute LFO frequencies, phase increments, and depths ---
     static float last_vibr_speed_mod = 1.0f;
     static float last_trem_speed_mod = 1.0f;
@@ -2469,10 +2966,26 @@ EPIC2_DSP_CODE void fill_audio_half(uint16_t* ptr, uint16_t samples) {
     float flt_lfo_freq = lfo_speed_to_hz(flt_lfo_speed) * flt_speed_mod;
     float flt_lfo_phase_inc = flt_lfo_freq / SAMPLERATE;
 
+    ui_live_vibr_speed_mod = vibr_speed_mod;
+    ui_live_trem_speed_mod = trem_speed_mod;
+    ui_live_flt_speed_mod  = flt_speed_mod;
+    if (newest_active_voice >= 0 && voices[newest_active_voice].active) {
+        ui_live_vibr_depth_mod = (vibr_atk > 0 && (vibr_des == 1 || vibr_des == 2)) ? voices[newest_active_voice].vibr_asr.value : 1.0f;
+        ui_live_trem_depth_mod = (trem_atk > 0 && (trem_des == 1 || trem_des == 2)) ? voices[newest_active_voice].trem_asr.value : 1.0f;
+        ui_live_flt_depth_mod  = (flt_lfo_atk > 0 && (flt_lfo_des == 1 || flt_lfo_des == 2)) ? voices[newest_active_voice].flt_lfo_asr.value : 1.0f;
+    } else {
+        ui_live_vibr_depth_mod = 1.0f;
+        ui_live_trem_depth_mod = 1.0f;
+        ui_live_flt_depth_mod  = 1.0f;
+    }
+
     float norm_vibr_depth = (float)vibr_depth / 127.0f;
     float vibr_base_amp = 0.25f * norm_vibr_depth * norm_vibr_depth;
 
     float trem_base_amp = (float)amp_lfo_depth / 127.0f;
+
+    float pan_lfo_freq = lfo_speed_to_hz(PanRate_LCD);
+    float pan_lfo_phase_inc = pan_lfo_freq / SAMPLERATE;
 
     // Synchronize Ring Modulator parameters and precompute carrier phase increment
     int lead_v = (newest_active_voice >= 0) ? newest_active_voice : 0;
@@ -2499,6 +3012,8 @@ EPIC2_DSP_CODE void fill_audio_half(uint16_t* ptr, uint16_t samples) {
     for (uint16_t i = 0; i < samples; i += 2) {
         float mix_L = 0.0f;
         float mix_R = 0.0f;
+        float pre_flt_mix_L = 0.0f;
+        float pre_flt_mix_R = 0.0f;
 
         // Advance global LFOs at audio sample rate
         float vibr_raw = compute_lfo_sample(vibr_wave, vibr_lfo_phase, &vibr_snh_state, &vibr_snh_val, &vibr_rng_seed);
@@ -2525,8 +3040,38 @@ EPIC2_DSP_CODE void fill_audio_half(uint16_t* ptr, uint16_t samples) {
         // Smooth tremolo LFO transitions to eliminate click/pop noise from sharp jumps (Saw Up, Square, Saw Down, S&H)
         trem_lfo_smoothed += 0.03f * (trem_raw - trem_lfo_smoothed);
 
+        float pan_lfo_val = 0.0f;
+        if (PanMode_LCD == 6) {
+            pan_lfo_val = flt_raw;
+        } else if (PanMode_LCD == 7) {
+            pan_lfo_val = (trem_lfo_smoothed * 2.0f - 1.0f);
+        } else if (PanMode_LCD == 8) {
+            pan_lfo_val = (pan_lfo_phase < 0.5f) ? (pan_lfo_phase * 4.0f - 1.0f) : (3.0f - pan_lfo_phase * 4.0f);
+        } else if (PanMode_LCD == 9) {
+            pan_lfo_val = sinetable[(int)(pan_lfo_phase * 1024.0f) & 1023];
+        } else if (PanMode_LCD == 10) {
+            // LFO RAMP: continuous unidirectional sweep with 4% click-free flyback
+            if (pan_lfo_phase < 0.96f) {
+                pan_lfo_val = -1.0f + (pan_lfo_phase * (2.0f / 0.96f));
+            } else {
+                pan_lfo_val = 1.0f - ((pan_lfo_phase - 0.96f) * (2.0f / 0.04f));
+            }
+        } else if (PanMode_LCD == 11) {
+            float target_sq = (pan_lfo_phase < 0.5f) ? -1.0f : 1.0f;
+            pan_pingpong_val += (target_sq - pan_pingpong_val) * 0.008f;
+            pan_lfo_val = pan_pingpong_val;
+        }
+
+        if (PanMode_LCD >= 8 && PanMode_LCD <= 11) {
+            pan_lfo_phase += pan_lfo_phase_inc;
+            if (pan_lfo_phase >= 1.0f) {
+                pan_lfo_phase -= 1.0f;
+            }
+        }
+
         // Smooth pitch bend continuously at audio sample rate (eliminates all zipper noise & clicks)
         pitch_bend_factor += (pitch_bend_target - pitch_bend_factor) * 0.005f;
+        pitch_wheel_val += (pitch_wheel_norm - pitch_wheel_val) * 0.005f;
 
         float vibr_lfo_out = vibr_raw * vibr_base_amp;
         float trem_lfo_out = trem_lfo_smoothed * trem_base_amp;
@@ -2754,69 +3299,91 @@ EPIC2_DSP_CODE void fill_audio_half(uint16_t* ptr, uint16_t samples) {
                     }
                 }
 
-                if (is_mono_voice) {
-                    float driven_L;
-                    if (drive_curve == 4 && drive_amt > 0) {
-                        driven_L = osc_out_L + fastTanh(voices[v].vcf.last_out * fb_gain) * fb_amt * 1.25f;
-                    } else if (drive_curve > 0 && drive_amt > 0) {
-                        driven_L = apply_pre_filter_drive_fast(osc_out_L, drive_curve, drive_gain, drive_makeup);
-                    } else {
-                        driven_L = osc_out_L;
+                if (paraphonic_mode) {
+                    float v_gain = env_val * voices[v].velocity_scale * trem_gain;
+                    if (PanMode_LCD > 0) {
+                        float pan_gain_L = 1.0f, pan_gain_R = 1.0f;
+                        compute_voice_pan_gains(v, global_flt_env.value, global_flt_env.state, env_val, voices[v].amp_env.state,
+                                                voices[v].velocity_scale, voices[v].note, pan_lfo_val, &pan_gain_L, &pan_gain_R,
+                                                pan_center_pre, pan_depth_pre, pan_slew_pre);
+                        osc_out_L *= pan_gain_L;
+                        osc_out_R *= pan_gain_R;
                     }
-
-                    if (flt2_type == 0) {
-                        calcFilterSampleMono(&voices[v].vcf, driven_L, voice_flt_mod, &osc_out_L);
-                    } else if (flt_routing == 0) {
-                        float f1_L;
-                        calcFilterSampleMono(&voices[v].vcf, driven_L, voice_flt_mod, &f1_L);
-                        calcFilter2SampleMono(&voices[v].vcf2, f1_L, voice_flt_mod, &osc_out_L);
-                    } else {
-                        float f1_L, f2_L;
-                        calcFilterSampleMono(&voices[v].vcf, driven_L, voice_flt_mod, &f1_L);
-                        calcFilter2SampleMono(&voices[v].vcf2, driven_L, voice_flt_mod, &f2_L);
-                        osc_out_L = 0.5f * (f1_L + f2_L);
-                    }
-
-                    if (drive_curve == 4 && drive_amt > 0) {
-                        osc_out_L = fastTanh(osc_out_L * out_drive);
-                    }
-                    osc_out_R = osc_out_L;
+                    pre_flt_mix_L += osc_out_L * v_gain;
+                    pre_flt_mix_R += osc_out_R * v_gain;
                 } else {
-                    float driven_L, driven_R;
-                    if (drive_curve == 4 && drive_amt > 0) {
-                        driven_L = osc_out_L + fastTanh(voices[v].vcf.last_out * fb_gain) * fb_amt * 1.25f;
-                        driven_R = osc_out_R + fastTanh(voices[v].vcf.last_out_R * fb_gain) * fb_amt * 1.25f;
-                    } else if (drive_curve > 0 && drive_amt > 0) {
-                        driven_L = apply_pre_filter_drive_fast(osc_out_L, drive_curve, drive_gain, drive_makeup);
-                        driven_R = apply_pre_filter_drive_fast(osc_out_R, drive_curve, drive_gain, drive_makeup);
+                    if (is_mono_voice) {
+                        float driven_L;
+                        if (drive_curve == 4 && drive_amt > 0) {
+                            driven_L = osc_out_L + fastTanh(voices[v].vcf.last_out * fb_gain) * fb_amt * 1.25f;
+                        } else if (drive_curve > 0 && drive_amt > 0) {
+                            driven_L = apply_pre_filter_drive_fast(osc_out_L, drive_curve, drive_gain, drive_makeup);
+                        } else {
+                            driven_L = osc_out_L;
+                        }
+
+                        if (flt2_type == 0) {
+                            calcFilterSampleMono(&voices[v].vcf, driven_L, voice_flt_mod, &osc_out_L);
+                        } else if (flt_routing == 0) {
+                            float f1_L;
+                            calcFilterSampleMono(&voices[v].vcf, driven_L, voice_flt_mod, &f1_L);
+                            calcFilter2SampleMono(&voices[v].vcf2, f1_L, voice_flt_mod, &osc_out_L);
+                        } else {
+                            float f1_L, f2_L;
+                            calcFilterSampleMono(&voices[v].vcf, driven_L, voice_flt_mod, &f1_L);
+                            calcFilter2SampleMono(&voices[v].vcf2, driven_L, voice_flt_mod, &f2_L);
+                            osc_out_L = 0.5f * (f1_L + f2_L);
+                        }
+
+                        if (drive_curve == 4 && drive_amt > 0) {
+                            osc_out_L = fastTanh(osc_out_L * out_drive);
+                        }
+                        osc_out_R = osc_out_L;
                     } else {
-                        driven_L = osc_out_L;
-                        driven_R = osc_out_R;
+                        float driven_L, driven_R;
+                        if (drive_curve == 4 && drive_amt > 0) {
+                            driven_L = osc_out_L + fastTanh(voices[v].vcf.last_out * fb_gain) * fb_amt * 1.25f;
+                            driven_R = osc_out_R + fastTanh(voices[v].vcf.last_out_R * fb_gain) * fb_amt * 1.25f;
+                        } else if (drive_curve > 0 && drive_amt > 0) {
+                            driven_L = apply_pre_filter_drive_fast(osc_out_L, drive_curve, drive_gain, drive_makeup);
+                            driven_R = apply_pre_filter_drive_fast(osc_out_R, drive_curve, drive_gain, drive_makeup);
+                        } else {
+                            driven_L = osc_out_L;
+                            driven_R = osc_out_R;
+                        }
+
+                        if (flt2_type == 0) {
+                            calcFilterSampleStereo(&voices[v].vcf, driven_L, driven_R, voice_flt_mod, &osc_out_L, &osc_out_R);
+                        } else if (flt_routing == 0) {
+                            float f1_L, f1_R;
+                            calcFilterSampleStereo(&voices[v].vcf, driven_L, driven_R, voice_flt_mod, &f1_L, &f1_R);
+                            calcFilter2SampleStereo(&voices[v].vcf2, f1_L, f1_R, voice_flt_mod, &osc_out_L, &osc_out_R);
+                        } else {
+                            float f1_L, f1_R, f2_L, f2_R;
+                            calcFilterSampleStereo(&voices[v].vcf, driven_L, driven_R, voice_flt_mod, &f1_L, &f1_R);
+                            calcFilter2SampleStereo(&voices[v].vcf2, driven_L, driven_R, voice_flt_mod, &f2_L, &f2_R);
+                            osc_out_L = 0.5f * (f1_L + f2_L);
+                            osc_out_R = 0.5f * (f1_R + f2_R);
+                        }
+
+                        if (drive_curve == 4 && drive_amt > 0) {
+                            osc_out_L = fastTanh(osc_out_L * out_drive);
+                            osc_out_R = fastTanh(osc_out_R * out_drive);
+                        }
                     }
 
-                    if (flt2_type == 0) {
-                        calcFilterSampleStereo(&voices[v].vcf, driven_L, driven_R, voice_flt_mod, &osc_out_L, &osc_out_R);
-                    } else if (flt_routing == 0) {
-                        float f1_L, f1_R;
-                        calcFilterSampleStereo(&voices[v].vcf, driven_L, driven_R, voice_flt_mod, &f1_L, &f1_R);
-                        calcFilter2SampleStereo(&voices[v].vcf2, f1_L, f1_R, voice_flt_mod, &osc_out_L, &osc_out_R);
-                    } else {
-                        float f1_L, f1_R, f2_L, f2_R;
-                        calcFilterSampleStereo(&voices[v].vcf, driven_L, driven_R, voice_flt_mod, &f1_L, &f1_R);
-                        calcFilter2SampleStereo(&voices[v].vcf2, driven_L, driven_R, voice_flt_mod, &f2_L, &f2_R);
-                        osc_out_L = 0.5f * (f1_L + f2_L);
-                        osc_out_R = 0.5f * (f1_R + f2_R);
+                    float v_gain = env_val * voices[v].velocity_scale * trem_gain;
+                    if (PanMode_LCD > 0) {
+                        float pan_gain_L = 1.0f, pan_gain_R = 1.0f;
+                        compute_voice_pan_gains(v, voices[v].flt_env.value, voices[v].flt_env.state, env_val, voices[v].amp_env.state,
+                                                voices[v].velocity_scale, voices[v].note, pan_lfo_val, &pan_gain_L, &pan_gain_R,
+                                                pan_center_pre, pan_depth_pre, pan_slew_pre);
+                        osc_out_L *= pan_gain_L;
+                        osc_out_R *= pan_gain_R;
                     }
-
-                    if (drive_curve == 4 && drive_amt > 0) {
-                        osc_out_L = fastTanh(osc_out_L * out_drive);
-                        osc_out_R = fastTanh(osc_out_R * out_drive);
-                    }
+                    mix_L += osc_out_L * v_gain;
+                    mix_R += osc_out_R * v_gain;
                 }
-
-                float v_gain = env_val * voices[v].velocity_scale * trem_gain;
-                mix_L += osc_out_L * v_gain;
-                mix_R += osc_out_R * v_gain;
 
                 if (engineMode == 0) {
                     int n_oscs = get_super_osc_count();
@@ -2893,6 +3460,48 @@ EPIC2_DSP_CODE void fill_audio_half(uint16_t* ptr, uint16_t samples) {
             }
         }
 
+        if (paraphonic_mode) {
+            if (flt_type == 0 && flt2_type == 0) {
+                mix_L += pre_flt_mix_L;
+                mix_R += pre_flt_mix_R;
+            } else {
+                float driven_L, driven_R;
+                if (drive_curve == 4 && drive_amt > 0) {
+                    driven_L = pre_flt_mix_L + fastTanh(global_vcf.last_out * fb_gain) * fb_amt * 1.25f;
+                    driven_R = pre_flt_mix_R + fastTanh(global_vcf.last_out_R * fb_gain) * fb_amt * 1.25f;
+                } else if (drive_curve > 0 && drive_amt > 0) {
+                    driven_L = apply_pre_filter_drive_fast(pre_flt_mix_L, drive_curve, drive_gain, drive_makeup);
+                    driven_R = apply_pre_filter_drive_fast(pre_flt_mix_R, drive_curve, drive_gain, drive_makeup);
+                } else {
+                    driven_L = pre_flt_mix_L;
+                    driven_R = pre_flt_mix_R;
+                }
+
+                float f_out_L, f_out_R;
+                if (flt2_type == 0) {
+                    calcFilterSampleStereo(&global_vcf, driven_L, driven_R, flt_mod, &f_out_L, &f_out_R);
+                } else if (flt_routing == 0) {
+                    float f1_L, f1_R;
+                    calcFilterSampleStereo(&global_vcf, driven_L, driven_R, flt_mod, &f1_L, &f1_R);
+                    calcFilter2SampleStereo(&global_vcf2, f1_L, f1_R, flt_mod, &f_out_L, &f_out_R);
+                } else {
+                    float f1_L, f1_R, f2_L, f2_R;
+                    calcFilterSampleStereo(&global_vcf, driven_L, driven_R, flt_mod, &f1_L, &f1_R);
+                    calcFilter2SampleStereo(&global_vcf2, driven_L, driven_R, flt_mod, &f2_L, &f2_R);
+                    f_out_L = 0.5f * (f1_L + f2_L);
+                    f_out_R = 0.5f * (f1_R + f2_R);
+                }
+
+                if (drive_curve == 4 && drive_amt > 0) {
+                    f_out_L = fastTanh(f_out_L * out_drive);
+                    f_out_R = fastTanh(f_out_R * out_drive);
+                }
+
+                mix_L += f_out_L;
+                mix_R += f_out_R;
+            }
+        }
+
         mix_L *= 4500.0f * master_vol;
         mix_R *= 4500.0f * master_vol;
 
@@ -2956,7 +3565,7 @@ EPIC2_DSP_CODE void fill_audio_half(uint16_t* ptr, uint16_t samples) {
 
         // 2. Delay FX
         if (delayON) {
-            Delay_compute(0.5f * (sig_L + sig_R));
+            Delay_compute(sig_L, sig_R);
             sig_L = Ldelay;
             sig_R = Rdelay;
         }
@@ -3012,6 +3621,13 @@ void audio_engine_init(void) {
     Reverb_init();
     RingMod_Init();
     trem_lfo_smoothed = 0.0f;
+    update_global_envelope_rates();
+
+    memset(&global_vcf, 0, sizeof(global_vcf));
+    memset(&global_vcf2, 0, sizeof(global_vcf2));
+    global_flt_env.state = ENV_DONE;
+    global_flt_env.value = 0.0f;
+    paraphonic_held_notes = 0;
 
     for (int i = 0; i < POLY_VOICES; i++) {
         voices[i].note = 0;
@@ -3031,6 +3647,7 @@ void audio_engine_init(void) {
         voices[i].phase_inc3 = 0.0f;
         voices[i].dt3 = 0.0f;
         voices[i].inv_dt3 = 1000.0f;
+        voices[i].pan_pos = 0.0f;
         voices[i].timestamp = 0;
         voices[i].amp_env.state = ENV_DONE;
         voices[i].amp_env.value = 0.0f;
@@ -3093,6 +3710,8 @@ void audio_engine_init(void) {
     tone_active = false;
     pitch_bend_factor = 1.0f;
     pitch_bend_target = 1.0f;
+    pitch_wheel_norm = 0.0f;
+    pitch_wheel_val = 0.0f;
     memset(audio_buffer, 0, sizeof(audio_buffer));
     fill_audio_half(&audio_buffer[0], AUDIO_BUFF_SIZE);
     HAL_I2S_Transmit_DMA(&hi2s2, audio_buffer, AUDIO_BUFF_SIZE);

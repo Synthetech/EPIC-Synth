@@ -54,20 +54,16 @@ class WasmSynthAudio {
                     const mod = window.Module;
                     if (mod && mod.HEAPF32 && mod._wasm_synth_init) {
                         this.module = mod;
-                        this.module._wasm_synth_init();
-                        this.leftOffset = this.module._wasm_get_left_buffer() >> 2;
-                        this.rightOffset = this.module._wasm_get_right_buffer() >> 2;
-                        this.sysexInPtr = this.module._wasm_get_sysex_input_buffer();
                         this.eepromPtr = this.module._wasm_get_eeprom_pointer ? this.module._wasm_get_eeprom_pointer() : 0;
 
-                        // Restore persistent Virtual EEPROM from localStorage if available
+                        // Restore persistent Virtual EEPROM from localStorage before synth initialization
                         try {
                             let savedEeprom = localStorage.getItem('epic_synth_eeprom');
                             let validSaved = false;
                             if (savedEeprom) {
                                 const raw = Uint8Array.from(atob(savedEeprom), c => c.charCodeAt(0));
-                                // Validate that Slot 0 ("SUPRGatr ") has cutoff at offset 69 (> 0)
-                                if (raw.length === 131072 && raw[256] === 83 && raw[256 + 69] > 0) {
+                                // Validate that EEPROM length is exact (128 KB)
+                                if (raw.length === 131072) {
                                     this.virtualEeprom.set(raw);
                                     if (this.eepromPtr && this.module.HEAPU8) {
                                         this.module.HEAPU8.set(raw, this.eepromPtr);
@@ -79,6 +75,17 @@ class WasmSynthAudio {
                                     localStorage.removeItem('epic_synth_eeprom');
                                 }
                             }
+                            if (!validSaved && window.DEFAULT_EEPROM_B64) {
+                                const raw = Uint8Array.from(atob(window.DEFAULT_EEPROM_B64), c => c.charCodeAt(0));
+                                if (raw.length === 131072) {
+                                    this.virtualEeprom.set(raw);
+                                    if (this.eepromPtr && this.module.HEAPU8) {
+                                        this.module.HEAPU8.set(raw, this.eepromPtr);
+                                    }
+                                    validSaved = true;
+                                    console.log("[WASM Synth] Loaded 128KB Default Virtual EEPROM from DEFAULT_EEPROM_B64!");
+                                }
+                            }
                             if (!validSaved && this.eepromPtr && this.module.HEAPU8) {
                                 const initial = this.module.HEAPU8.subarray(this.eepromPtr, this.eepromPtr + 131072);
                                 this.virtualEeprom.set(initial);
@@ -87,6 +94,11 @@ class WasmSynthAudio {
                         } catch (e) {
                             console.warn("[WASM Synth] Failed restoring virtual EEPROM:", e);
                         }
+
+                        this.module._wasm_synth_init();
+                        this.leftOffset = this.module._wasm_get_left_buffer() >> 2;
+                        this.rightOffset = this.module._wasm_get_right_buffer() >> 2;
+                        this.sysexInPtr = this.module._wasm_get_sysex_input_buffer();
 
                         // Save virtual EEPROM to localStorage with efficient chunked base64 (zero garbage pressure)
                         window.saveWasmEeprom = () => this.saveWasmEeprom();
@@ -122,10 +134,7 @@ class WasmSynthAudio {
         if (this._eepromSaveTimer) clearTimeout(this._eepromSaveTimer);
         this._eepromSaveTimer = setTimeout(() => {
             try {
-                // If worklet is active, sync EEPROM data
-                if (this.isWorklet && this.workletNode) {
-                    this.workletNode.port.postMessage({ type: 'request_eeprom' });
-                } else if (this.module && this.eepromPtr && this.module.HEAPU8) {
+                if (this.module && this.eepromPtr && this.module.HEAPU8) {
                     const raw = this.module.HEAPU8.subarray(this.eepromPtr, this.eepromPtr + 131072);
                     this.virtualEeprom.set(raw);
                 }
@@ -136,7 +145,80 @@ class WasmSynthAudio {
             } catch (e) {
                 console.warn("[WASM Synth] Failed to persist EEPROM to localStorage:", e);
             }
-        }, 500);
+        }, 300);
+    }
+
+    writeEeprom(addr, data) {
+        if (!data || data.length === 0) return;
+        const bytes = (data instanceof Uint8Array) ? data : new Uint8Array(data);
+
+        // 1. Maintain local virtualEeprom mirror (128 KB)
+        if (addr + bytes.length <= this.virtualEeprom.length) {
+            this.virtualEeprom.set(bytes, addr);
+        }
+
+        // 2. Main thread module HEAP if present
+        if (this.module && this.eepromPtr && this.module.HEAPU8) {
+            this.module.HEAPU8.set(bytes, this.eepromPtr + addr);
+        }
+
+        // 3. Post to AudioWorklet thread
+        if (this.isWorklet && this.workletNode) {
+            this.workletNode.port.postMessage({
+                type: 'write_eeprom',
+                addr: addr,
+                data: bytes
+            });
+        }
+
+        // 4. Trigger persistent save to localStorage
+        this.saveWasmEeprom();
+    }
+
+    loadFullEeprom(fullEepromData) {
+        if (!fullEepromData || fullEepromData.length === 0) return;
+        const bytes = (fullEepromData instanceof Uint8Array) ? fullEepromData : new Uint8Array(fullEepromData);
+        if (bytes.length === 131072) {
+            this.virtualEeprom.set(bytes);
+            if (this.module && this.eepromPtr && this.module.HEAPU8) {
+                this.module.HEAPU8.set(bytes, this.eepromPtr);
+            }
+            if (this.isWorklet && this.workletNode) {
+                this.workletNode.port.postMessage({
+                    type: 'load_full_eeprom',
+                    data: bytes
+                });
+            }
+            this.saveWasmEeprom();
+        }
+    }
+
+    pack7to8(byteArray) {
+        const out = [];
+        for (let i = 0; i < byteArray.length; i += 7) {
+            const chunk = (byteArray.subarray) ? byteArray.subarray(i, i + 7) : byteArray.slice(i, i + 7);
+            let msb = 0;
+            for (let j = 0; j < chunk.length; j++) {
+                if (chunk[j] & 0x80) msb |= (1 << j);
+            }
+            out.push(msb);
+            for (let j = 0; j < chunk.length; j++) {
+                out.push(chunk[j] & 0x7F);
+            }
+        }
+        return out;
+    }
+
+    loadPreset(presetBytes) {
+        if (!presetBytes || presetBytes.length === 0) return;
+        const bytes = (presetBytes instanceof Uint8Array) ? presetBytes : new Uint8Array(presetBytes);
+        let raw = bytes;
+        if (raw.length < 512 && window.presetManager && typeof window.presetManager.expand160To512 === 'function') {
+            raw = window.presetManager.expand160To512(raw);
+        }
+        const packed = this.pack7to8(raw);
+        const sysex = [0xF0, 0x7D, 0x42, 0x50, 0x35, 0x01, 0x03, 0x13, ...packed, 0xF7];
+        this.sendMidi(sysex);
     }
 
     getEepromBase64() {
@@ -206,6 +288,13 @@ class WasmSynthAudio {
                                 this.module.HEAPU8.set(new Uint8Array(msg.data), this.eepromPtr);
                             }
                         }
+                    } else if (msg.type === 'playhead') {
+                        if (window.stepSequencer && typeof window.stepSequencer.setLivePlayhead === 'function') {
+                            window.stepSequencer.setLivePlayhead(msg.seqStep);
+                        }
+                        if (window.tranceGater && typeof window.tranceGater.setLivePlayhead === 'function') {
+                            window.tranceGater.setLivePlayhead(msg.gaterStep);
+                        }
                     }
                 };
 
@@ -237,6 +326,17 @@ class WasmSynthAudio {
                 const frames = outL.length;
 
                 this.module._wasm_render_audio(frames);
+
+                if (this.module) {
+                    const curSeq = this.module._wasm_get_seq_step ? this.module._wasm_get_seq_step() : -1;
+                    const curGater = this.module._wasm_get_gater_step ? this.module._wasm_get_gater_step() : -1;
+                    if (window.stepSequencer && typeof window.stepSequencer.setLivePlayhead === 'function') {
+                        window.stepSequencer.setLivePlayhead(curSeq);
+                    }
+                    if (window.tranceGater && typeof window.tranceGater.setLivePlayhead === 'function') {
+                        window.tranceGater.setLivePlayhead(curGater);
+                    }
+                }
 
                 const heapF32 = this.module.HEAPF32;
                 const lStart = this.leftOffset;
@@ -301,6 +401,7 @@ class WasmSynthAudio {
 
 // Global instance
 window.wasmSynthAudio = new WasmSynthAudio();
+window.wasmSynth = window.wasmSynthAudio;
 
 // Global user gesture unlocker for browsers with strict Web Audio autoplay policies (macOS / Chrome / Safari)
 const autoUnlockAudio = () => {

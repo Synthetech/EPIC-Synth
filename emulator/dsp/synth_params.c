@@ -36,6 +36,8 @@ char psMemCopy[13] = "INIT PATCH  ";
 char editBuf[10] = "INIT PATCH";
 
 int engineMode = 0;
+int paraphonic_mode = 0;
+int flt_trigger_mode = 0;
 int poly1_wave1 = 0;
 int poly1_off1 = 0;
 
@@ -209,6 +211,13 @@ uint8_t RingModDepth_LCD = 64;
 uint8_t RingModMix_LCD = 40;
 uint8_t RingModLfo_LCD = 0;
 uint8_t RingModTrk_LCD = 0;
+
+uint8_t PanMode_LCD = 0;
+uint8_t PanDepth_LCD = 64;
+uint8_t PanRate_LCD = 64;
+uint8_t PanCenter_LCD = 64;
+uint8_t PanEnv_LCD = 0;
+uint8_t PanPol_LCD = 0;
 
 uint8_t ModWhlSel1_LCD = 0;
 uint8_t ModWhlSel2_LCD = 0;
@@ -557,7 +566,14 @@ void preset_serialize_from_engine(SynthPreset* p, const char* name, uint8_t cate
     p->seq_playMode = (seq_play_mode <= 3) ? seq_play_mode : 0;
     p->seq_loopMode = (seq_loop_mode <= 3) ? seq_loop_mode : 0;
     p->seq_scaleIdx = (seq_scale_idx <= 8) ? seq_scale_idx : 0;
-    p->seq_beatLoop = (seq_beat_loop < SEQ_BL_COUNT) ? seq_beat_loop : 0;
+    p->seq_beatLoop = (seq_beat_loop == 255) ? 0 : seq_beat_loop;
+    p->paraphonic_mode = (uint8_t)paraphonic_mode;
+    p->pan_mode      = PanMode_LCD;
+    p->pan_depth     = PanDepth_LCD;
+    p->pan_rate      = PanRate_LCD;
+    p->pan_center    = PanCenter_LCD;
+    p->pan_env_mod   = PanEnv_LCD;
+    p->pan_polarity  = PanPol_LCD;
     for (int r = 0; r < 8; r++) {
         p->reserved[r] = 0;
     }
@@ -593,10 +609,10 @@ void preset_apply_to_engine(const SynthPreset* p) {
     }
     poly1_wave1  = p->poly1_wave1;
     poly1_off1   = p->poly1_off1;
-    poly2_wave1  = p->poly2_wave1;
+    poly2_wave1  = (raw_eng == 1 && p->poly2_wave1 == 0 && p->poly1_wave1 != 0) ? p->poly1_wave1 : p->poly2_wave1;
     poly2_wave2  = p->poly2_wave2;
     poly2_detune = p->poly2_detune;
-    poly2_off1   = p->poly2_off1;
+    poly2_off1   = (raw_eng == 1 && p->poly2_off1 == 0 && p->poly1_off1 != 0) ? p->poly1_off1 : p->poly2_off1;
     poly2_off2   = p->poly2_off2;
     fm_template  = p->fm_template;
     fm_index     = p->fm_index;
@@ -681,6 +697,7 @@ void preset_apply_to_engine(const SynthPreset* p) {
     flt_fm_amt    = (p->flt_fm_amt <= 127) ? p->flt_fm_amt : 0;
     flt_fm_src    = (p->flt_fm_src <= 3) ? p->flt_fm_src : 0;
     super_stereo_width = (p->super_stereo_width <= 127) ? p->super_stereo_width : 96;
+    paraphonic_mode = (p->paraphonic_mode <= 1) ? p->paraphonic_mode : 0;
 
     /* Phase 3: Classic Mode Oscillator Enhancements */
     classic_playMode = (p->classic_playMode <= 1) ? p->classic_playMode : ((p->engineMode == 3) ? 1 : 0);
@@ -728,6 +745,20 @@ void preset_apply_to_engine(const SynthPreset* p) {
     RingModMix_LCD = p->RingModMix_LCD;
     RingModLfo_LCD = p->RingModLfo_LCD;
     RingModTrk_LCD = p->RingModTrk_LCD;
+
+    PanMode_LCD   = (p->pan_mode <= 15) ? p->pan_mode : 0;
+    if (p->pan_depth == 0 && p->pan_rate == 0 && p->pan_center == 0) {
+        PanDepth_LCD  = 64;
+        PanRate_LCD   = 64;
+        PanCenter_LCD = 64;
+    } else {
+        PanDepth_LCD  = (p->pan_depth <= 127) ? p->pan_depth : 64;
+        PanRate_LCD   = (p->pan_rate <= 127) ? p->pan_rate : 64;
+        PanCenter_LCD = (p->pan_center <= 127) ? p->pan_center : 64;
+        if (PanCenter_LCD == 0 && p->pan_mode == 0) PanCenter_LCD = 64;
+    }
+    PanEnv_LCD    = (p->pan_env_mod <= 3) ? p->pan_env_mod : 0;
+    PanPol_LCD    = (p->pan_polarity <= 2) ? p->pan_polarity : 0;
 
     ModWhlSel1_LCD = p->ModWhlSel1_LCD;
     ModWhlSel2_LCD = p->ModWhlSel2_LCD;
@@ -810,7 +841,9 @@ void preset_apply_to_engine(const SynthPreset* p) {
             last_seq_midi_note = 0;
         }
     } else {
-        uint8_t effective_range = (p->seq_range >= 1 && p->seq_range <= 32) ? p->seq_range : 16;
+        uint8_t effective_range = (p->seq_active_steps >= 1 && p->seq_active_steps <= 32)
+                                    ? p->seq_active_steps
+                                    : ((p->seq_range >= 1 && p->seq_range <= 32) ? p->seq_range : 16);
         customSeqPatterns[0].range = effective_range;
         seq_active_steps = effective_range;
         customSeqPatterns[0].noteSize = p->seq_noteSize;
@@ -821,7 +854,7 @@ void preset_apply_to_engine(const SynthPreset* p) {
         }
         seq_loop_mode = (p->seq_loopMode <= 3) ? p->seq_loopMode : 0;
         seq_scale_idx = (p->seq_scaleIdx <= 8) ? p->seq_scaleIdx : 0;
-        seq_beat_loop = (p->seq_beatLoop < SEQ_BL_COUNT) ? p->seq_beatLoop : 0;
+        seq_beat_loop = (p->seq_beatLoop == 255) ? 0 : p->seq_beatLoop;
 
         bool has_vel_data = false;
         for (int s = 0; s < 32; s++) {

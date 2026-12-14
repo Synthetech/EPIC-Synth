@@ -146,8 +146,9 @@ static inline float tape_saturate(float in)
     return in / (1.0f + fabsf(in));
 }
 
-static inline void Delay_compute(float x)
+static inline void Delay_compute(float dry_L, float dry_R)
 {
+    float x = 0.5f * (dry_L + dry_R);
     float flutter = 0.0f;
     if (delay_mode >= 3) { // Process Wow & Flutter LFO ONLY for Space Echo modes
         flutter_phase += 0.000079365f; // ~3.5 Hz / 44100.0f
@@ -209,8 +210,8 @@ static inline void Delay_compute(float x)
         float write2_sample = get_delay_sample(active_offset);
         out_R = write2_sample;
 
-        Ldelay = tape_saturate(x + delay_wet * (out_L - x));
-        Rdelay = tape_saturate(x + current_wet_R * out_R);
+        Ldelay = tape_saturate(dry_L + delay_wet * (out_L - x));
+        Rdelay = tape_saturate(dry_R + current_wet_R * out_R);
 
     } else if (delay_mode == 1) { // MODE 1: ROLAND PING PONG (PNG)
         smoothed_shift += ((float)delay_shift - smoothed_shift) * 0.0005f;
@@ -254,8 +255,8 @@ static inline void Delay_compute(float x)
         out_L = dy_L * (0.5f + 0.5f * pan_width) + dy_R * (0.5f - 0.5f * pan_width);
         out_R = dy_R * (0.5f + 0.5f * pan_width) + dy_L * (0.5f - 0.5f * pan_width);
 
-        Ldelay = tape_saturate(x + delay_wet * out_L);
-        Rdelay = tape_saturate(x + delay_wet * out_R);
+        Ldelay = tape_saturate(dry_L + delay_wet * out_L);
+        Rdelay = tape_saturate(dry_R + delay_wet * out_R);
 
     } else if (delay_mode == 2) { // MODE 2: ROLAND RHYTHMIC DUAL TAP (TAP)
         smoothed_shift += ((float)delay_shift - smoothed_shift) * 0.0005f;
@@ -299,8 +300,8 @@ static inline void Delay_compute(float x)
         out_L = dy_L * (0.5f + 0.5f * pan_width) + dy_R * (0.5f - 0.5f * pan_width);
         out_R = dy_R * (0.5f + 0.5f * pan_width) + dy_L * (0.5f - 0.5f * pan_width);
 
-        Ldelay = tape_saturate(x + delay_wet * out_L);
-        Rdelay = tape_saturate(x + delay_wet * out_R);
+        Ldelay = tape_saturate(dry_L + delay_wet * out_L);
+        Rdelay = tape_saturate(dry_R + delay_wet * out_R);
 
     } else { // MODES 3, 4, 5: SPACE ECHO (3 = SPACE 1, 4 = SPACE 2, 5 = SPACE 3)
         smoothed_shift += ((float)delay_shift - smoothed_shift) * 0.0005f;
@@ -352,8 +353,8 @@ static inline void Delay_compute(float x)
         out_L = head_mix_L;
         out_R = head_mix_R;
 
-        Ldelay = tape_saturate(x + delay_wet * out_L);
-        Rdelay = tape_saturate(x + delay_wet * out_R);
+        Ldelay = tape_saturate(dry_L + delay_wet * out_L);
+        Rdelay = tape_saturate(dry_R + delay_wet * out_R);
     }
 }
 

@@ -7,11 +7,25 @@
 #include "gater.h"
 #include "arp.h"
 #include "seq.h"
+#include "midi_sysex.h"
 #include <string.h>
 #include <stdio.h>
 #include <math.h>
 
+#ifndef FM1_HOST_TEST
+#include "fm1.h"
+#endif
+
 extern int presetNum;
+
+static void broadcast_preset_change(uint8_t bank, uint8_t slot) {
+#ifndef FM1_HOST_TEST
+    uint8_t bs[3] = { 0xB0, 0x00, (uint8_t)(bank & 0x01) };
+    fm1_midi_send(bs, 3);
+    uint8_t pc[2] = { 0xC0, (uint8_t)(slot & 0x7F) };
+    fm1_midi_send(pc, 2);
+#endif
+}
 
 /* Colors (RGB565) */
 #define COL_BG          0x0000
@@ -66,6 +80,14 @@ static const char *arp_scale_names[9] = {
 static const char *delay_mode_names[6] = {"SINGLE", "PING PONG", "DUAL TAP", "SPACE 1", "SPACE 2", "SPACE 3"};
 static const char *reverb_mode_names[6] = {"ROOM", "HALL", "PLATE", "SPRING", "SHIMMER", "SPACE"};
 static const char *phaser_stage_names[3] = {"4 STAGE", "8 STAGE", "12 STAGE"};
+static const char *pan_mode_names[16] = {
+    "OFF", "STATIC", "FLT CROSS", "FLT BOUNC", "AMP CROSS", "AMP BOUNC",
+    "FLT LFO", "AMP LFO", "LFO TRI", "LFO SINE", "LFO RAMP", "PING-PONG",
+    "RAND NOTE", "ALT VOICE", "KEYTRACK", "PITCH CRS"
+};
+static const char *pan_env_names[4] = {"NONE", "FLT EG", "AMP EG", "VELOCITY"};
+static const char *pan_pol_names[3] = {"NORM", "INV", "ALT"};
+static uint8_t last_pan_mode = 1;
 static enum bpsynth_popup active_popup = POPUP_NONE;
 static uint32_t popup_until = 0;
 static int popup_param_val = 0;
@@ -117,6 +139,13 @@ static const char *toast_msg = "";
 
 extern volatile bool screen_dirty;
 static bool ui_dirty = true;
+
+void bpsynth_ui_show_toast(const char *msg) {
+    toast_msg = msg ? msg : "";
+    toast_until = HAL_GetTick() + 1500;
+    ui_dirty = true;
+    screen_dirty = true;
+}
 static bool was_popup_visible = false;
 static bool was_toast_visible = false;
 static uint32_t last_cursor_blink = 0;
@@ -486,6 +515,7 @@ void bpsynth_ui_button(unsigned button_idx, int is_down) {
             activePresetSlot = save_target_slot - 1;
             presetNum = save_target_slot;
             preset_apply_to_engine(&sp);
+            send_single_patch_dump(1, activePresetSlot);
             toast_msg = "SAVED TO EEPROM!";
             toast_until = HAL_GetTick() + 1500;
             save_dialog_open = false;
@@ -494,9 +524,9 @@ void bpsynth_ui_button(unsigned button_idx, int is_down) {
         return;
     }
 
-    if (button_idx == 2) { /* FX Button (5-Tab FX Suite) */
+    if (button_idx == 2) { /* FX Button (6-Tab FX Suite) */
         if (current_page == BPSYNTH_PAGE_FX) {
-            fx_tab = (fx_tab + 1) % 5;
+            fx_tab = (fx_tab + 1) % 6;
         } else {
             current_page = BPSYNTH_PAGE_FX;
             fx_tab = 0;
@@ -537,7 +567,7 @@ void bpsynth_ui_button(unsigned button_idx, int is_down) {
 
     if (button_idx == 6) { /* EDIT (Engine) Button */
         if (current_page == BPSYNTH_PAGE_ENGINE) {
-            int max_tabs = (engineMode == 1) ? 5 : 2;
+            int max_tabs = (engineMode == 1) ? 5 : ((engineMode == 0) ? 3 : 2);
             engine_tab = (engine_tab + 1) % max_tabs;
         } else {
             current_page = BPSYNTH_PAGE_ENGINE;
@@ -685,11 +715,13 @@ void bpsynth_ui_encoder(unsigned encoder_idx, int delta) {
             presetNum = activePresetSlot + 1;
             SynthPreset p;
             preset_load(activePresetBank, activePresetSlot, &p);
+            broadcast_preset_change(activePresetBank, activePresetSlot);
         } else {
             presetNum = clamp_val(presetNum + delta, 1, 128);
             activePresetSlot = presetNum - 1;
             SynthPreset p;
             preset_load(activePresetBank, activePresetSlot, &p);
+            broadcast_preset_change(activePresetBank, activePresetSlot);
         }
         return;
     }
@@ -703,6 +735,7 @@ void bpsynth_ui_encoder(unsigned encoder_idx, int delta) {
                 activePresetBank = new_bank;
                 SynthPreset p;
                 preset_load(activePresetBank, activePresetSlot, &p);
+                broadcast_preset_change(activePresetBank, activePresetSlot);
             }
         } else if (current_page == BPSYNTH_PAGE_ENGINE) {
             /* Switch Engine Mode: 0=SUPER OSC, 1=CLASSIC, 2=4-OP FM */
@@ -793,6 +826,28 @@ void bpsynth_ui_encoder(unsigned encoder_idx, int delta) {
             } else if (fx_tab == 4) {
                 RingModSw_LCD = (delta > 0) ? 1 : 0;
                 trigger_popup(POPUP_NONE, RingModSw_LCD ? "RINGMOD: ON" : "RINGMOD: OFF", "", RingModSw_LCD);
+            } else if (fx_tab == 5) {
+                if (delta > 0) {
+                    if (PanMode_LCD == 0) {
+                        PanMode_LCD = (last_pan_mode > 0) ? last_pan_mode : 1;
+                        PanPol_LCD = 0;
+                        trigger_popup(POPUP_NONE, "PANNER: ON (NORM)", "", 1);
+                    } else {
+                        PanPol_LCD = (uint8_t)clamp_val((int)PanPol_LCD + 1, 0, 2);
+                        const char* pol_p[] = {"PAN POL: NORMAL", "PAN POL: INVERT", "PAN POL: ALTERNATE"};
+                        trigger_popup(POPUP_NONE, pol_p[PanPol_LCD % 3], "", PanPol_LCD + 1);
+                    }
+                } else if (delta < 0) {
+                    if (PanPol_LCD > 0) {
+                        PanPol_LCD = (uint8_t)clamp_val((int)PanPol_LCD - 1, 0, 2);
+                        const char* pol_p[] = {"PAN POL: NORMAL", "PAN POL: INVERT", "PAN POL: ALTERNATE"};
+                        trigger_popup(POPUP_NONE, pol_p[PanPol_LCD % 3], "", PanPol_LCD + 1);
+                    } else {
+                        if (PanMode_LCD > 0) last_pan_mode = PanMode_LCD;
+                        PanMode_LCD = 0;
+                        trigger_popup(POPUP_NONE, "PANNER: OFF", "", 0);
+                    }
+                }
             }
         }
         return;
@@ -814,9 +869,10 @@ void bpsynth_ui_encoder(unsigned encoder_idx, int delta) {
                 presetNum = activePresetSlot + 1;
                 SynthPreset p;
                 preset_load(activePresetBank, activePresetSlot, &p);
+                broadcast_preset_change(activePresetBank, activePresetSlot);
             }
         } else if (current_page == BPSYNTH_PAGE_ENGINE) {
-            int max_tabs = (engineMode == 1) ? 5 : 2;
+            int max_tabs = (engineMode == 1) ? 5 : ((engineMode == 0) ? 3 : 2);
             engine_tab = clamp_val(engine_tab + delta, 0, max_tabs - 1);
         } else if (current_page == BPSYNTH_PAGE_FILTER) {
             filter_tab = clamp_val(filter_tab + delta, 0, 4);
@@ -853,6 +909,9 @@ void bpsynth_ui_encoder(unsigned encoder_idx, int delta) {
             } else if (fx_tab == 4) {
                 RingModMix_LCD = clamp_val((int)RingModMix_LCD + delta * 2, 0, 127);
                 trigger_popup(POPUP_SLIDER, "RINGMOD WET MIX", "", RingModMix_LCD);
+            } else if (fx_tab == 5) {
+                PanDepth_LCD = clamp_val((int)PanDepth_LCD + delta * 2, 0, 127);
+                trigger_popup(POPUP_SLIDER, "PAN DEPTH", "", PanDepth_LCD);
             }
         }
         return;
@@ -927,6 +986,7 @@ void bpsynth_ui_encoder(unsigned encoder_idx, int delta) {
                                     presetNum = s + 1;
                                     SynthPreset p;
                                     preset_load(activePresetBank, activePresetSlot, &p);
+                                    broadcast_preset_change(activePresetBank, activePresetSlot);
                                     break;
                                 }
                             }
@@ -1003,14 +1063,18 @@ void bpsynth_ui_encoder(unsigned encoder_idx, int delta) {
                         if (classic_playMode == 0) {
                             poly2_off1 = clamp_val(poly2_off1 + delta, -24, 24);
                         } else {
-                            mono_tune1 = clamp_val(mono_tune1 + delta, -63, 63);
+                            int st1 = (mono_tune1 >= 0) ? ((mono_tune1 * 24 + 31) / 63) : -(((-mono_tune1) * 24 + 31) / 63);
+                            st1 = clamp_val(st1 + delta, -24, 24);
+                            mono_tune1 = (st1 >= 0) ? ((st1 * 63 + 12) / 24) : -(((-st1) * 63 + 11) / 24);
                         }
                         break;
                     case 3:
                         if (classic_playMode == 0) {
                             poly2_off2 = clamp_val(poly2_off2 + delta, -24, 24);
                         } else {
-                            mono_tune2 = clamp_val(mono_tune2 + delta, -63, 63);
+                            int st2 = (mono_tune2 >= 0) ? ((mono_tune2 * 24 + 31) / 63) : -(((-mono_tune2) * 24 + 31) / 63);
+                            st2 = clamp_val(st2 + delta, -24, 24);
+                            mono_tune2 = (st2 >= 0) ? ((st2 * 63 + 12) / 24) : -(((-st2) * 63 + 11) / 24);
                         }
                         break;
                     case 4:
@@ -1036,23 +1100,48 @@ void bpsynth_ui_encoder(unsigned encoder_idx, int delta) {
                         if (classic_playMode == 0) {
                             sub_wave = clamp_val(sub_wave + delta, 0, 1);
                         } else {
-                            mono_tune1 = clamp_val(mono_tune1 + delta, -63, 63);
+                            int st1 = (mono_tune1 >= 0) ? ((mono_tune1 * 24 + 31) / 63) : -(((-mono_tune1) * 24 + 31) / 63);
+                            st1 = clamp_val(st1 + delta, -24, 24);
+                            mono_tune1 = (st1 >= 0) ? ((st1 * 63 + 12) / 24) : -(((-st1) * 63 + 11) / 24);
                         }
                         break;
                     case 4:
                         if (classic_playMode == 0) {
-                            sub_oct = clamp_val(sub_oct + delta, 0, 1);
+                            if (paraphonic_mode == 1) {
+                                legato = clamp_val(legato + delta, 0, 1);
+                                trigger_popup(POPUP_NONE, legato ? "LEGATO (SINGLE)" : "RETRIGGER (MULTI)", "VOICE RETRIG", legato);
+                            } else {
+                                sub_oct = clamp_val(sub_oct + delta, 0, 1);
+                            }
                         } else {
-                            mono_tune2 = clamp_val(mono_tune2 + delta, -63, 63);
+                            int st2 = (mono_tune2 >= 0) ? ((mono_tune2 * 24 + 31) / 63) : -(((-mono_tune2) * 24 + 31) / 63);
+                            st2 = clamp_val(st2 + delta, -24, 24);
+                            mono_tune2 = (st2 >= 0) ? ((st2 * 63 + 12) / 24) : -(((-st2) * 63 + 11) / 24);
                         }
                         break;
-                    case 5: /* Knob 4: Voice Mode Toggle (POLY <-> MONO): CW=MONO, CCW=POLY */
-                        if (delta > 0 && classic_playMode == 0) {
-                            classic_playMode = 1;
-                            audio_all_notes_off();
-                        } else if (delta < 0 && classic_playMode == 1) {
-                            classic_playMode = 0;
-                            audio_all_notes_off();
+                    case 5: /* Knob 4: Voice Mode Toggle: POLY (0) -> PARA (1) -> MONO (2) */
+                        if (delta > 0) {
+                            if (classic_playMode == 0 && paraphonic_mode == 0) {
+                                paraphonic_mode = 1;
+                                audio_all_notes_off();
+                                trigger_popup(POPUP_NONE, "VOICE MODE", "PARA (6)", 1);
+                            } else if (classic_playMode == 0 && paraphonic_mode == 1) {
+                                paraphonic_mode = 0;
+                                classic_playMode = 1;
+                                audio_all_notes_off();
+                                trigger_popup(POPUP_NONE, "VOICE MODE", "MONO (1)", 2);
+                            }
+                        } else if (delta < 0) {
+                            if (classic_playMode == 1) {
+                                classic_playMode = 0;
+                                paraphonic_mode = 1;
+                                audio_all_notes_off();
+                                trigger_popup(POPUP_NONE, "VOICE MODE", "PARA (6)", 1);
+                            } else if (classic_playMode == 0 && paraphonic_mode == 1) {
+                                paraphonic_mode = 0;
+                                audio_all_notes_off();
+                                trigger_popup(POPUP_NONE, "VOICE MODE", "POLY (4)", 0);
+                            }
                         }
                         break;
                 }
@@ -1062,7 +1151,7 @@ void bpsynth_ui_encoder(unsigned encoder_idx, int delta) {
                         fm_depth = clamp_val((int)fm_depth + delta * 2, 0, 127);
                         break;
                     case 3:
-                        fm_env_mod = step_signed_bipolar(fm_env_mod, delta, -64, 63);
+                        fm_env_mod = step_signed_bipolar(fm_env_mod, delta, -63, 63);
                         break;
                     case 4:
                         analog_drift = clamp_val((int)analog_drift + delta * 2, 0, 127);
@@ -1094,8 +1183,10 @@ void bpsynth_ui_encoder(unsigned encoder_idx, int delta) {
                         portamento = clamp_val(portamento + delta * 2, 0, 127);
                         break;
                     case 5:
-                        super_stereo_width = clamp_val(super_stereo_width + delta * 2, 0, 127);
-                        trigger_popup(POPUP_SPREAD, "STEREO WIDTH", "SPREAD", super_stereo_width);
+                        super_stereo_width = clamp_val(super_stereo_width + delta * 4, 0, 127);
+                        int osc_cnt = get_super_osc_count();
+                        const char* osc_str = (osc_cnt == 3) ? "3 OSC" : ((osc_cnt == 4) ? "4 OSC" : "5 OSC");
+                        trigger_popup(POPUP_SLIDER, "OSC COUNT", osc_str, super_stereo_width);
                         break;
                 }
             } else if (engine_tab == 1) {
@@ -1115,6 +1206,22 @@ void bpsynth_ui_encoder(unsigned encoder_idx, int delta) {
                             pwm_rate = clamp_val(pwm_rate + delta * 2, 0, 127);
                             trigger_popup(POPUP_PWM, "PW LFO RATE", get_pwm_mode_sub(1), pwm_rate);
                         }
+                        break;
+                }
+            } else if (engine_tab == 2) { /* Tab 3: VOICE & PERFORMANCE */
+                switch (encoder_idx) {
+                    case 2:
+                        portamento = clamp_val(portamento + delta * 2, 0, 127);
+                        trigger_popup(POPUP_SLIDER, "GLIDE", "", portamento);
+                        break;
+                    case 3:
+                        legato = clamp_val(legato + delta, 0, 1);
+                        trigger_popup(POPUP_NONE, legato ? "LEGATO (SINGLE)" : "RETRIGGER (MULTI)", "VOICE RETRIG", legato);
+                        break;
+                    case 5:
+                        paraphonic_mode = clamp_val(paraphonic_mode + delta, 0, 1);
+                        audio_all_notes_off();
+                        trigger_popup(POPUP_NONE, paraphonic_mode ? "PARA (6)" : "POLY (6)", "VOICE MODE", paraphonic_mode);
                         break;
                 }
             }
@@ -1141,6 +1248,15 @@ void bpsynth_ui_encoder(unsigned encoder_idx, int delta) {
                         break;
                     case 3:
                         portamento = clamp_val(portamento + delta * 2, 0, 127);
+                        break;
+                    case 4:
+                        legato = clamp_val(legato + delta, 0, 1);
+                        trigger_popup(POPUP_NONE, legato ? "LEGATO (SINGLE)" : "RETRIGGER (MULTI)", "VOICE RETRIG", legato);
+                        break;
+                    case 5:
+                        paraphonic_mode = clamp_val(paraphonic_mode + delta, 0, 1);
+                        audio_all_notes_off();
+                        trigger_popup(POPUP_NONE, paraphonic_mode ? "PARA (4)" : "POLY (4)", "VOICE MODE", paraphonic_mode);
                         break;
                 }
             }
@@ -1406,6 +1522,37 @@ void bpsynth_ui_encoder(unsigned encoder_idx, int delta) {
                 case 5: /* Knob 4 -> KeyTrack (ON/OFF) */
                     RingModTrk_LCD = (delta > 0) ? 1 : 0;
                     trigger_popup(POPUP_NONE, RingModTrk_LCD ? "KEY TRACK: ON" : "KEY TRACK: OFF", "", RingModTrk_LCD);
+                    break;
+            }
+        } else if (fx_tab == 5) { /* 6.PANNER */
+            switch (encoder_idx) {
+                case 2: /* Knob 1 -> Mode (0..15) */
+                    PanMode_LCD = (uint8_t)clamp_val((int)PanMode_LCD + delta, 0, 15);
+                    trigger_popup(POPUP_SLIDER, "PAN MODE", pan_mode_names[PanMode_LCD % 16], PanMode_LCD * 8);
+                    break;
+                case 3: /* Knob 2 -> Rate (0..127) */
+                    PanRate_LCD = clamp_val((int)PanRate_LCD + delta * 2, 0, 127);
+                    trigger_popup(POPUP_SLIDER, "PAN RATE", "", PanRate_LCD);
+                    break;
+                case 4: { /* Knob 3 -> Center (0..127, bipolar) */
+                    PanCenter_LCD = clamp_val((int)PanCenter_LCD + delta * 2, 0, 127);
+                    char pan_c_popup[12];
+                    int cp = (int)PanCenter_LCD - 64;
+                    if (cp > 0) {
+                        strcpy(pan_c_popup, "R");
+                        char n[8]; int_to_str(n, cp); strcat(pan_c_popup, n);
+                    } else if (cp < 0) {
+                        strcpy(pan_c_popup, "L");
+                        char n[8]; int_to_str(n, -cp); strcat(pan_c_popup, n);
+                    } else {
+                        strcpy(pan_c_popup, "CENTER");
+                    }
+                    trigger_popup(POPUP_SLIDER, "PAN CENTER", pan_c_popup, PanCenter_LCD);
+                    break;
+                }
+                case 5: /* Knob 4 -> Env Mod (0..3) */
+                    PanEnv_LCD = (uint8_t)clamp_val((int)PanEnv_LCD + delta, 0, 3);
+                    trigger_popup(POPUP_SLIDER, "PAN ENV MOD", pan_env_names[PanEnv_LCD % 4], PanEnv_LCD * 42);
                     break;
             }
         }
@@ -3242,6 +3389,126 @@ static void render_ringmod_graphic(unsigned cx, unsigned cy, unsigned w, unsigne
     draw_text(cx + 6, floor_y + 2, "BALANCED MODULATOR [CARRIER & SIDEBANDS]", 1, COL_DIM, COL_BG);
 }
 
+static void render_panner_graphic(unsigned cx, unsigned cy, unsigned w, unsigned h) {
+    if (!ui_band_overlaps(cy, h)) return;
+    draw_fill(cx, cy, w, h, COL_BG);
+    draw_fill(cx, cy, w, 1, COL_BORDER);
+    draw_fill(cx, cy + h - 1, w, 1, COL_BORDER);
+
+    int floor_y = cy + h - 14;
+    int top_y   = cy + 18;
+
+    /* Header */
+    draw_text(cx + 6, cy + 4, "PANNER", 1, COL_AMBER, COL_BG);
+
+    const char *pm_str = pan_mode_names[PanMode_LCD % 16];
+    draw_fill(cx + 48, cy + 3, (unsigned)strlen(pm_str) * 6 + 8, 11, COL_PANEL_HI);
+    draw_text(cx + 52, cy + 4, pm_str, 1, COL_ACCENT, COL_PANEL_HI);
+
+    if (PanMode_LCD > 0) {
+        draw_text(cx + w - 86, cy + 4, "[ON]", 1, COL_GREEN, COL_BG);
+    } else {
+        draw_text(cx + w - 86, cy + 4, "[OFF]", 1, COL_DIM, COL_BG);
+    }
+    char dep_buf[16];
+    strcpy(dep_buf, "DEP:");
+    char dval[8];
+    int_to_str(dval, PanDepth_LCD);
+    strcat(dep_buf, dval);
+    draw_text(cx + w - 46, cy + 4, dep_buf, 1, COL_AMBER, COL_BG);
+
+    /* Stereo Soundstage Visualizer */
+    int left_x  = cx + 24;
+    int right_x = cx + w - 24;
+    int sound_w = right_x - left_x;
+    int mid_x   = left_x + sound_w / 2;
+    int stage_y = cy + 38;
+
+    /* Left / Center / Right soundstage markers */
+    draw_text(left_x - 12, stage_y - 4, "L", 1, COL_ACCENT, COL_BG);
+    draw_text(mid_x - 3, stage_y - 14, "C", 1, COL_DIM, COL_BG);
+    draw_text(right_x + 6, stage_y - 4, "R", 1, COL_ACCENT, COL_BG);
+
+    /* Background soundstage rails */
+    draw_fill(left_x, stage_y, sound_w, 2, COL_PANEL_HI);
+    draw_fill(mid_x - 1, stage_y - 6, 2, 14, COL_BORDER);
+
+    /* Modulated Pan Range Bracket / Span */
+    int ctr_px = left_x + ((int)PanCenter_LCD * sound_w) / 127;
+    int half_span = (((int)PanDepth_LCD * sound_w) / 2) / 127;
+    int span_l = ctr_px - half_span;
+    int span_r = ctr_px + half_span;
+    if (span_l < left_x) span_l = left_x;
+    if (span_r > right_x) span_r = right_x;
+
+    if (PanMode_LCD > 0 && half_span > 2) {
+        draw_fill(span_l, stage_y - 2, span_r - span_l, 6, COL_PANEL);
+        draw_fill(span_l, stage_y - 4, 2, 10, COL_CYAN);
+        draw_fill(span_r - 2, stage_y - 4, 2, 10, COL_CYAN);
+    }
+
+    /* Center cursor dot */
+    draw_fill(ctr_px - 2, stage_y - 3, 5, 8, (PanMode_LCD > 0) ? COL_ACCENT : COL_DIM);
+
+    /* Dynamic Visuals per mode family */
+    if (PanMode_LCD == 0) {
+        draw_text(mid_x - 36, floor_y - 8, "[BYPASS - STEREO CTR]", 1, COL_DIM, COL_BG);
+    } else if (PanMode_LCD == 1) {
+        draw_text(mid_x - 28, floor_y - 8, "STATIC STEREO PIN", 1, COL_AMBER, COL_BG);
+    } else if (PanMode_LCD >= 2 && PanMode_LCD <= 5) {
+        for (int ax = span_l + 4; ax < span_r - 4; ax += 8) {
+            draw_fill(ax, stage_y - 8, 3, 1, COL_AMBER);
+            draw_fill(ax + 1, stage_y - 9, 1, 3, COL_AMBER);
+        }
+        draw_text(mid_x - 32, floor_y - 8, (PanMode_LCD == 2 || PanMode_LCD == 4) ? "DUAL-PATH CROSS" : "DYNAMIC BOUNCE", 1, COL_AMBER, COL_BG);
+    } else if (PanMode_LCD >= 6 && PanMode_LCD <= 10) {
+        int prev_wy = -1;
+        for (int wx = span_l; wx <= span_r; wx++) {
+            float phase = ((float)(wx - span_l) / (float)(span_r - span_l + 1)) * 6.28318f;
+            int wy = stage_y + (int)(sinf(phase) * 7.0f);
+            if (prev_wy >= 0 && abs(wy - prev_wy) > 1) {
+                int y1 = (prev_wy < wy) ? prev_wy : wy;
+                int y2 = (prev_wy > wy) ? prev_wy : wy;
+                draw_fill(wx, y1, 1, y2 - y1 + 1, COL_GREEN);
+            } else {
+                draw_fill(wx, wy, 1, 1, COL_GREEN);
+            }
+            prev_wy = wy;
+        }
+        draw_text(mid_x - 30, floor_y - 8, "LFO OSCILLATION", 1, COL_GREEN, COL_BG);
+    } else if (PanMode_LCD == 11) {
+        draw_fill(span_l, stage_y - 6, 6, 14, COL_ACCENT);
+        draw_fill(span_r - 6, stage_y - 6, 6, 14, COL_ACCENT);
+        draw_text(mid_x - 24, floor_y - 8, "PING-PONG FLIP", 1, COL_ACCENT, COL_BG);
+    } else if (PanMode_LCD == 12) {
+        draw_fill(span_l + 6, stage_y - 5, 3, 3, COL_CYAN);
+        draw_fill(span_l + 16, stage_y + 4, 3, 3, COL_CYAN);
+        draw_fill(span_r - 18, stage_y - 6, 3, 3, COL_CYAN);
+        draw_fill(span_r - 8, stage_y + 3, 3, 3, COL_CYAN);
+        draw_text(mid_x - 28, floor_y - 8, "RAND NOTE SCATTER", 1, COL_CYAN, COL_BG);
+    } else if (PanMode_LCD == 13) {
+        draw_text(span_l, stage_y - 12, "V1,3", 1, COL_AMBER, COL_BG);
+        draw_text(span_r - 20, stage_y - 12, "V2,4", 1, COL_AMBER, COL_BG);
+        draw_text(mid_x - 30, floor_y - 8, "ALT VOICE SPLIT", 1, COL_AMBER, COL_BG);
+    } else if (PanMode_LCD == 14) {
+        draw_text(span_l, stage_y - 12, "LOW", 1, COL_CYAN, COL_BG);
+        draw_text(span_r - 22, stage_y - 12, "HIGH", 1, COL_CYAN, COL_BG);
+        draw_text(mid_x - 30, floor_y - 8, "PITCH KEYTRACK", 1, COL_CYAN, COL_BG);
+    } else if (PanMode_LCD == 15) {
+        draw_text(span_l, stage_y - 12, "<-BEND", 1, COL_ACCENT, COL_BG);
+        draw_text(span_r - 28, stage_y - 12, "BEND->", 1, COL_ACCENT, COL_BG);
+        draw_text(mid_x - 32, floor_y - 8, "PITCH EG / WHEEL", 1, COL_ACCENT, COL_BG);
+    }
+
+    /* Sub-status in footer: Polarity and Env Mod badges */
+    char sub_status[36];
+    strcpy(sub_status, "POL:");
+    strcat(sub_status, pan_pol_names[PanPol_LCD % 3]);
+    strcat(sub_status, "  ENV:");
+    strcat(sub_status, pan_env_names[PanEnv_LCD % 4]);
+    draw_text(cx + 6, floor_y + 2, sub_status, 1, COL_DIM, COL_BG);
+}
+
 static void render_seq_grid(unsigned x, unsigned y, unsigned w, unsigned h) {
     if (!ui_band_overlaps(y, h)) return;
     draw_fill(x, y, w, h, COL_BG);
@@ -3787,7 +4054,7 @@ void bpsynth_ui_render(void (*fill_fn)(unsigned x, unsigned y, unsigned w, unsig
             }
         } else {
             char tab_info[24];
-            int max_tabs = 2;
+            int max_tabs = (engineMode == 0) ? 3 : 2;
             char t1[4], t2[4];
             int_to_str(t1, engine_tab + 1);
             int_to_str(t2, max_tabs);
@@ -3802,6 +4069,10 @@ void bpsynth_ui_render(void (*fill_fn)(unsigned x, unsigned y, unsigned w, unsig
                 const char *mode_badge = (pwm_wav > 0) ? "[MANUAL SHAPE]" : ((pwm_depth > 0) ? "[LFO PWM]" : "[EG FOLLOW]");
                 uint16_t mode_badge_col = (pwm_wav > 0) ? COL_AMBER : ((pwm_depth > 0) ? COL_ACCENT : COL_LAVENDER);
                 draw_text(76, 32, mode_badge, 1, mode_badge_col, COL_BG);
+            } else if (engine_tab == 2 && engineMode == 0) {
+                const char *v_badge = paraphonic_mode ? "[PARAPHONIC]" : "[POLYPHONIC]";
+                uint16_t v_col = paraphonic_mode ? COL_CYAN : COL_GREEN;
+                draw_text(76, 32, v_badge, 1, v_col, COL_BG);
             }
         }
 
@@ -3936,8 +4207,10 @@ void bpsynth_ui_render(void (*fill_fn)(unsigned x, unsigned y, unsigned w, unsig
                         draw_slider(6,   55, 54, 40, "OSC1 T", poly2_off1, -24, 24, false, 0);
                         draw_slider(65,  55, 54, 40, "OSC2 T", poly2_off2, -24, 24, false, 0);
                     } else {
-                        draw_slider(6,   55, 54, 40, "OSC1 T", mono_tune1 + 63, 0, 126, false, 0);
-                        draw_slider(65,  55, 54, 40, "OSC2 T", mono_tune2 + 63, 0, 126, false, 0);
+                        int st1 = (mono_tune1 >= 0) ? ((mono_tune1 * 24 + 31) / 63) : -(((-mono_tune1) * 24 + 31) / 63);
+                        int st2 = (mono_tune2 >= 0) ? ((mono_tune2 * 24 + 31) / 63) : -(((-mono_tune2) * 24 + 31) / 63);
+                        draw_slider(6,   55, 54, 40, "OSC1 T", st1, -24, 24, false, 0);
+                        draw_slider(65,  55, 54, 40, "OSC2 T", st2, -24, 24, false, 0);
                     }
                     draw_slider(124, 55, 54, 40, "SYNC", mono_sync, 0, 1, false, mono_sync ? "ON" : "OFF");
                     draw_slider(183, 55, 54, 40, "SYNC EG", mono_pdp + 63, 0, 126, !mono_sync, !mono_sync ? "OFF" : 0);
@@ -3945,17 +4218,24 @@ void bpsynth_ui_render(void (*fill_fn)(unsigned x, unsigned y, unsigned w, unsig
                     if (classic_playMode == 0) {
                         draw_slider(6,   55, 54, 40, "SUB VOL", sub_vol, 0, 127, false, (sub_vol == 0) ? "OFF" : 0);
                         draw_mode_card(65, 55, 54, 40, "SUB WAVE", sub_wave_names[sub_wave % 2], (sub_vol > 0) ? COL_ACCENT : COL_DIM);
-                        draw_mode_card(124, 55, 54, 40, "SUB OCT", sub_oct_names[sub_oct % 2], (sub_vol > 0) ? COL_CYAN : COL_DIM);
-                        draw_mode_card(183, 55, 54, 40, "VOICE", "POLY (4)", COL_GREEN);
+                        if (paraphonic_mode == 1) {
+                            draw_mode_card(124, 55, 54, 40, "RETRIG", legato ? "LEGATO" : "MULTI", legato ? COL_AMBER : COL_ACCENT);
+                            draw_mode_card(183, 55, 54, 40, "VOICE", "PARA (6)", COL_CYAN);
+                        } else {
+                            draw_mode_card(124, 55, 54, 40, "SUB OCT", sub_oct_names[sub_oct % 2], (sub_vol > 0) ? COL_CYAN : COL_DIM);
+                            draw_mode_card(183, 55, 54, 40, "VOICE", "POLY (4)", COL_GREEN);
+                        }
                     } else {
+                        int st1 = (mono_tune1 >= 0) ? ((mono_tune1 * 24 + 31) / 63) : -(((-mono_tune1) * 24 + 31) / 63);
+                        int st2 = (mono_tune2 >= 0) ? ((mono_tune2 * 24 + 31) / 63) : -(((-mono_tune2) * 24 + 31) / 63);
                         draw_slider(6,   55, 54, 40, "OSC 3", mono_wave3, 0, 4, false, get_wave_name(mono_wave3));
-                        draw_slider(65,  55, 54, 40, "OSC1 T", mono_tune1 + 63, 0, 126, false, 0);
-                        draw_slider(124, 55, 54, 40, "OSC2 T", mono_tune2 + 63, 0, 126, false, 0);
+                        draw_slider(65,  55, 54, 40, "OSC1 T", st1, -24, 24, false, 0);
+                        draw_slider(124, 55, 54, 40, "OSC2 T", st2, -24, 24, false, 0);
                         draw_mode_card(183, 55, 54, 40, "VOICE", "MONO (1)", COL_AMBER);
                     }
                 } else if (engine_tab == 4) { /* 5.MOD / DRIFT */
                     draw_slider(6,   55, 54, 40, "CR-FM", fm_depth, 0, 127, false, (fm_depth == 0) ? "OFF" : 0);
-                    draw_slider(65,  55, 54, 40, "FM EG", fm_env_mod + 64, 0, 127, false, 0);
+                    draw_slider(65,  55, 54, 40, "FM EG", fm_env_mod + 63, 0, 126, false, 0);
                     draw_slider(124, 55, 54, 40, "DRIFT", analog_drift, 0, 127, false, (analog_drift == 0) ? "OFF" : 0);
                     int det = (classic_playMode == 0) ? poly2_detune : mono_detune;
                     draw_slider(183, 55, 54, 40, "DETUNE", det, 0, 127, false, 0);
@@ -3966,7 +4246,9 @@ void bpsynth_ui_render(void (*fill_fn)(unsigned x, unsigned y, unsigned w, unsig
                     draw_slider(6,   55, 54, 40, "WAVE", super_wave, 0, 2, false, get_super_wave_name(super_wave));
                     draw_slider(65,  55, 54, 40, "DETUNE", super_spread, 0, 127, false, 0);
                     draw_slider(124, 55, 54, 40, "GLIDE", portamento, 0, 127, false, 0);
-                    draw_slider(183, 55, 54, 40, "WIDTH", super_stereo_width, 0, 127, false, 0);
+                    int osc_cnt = get_super_osc_count();
+                    const char* osc_str = (osc_cnt == 3) ? "3 OSC" : ((osc_cnt == 4) ? "4 OSC" : "5 OSC");
+                    draw_slider(183, 55, 54, 40, "OSCS", super_stereo_width, 0, 127, false, osc_str);
                 } else if (engine_tab == 1) {
                     bool has_p = false, has_w = false;
                     get_engine_pwm_targets(&has_p, &has_w);
@@ -3977,6 +4259,11 @@ void bpsynth_ui_render(void (*fill_fn)(unsigned x, unsigned y, unsigned w, unsig
                     draw_slider(65,  55, 54, 40, "PW DP", pwm_depth, 0, 127, no_pulse || manual, manual ? "MANUAL" : (eg_follow ? "EG MOD" : 0));
                     draw_slider(124, 55, 54, 40, "PW RAT", pwm_rate, 0, 127, no_pulse || manual || eg_follow, (manual || eg_follow) ? "OFF" : 0);
                     draw_mode_card(183, 55, 54, 40, "PW MODE", manual ? "SHAPE" : (eg_follow ? "EG FOLW" : "PWM LFO"), manual ? COL_AMBER : (eg_follow ? COL_LAVENDER : COL_ACCENT));
+                } else if (engine_tab == 2) {
+                    draw_slider(6,   55, 54, 40, "GLIDE", portamento, 0, 127, false, 0);
+                    draw_mode_card(65,  55, 54, 40, "RETRIG", legato ? "LEGATO" : "MULTI", legato ? COL_AMBER : COL_ACCENT);
+                    draw_slider(124, 55, 54, 40, "---", 0, 0, 0, true, "UNUSED");
+                    draw_mode_card(183, 55, 54, 40, "VOICE", paraphonic_mode ? "PARA (6)" : "POLY (6)", paraphonic_mode ? COL_CYAN : COL_GREEN);
                 }
             } else if (engineMode == 2) { /* 4-OP FM */
                 if (engine_tab == 0) {
@@ -3987,20 +4274,30 @@ void bpsynth_ui_render(void (*fill_fn)(unsigned x, unsigned y, unsigned w, unsig
                 } else if (engine_tab == 1) {
                     draw_slider(6,   55, 54, 40, "RATIO", fm_ratio + 63, 0, 126, false, 0);
                     draw_slider(65,  55, 54, 40, "GLIDE", portamento, 0, 127, false, 0);
-                    draw_slider(124, 55, 54, 40, "---", 0, 0, 0, true, "UNUSED");
-                    draw_slider(183, 55, 54, 40, "---", 0, 0, 0, true, "UNUSED");
+                    draw_mode_card(124, 55, 54, 40, "RETRIG", legato ? "LEGATO" : "MULTI", legato ? COL_AMBER : COL_ACCENT);
+                    draw_mode_card(183, 55, 54, 40, "VOICE", paraphonic_mode ? "PARA (4)" : "POLY (4)", paraphonic_mode ? COL_CYAN : COL_GREEN);
                 }
             }
         }
 
         if (engineMode == 1) {
             if (engine_tab == 3) {
-                draw_text(8, 200, "K1-K3: SUB/VCO3   K4: SWITCH POLY/MONO", 1, COL_ACCENT, COL_BG);
+                draw_text(8, 200, "K1-K3: SUB/RETRIG   K4: VOICE (POLY/PARA/MONO)", 1, COL_ACCENT, COL_BG);
             } else {
                 draw_text(8, 200, "SELECT: ENGINE TYPE   ALGORITHM: TABS", 1, COL_DIM, COL_BG);
             }
-        } else {
-            draw_text(8, 200, "SELECT: ENGINE TYPE   ALGORITHM: TABS", 1, COL_DIM, COL_BG);
+        } else if (engineMode == 0) {
+            if (engine_tab == 2) {
+                draw_text(8, 200, "K1: GLIDE  K2: RETRIG   K4: VOICE (POLY/PARA)", 1, COL_ACCENT, COL_BG);
+            } else {
+                draw_text(8, 200, "SELECT: ENGINE TYPE   ALGORITHM: TABS", 1, COL_DIM, COL_BG);
+            }
+        } else if (engineMode == 2) {
+            if (engine_tab == 1) {
+                draw_text(8, 200, "K1: RATIO  K2: GLIDE  K3: RETRIG  K4: VOICE", 1, COL_ACCENT, COL_BG);
+            } else {
+                draw_text(8, 200, "SELECT: ENGINE TYPE   ALGORITHM: TABS", 1, COL_DIM, COL_BG);
+            }
         }
         draw_text(8, 215, "TAP [EDIT] TO FLIP TABS   [HOME]: EXIT", 1, COL_DIM, COL_BG);
     }
@@ -4032,10 +4329,11 @@ void bpsynth_ui_render(void (*fill_fn)(unsigned x, unsigned y, unsigned w, unsig
             draw_text(18, 54, type_badge, 1, COL_AMBER, COL_BG);
 
             /* Routing & Link Status Badge */
-            char rt_badge[24];
+            char rt_badge[32];
             strcpy(rt_badge, flt_routings[flt_routing]);
-            strcat(rt_badge, flt_link ? " [LINK]" : "");
-            draw_text(150, 54, rt_badge, 1, COL_ACCENT, COL_BG);
+            if (flt_link) strcat(rt_badge, " [LINK]");
+            if (paraphonic_mode) strcat(rt_badge, " [PARA]");
+            draw_text(130, 54, rt_badge, 1, COL_ACCENT, COL_BG);
 
             /* Sliders */
             draw_slider(6,   135, 54, 40, "CUTOFF", flt_cutoff, 0, 127, false, 0);
@@ -4125,7 +4423,8 @@ void bpsynth_ui_render(void (*fill_fn)(unsigned x, unsigned y, unsigned w, unsig
             draw_text(8, 200, "SELECT: TRACK ON/OFF   ALGO: TABS (1-5)", 1, COL_DIM, COL_BG);
             draw_text(8, 215, "K1:TRACK  K2:DEPTH  K3:CURVE (-64..+64)  K4:CUTOFF", 1, COL_DIM, COL_BG);
         } else if (filter_tab == 4) {
-            render_adsr_graphic(12, 50, 216, 75, "EG Depth:", flt_atk, flt_dec, flt_sus, flt_rel, flt_eg_depth, 0);
+            const char* eg_title = paraphonic_mode ? (legato ? "EG (PARA LEG):" : "EG (PARA RET):") : "EG Depth:";
+            render_adsr_graphic(12, 50, 216, 75, eg_title, flt_atk, flt_dec, flt_sus, flt_rel, flt_eg_depth, 0);
 
             /* Sliders */
             draw_slider(6,   135, 54, 40, "ATTACK",  flt_atk, 0, 127, false, 0);
@@ -4158,12 +4457,13 @@ void bpsynth_ui_render(void (*fill_fn)(unsigned x, unsigned y, unsigned w, unsig
 
         if (env_tab == 0) {
             /* AMP EG Hero */
-            char vel_badge[24];
-            strcpy(vel_badge, "[");
+            char vel_badge[32];
+            strcpy(vel_badge, "[V:");
             char vnum[8];
             int_to_str(vnum, amp_velocity);
             strcat(vel_badge, vnum);
-            strcat(vel_badge, "]");
+            strcat(vel_badge, "] ");
+            strcat(vel_badge, legato ? "[LEGATO]" : "[RETRIG]");
             render_adsr_graphic(12, 50, 216, 75, "Velocity:", amp_atk, amp_dec, amp_sus, amp_rel, 63, vel_badge);
 
             /* Sliders */
@@ -4176,7 +4476,8 @@ void bpsynth_ui_render(void (*fill_fn)(unsigned x, unsigned y, unsigned w, unsig
             draw_text(8, 215, "K1:ATTACK  K2:DECAY  K3:SUSTAIN  K4:RELEASE", 1, COL_DIM, COL_BG);
         } else if (env_tab == 1) {
             /* FILTER EG Hero (with Inversion) */
-            render_adsr_graphic(12, 50, 216, 75, "EG Depth:", flt_atk, flt_dec, flt_sus, flt_rel, flt_eg_depth, 0);
+            const char* feg_title = paraphonic_mode ? (legato ? "EG (PARA LEG):" : "EG (PARA RET):") : "EG Depth:";
+            render_adsr_graphic(12, 50, 216, 75, feg_title, flt_atk, flt_dec, flt_sus, flt_rel, flt_eg_depth, 0);
 
             /* Sliders */
             draw_slider(6,   135, 54, 40, "ATTACK",  flt_atk, 0, 127, false, 0);
@@ -4302,25 +4603,25 @@ void bpsynth_ui_render(void (*fill_fn)(unsigned x, unsigned y, unsigned w, unsig
     }
 
     if (current_page == BPSYNTH_PAGE_FX) {
-        /* Tab Bar: 5 Tabs (1.DLY, 2.REV, 3.CHO, 4.PHS, 5.RNG) */
+        /* Tab Bar: 6 Tabs (1.DLY, 2.REV, 3.CHO, 4.PHS, 5.RNG, 6.PAN) */
         draw_fill(10, 28, 220, 16, COL_PANEL);
         draw_fill(10, 44, 220, 1, COL_BORDER);
 
-        const char *fxtabs[] = {"1.DLY", "2.REV", "3.CHO", "4.PHS", "5.RNG"};
-        uint8_t fx_switches[] = {DelaySw_LCD, ReverbSw_LCD, ChorusSw_LCD, PhaserSw_LCD, RingModSw_LCD};
+        const char *fxtabs[] = {"1.DLY", "2.REV", "3.CHO", "4.PHS", "5.RNG", "6.PAN"};
+        uint8_t fx_switches[] = {DelaySw_LCD, ReverbSw_LCD, ChorusSw_LCD, PhaserSw_LCD, RingModSw_LCD, (PanMode_LCD > 0) ? 1 : 0};
 
-        for (int t = 0; t < 5; t++) {
-            unsigned tx = 12 + t * 44;
+        for (int t = 0; t < 6; t++) {
+            unsigned tx = 11 + t * 36;
             bool active = (fx_tab == t);
             if (active) {
-                draw_fill(tx, 30, 42, 14, COL_ACCENT);
-                draw_text(tx + 4, 33, fxtabs[t], 1, COL_BG, COL_ACCENT);
+                draw_fill(tx, 30, 35, 14, COL_ACCENT);
+                draw_text(tx + 2, 33, fxtabs[t], 1, COL_BG, COL_ACCENT);
             } else {
-                draw_text(tx + 4, 33, fxtabs[t], 1, COL_DIM, COL_PANEL);
+                draw_text(tx + 2, 33, fxtabs[t], 1, COL_DIM, COL_PANEL);
             }
             /* Active ON indicator dot */
             if (fx_switches[t]) {
-                draw_fill(tx + 36, 33, 3, 3, active ? COL_BG : COL_GREEN);
+                draw_fill(tx + 31, 31, 3, 2, active ? COL_BG : COL_GREEN);
             }
         }
 
@@ -4386,6 +4687,29 @@ void bpsynth_ui_render(void (*fill_fn)(unsigned x, unsigned y, unsigned w, unsig
             draw_slider(183, 135, 54, 40, "KEY TRK", RingModTrk_LCD, 0, 1, false, RingModTrk_LCD ? "ON" : "OFF");
             draw_text(8, 200, "SELECT: ON/OFF    ALGO: WET MIX (0-127)", 1, COL_DIM, COL_BG);
             draw_text(8, 215, "K1:FREQ K2:P-EG K3:LFO K4:KEY TRK", 1, COL_DIM, COL_BG);
+        } else if (fx_tab == 5) {
+            render_panner_graphic(12, 50, 216, 75);
+            draw_slider(6,   135, 54, 40, "MODE",   PanMode_LCD, 0, 15, false, pan_mode_names[PanMode_LCD % 16]);
+            draw_slider(65,  135, 54, 40, "RATE",   PanRate_LCD, 0, 127, false, 0);
+            char pan_ctr_tag[12];
+            int cval = (int)PanCenter_LCD - 64;
+            if (cval > 0) {
+                strcpy(pan_ctr_tag, "R");
+                char num[8];
+                int_to_str(num, cval);
+                strcat(pan_ctr_tag, num);
+            } else if (cval < 0) {
+                strcpy(pan_ctr_tag, "L");
+                char num[8];
+                int_to_str(num, -cval);
+                strcat(pan_ctr_tag, num);
+            } else {
+                strcpy(pan_ctr_tag, "CTR");
+            }
+            draw_slider(124, 135, 54, 40, "CENTER",  PanCenter_LCD, 0, 127, false, pan_ctr_tag);
+            draw_slider(183, 135, 54, 40, "ENV MOD", PanEnv_LCD, 0, 3, false, pan_env_names[PanEnv_LCD % 4]);
+            draw_text(8, 200, "SELECT: ON/POL (NORM/INV/ALT)   ALGO: DEPTH", 1, COL_DIM, COL_BG);
+            draw_text(8, 215, "K1:MODE  K2:RATE  K3:CENTER  K4:ENV MOD", 1, COL_DIM, COL_BG);
         }
 
         draw_text(8, 230, "TAP [FX] TO FLIP TABS   [HOME]: EXIT", 1, COL_ACCENT, COL_BG);

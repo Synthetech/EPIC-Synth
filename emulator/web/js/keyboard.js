@@ -43,6 +43,47 @@ class VirtualKeybed {
         };
 
         this.noteNames = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'];
+
+        // Arpeggiator & Sequencer visual tracking state
+        this.externalNotes = new Set();
+        this.latchedArpNotes = [];
+        this.currentArpNote = null;
+        this.currentSeqNote = null;
+        this.currentSeqStep = -1;
+        this.lastTriggeredNote = null;
+        this._arpSeqRaf = null;
+
+        // Sequencer tracking state
+        this.seqRunning = false;
+        this.seqVirtualStep = 0;
+        this.seqDir = 1;
+        this.lastSeqTime = 0;
+
+        // Trance Gater tracking state
+        this.currentGaterStep = -1;
+        this.gaterRunning = false;
+        this.gaterVirtualStep = 0;
+        this.lastGaterTime = 0;
+
+        // Arpeggiator tracking state
+        this.arpRunning = false;
+        this.arpStepIdx = 0;
+        this.arpDirectionUp = true;
+        this.arpCycleCount = 0;
+        this.lastArpTime = 0;
+
+        // Scale LUT matching firmware/WASM arp.c
+        this.scaleLut = [
+            [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11], // 0: OFF
+            [0, 0, 2, 2, 4, 5, 5, 7, 7, 9, 9, 11],  // 1: MAJ
+            [0, 0, 2, 3, 3, 5, 5, 7, 8, 8, 10, 10], // 2: MIN
+            [0, 0, 2, 3, 3, 5, 5, 7, 7, 9, 10, 10], // 3: DOR
+            [0, 0, 2, 2, 4, 4, 6, 7, 7, 9, 9, 11],  // 4: LYD
+            [0, 0, 2, 2, 4, 5, 5, 7, 7, 9, 10, 10], // 5: MIX
+            [0, 0, 2, 3, 3, 5, 5, 7, 8, 8, 10, 11], // 6: HAR
+            [0, 0, 3, 3, 5, 5, 7, 7, 10, 10, 10, 10], // 7: PEN
+            [0, 0, 3, 3, 5, 6, 7, 7, 10, 10, 10, 10]  // 8: BLU
+        ];
     }
 
     init() {
@@ -53,6 +94,7 @@ class VirtualKeybed {
         this.attachWheelEvents();
         this.attachHardwareSync();
         this.attachPanicControls();
+        this.startArpSeqVisualizer();
     }
 
     getBaseMidiNote() {
@@ -149,11 +191,24 @@ class VirtualKeybed {
             const keyEl = container.querySelector(`.piano-key[data-note="${note}"]`);
             if (keyEl) keyEl.classList.add('active');
         });
+        this.externalNotes.forEach(note => {
+            const keyEl = container.querySelector(`.piano-key[data-note="${note}"]`);
+            if (keyEl) keyEl.classList.add('active');
+        });
+        if (this.currentArpNote !== null) {
+            const keyEl = container.querySelector(`.piano-key[data-note="${this.currentArpNote}"]`);
+            if (keyEl) keyEl.classList.add('arp-active', 'active');
+        }
+        if (this.currentSeqNote !== null) {
+            const keyEl = container.querySelector(`.piano-key[data-note="${this.currentSeqNote}"]`);
+            if (keyEl) keyEl.classList.add('seq-active', 'active');
+        }
     }
 
     noteOn(midiNote) {
         if (this.activeNotes.has(midiNote)) return;
         this.activeNotes.add(midiNote);
+        this.lastTriggeredNote = midiNote;
 
         if (window.stepSequencer && window.stepSequencer.isStepRecActive) {
             window.stepSequencer.handleRecordNote(midiNote);
@@ -168,6 +223,18 @@ class VirtualKeybed {
         if (keyEl) {
             keyEl.classList.add('active');
         }
+
+        // Immediately align sequencer on cold-start in KEY mode
+        if (window.stepSequencer && (window.stepSequencer.playMode === 1 || window.stepSequencer.playMode === 2) && !this.seqRunning) {
+            this.seqRunning = true;
+            this.triggerSeqStep(true);
+            this.lastSeqTime = performance.now();
+        }
+        if (window.tranceGater && window.tranceGater.isEnabled === 1) {
+            this.gaterVirtualStep = 0;
+            this.lastGaterTime = performance.now();
+            this.setGaterActiveStep(0);
+        }
     }
 
     noteOff(midiNote) {
@@ -178,10 +245,18 @@ class VirtualKeybed {
             window.synthMidi.sendNoteOff(midiNote);
         }
 
-        // Visual feedback
+        // Visual feedback (keep lit if external note or arp/seq is currently playing it)
         const keyEl = document.querySelector(`.piano-key[data-note="${midiNote}"]`);
-        if (keyEl) {
+        if (keyEl && !this.externalNotes.has(midiNote) && this.currentArpNote !== midiNote && this.currentSeqNote !== midiNote) {
             keyEl.classList.remove('active');
+        }
+
+        // In KEY mode, stop immediately when all keys released
+        if (window.stepSequencer && window.stepSequencer.playMode === 1) {
+            if (this.getAllHeldNotes().length === 0) {
+                this.seqRunning = false;
+                this.clearSeqHighlight();
+            }
         }
     }
 
@@ -425,12 +500,15 @@ class VirtualKeybed {
 
             // Map 0..1 to 0..16383 (center 8192)
             const bendVal = Math.round(norm * 16383);
-            const lsb = bendVal & 0x7F;
-            const msb = (bendVal >> 7) & 0x7F;
-            if (window.synthMidi && typeof window.synthMidi.sendPitchBend === 'function') {
-                window.synthMidi.sendPitchBend(lsb, msb);
-            } else if (window.synthMidi && window.synthMidi.activeOutput) {
-                window.synthMidi.activeOutput.send([0xE0, lsb, msb]);
+            if (this._lastPitchBendVal !== bendVal) {
+                this._lastPitchBendVal = bendVal;
+                const lsb = bendVal & 0x7F;
+                const msb = (bendVal >> 7) & 0x7F;
+                if (window.synthMidi && typeof window.synthMidi.sendPitchBend === 'function') {
+                    window.synthMidi.sendPitchBend(lsb, msb);
+                } else if (window.synthMidi && window.synthMidi.activeOutput) {
+                    window.synthMidi.activeOutput.send([0xE0, lsb, msb]);
+                }
             }
         };
 
@@ -439,8 +517,13 @@ class VirtualKeybed {
             let isDragging = false;
             let startY = 0;
             let startNorm = 0.5;
+            let springAnimId = null;
 
             pitchTrack.addEventListener('pointerdown', (e) => {
+                if (springAnimId) {
+                    cancelAnimationFrame(springAnimId);
+                    springAnimId = null;
+                }
                 isDragging = true;
                 startY = e.clientY;
                 startNorm = curPitchNorm;
@@ -462,14 +545,28 @@ class VirtualKeybed {
                 if (isDragging) {
                     isDragging = false;
                     try { pitchTrack.releasePointerCapture(e.pointerId); } catch(err){}
-                    const springEasing = '0.28s cubic-bezier(0.175, 0.885, 0.32, 1.275)';
-                    pitchWheel.style.transition = `top ${springEasing}`;
-                    if (pitchRoller) pitchRoller.style.transition = `background-position ${springEasing}`;
-                    renderPitch(0.5);
-                    setTimeout(() => {
-                        pitchWheel.style.transition = 'none';
-                        if (pitchRoller) pitchRoller.style.transition = 'none';
-                    }, 290);
+                    
+                    // Smooth 180ms cubic spring-back animation returning to center
+                    if (springAnimId) cancelAnimationFrame(springAnimId);
+                    const releaseStartNorm = curPitchNorm;
+                    const startTime = performance.now();
+                    const duration = 180;
+
+                    const step = (now) => {
+                        const elapsed = now - startTime;
+                        const t = Math.min(1, elapsed / duration);
+                        const ease = 1 - Math.pow(1 - t, 3);
+                        const nextNorm = releaseStartNorm + (0.5 - releaseStartNorm) * ease;
+                        renderPitch(nextNorm);
+
+                        if (t < 1) {
+                            springAnimId = requestAnimationFrame(step);
+                        } else {
+                            renderPitch(0.5);
+                            springAnimId = null;
+                        }
+                    };
+                    springAnimId = requestAnimationFrame(step);
                 }
             };
 
@@ -555,12 +652,36 @@ class VirtualKeybed {
     attachHardwareSync() {
         // If hardware plays notes, highlight keys
         window.synthMidi.registerNoteListener((event) => {
-            const keyEl = document.querySelector(`.piano-key[data-note="${event.note}"]`);
-            if (keyEl) {
-                if (event.type === 'noteon') {
+            const note = event.note;
+            const keyEl = document.querySelector(`.piano-key[data-note="${note}"]`);
+            if (event.type === 'noteon' && event.velocity > 0) {
+                this.externalNotes.add(note);
+                this.lastTriggeredNote = note;
+                if (keyEl) {
                     keyEl.classList.add('active');
-                } else if (event.type === 'noteoff') {
+                }
+                // Immediately align sequencer on cold-start in KEY mode
+                if (window.stepSequencer && (window.stepSequencer.playMode === 1 || window.stepSequencer.playMode === 2) && !this.seqRunning) {
+                    this.seqRunning = true;
+                    this.triggerSeqStep(true);
+                    this.lastSeqTime = performance.now();
+                }
+                if (window.tranceGater && window.tranceGater.isEnabled === 1) {
+                    this.gaterVirtualStep = 0;
+                    this.lastGaterTime = performance.now();
+                    this.setGaterActiveStep(0);
+                }
+            } else if (event.type === 'noteoff' || (event.type === 'noteon' && event.velocity === 0)) {
+                this.externalNotes.delete(note);
+                if (keyEl && !this.activeNotes.has(note) && this.currentArpNote !== note && this.currentSeqNote !== note) {
                     keyEl.classList.remove('active');
+                }
+                // In KEY mode, stop immediately when all keys released
+                if (window.stepSequencer && window.stepSequencer.playMode === 1) {
+                    if (this.getAllHeldNotes().length === 0) {
+                        this.seqRunning = false;
+                        this.clearSeqHighlight();
+                    }
                 }
             }
         });
@@ -585,7 +706,10 @@ class VirtualKeybed {
     allNotesOff() {
         this.heldPhysicalKeys.clear();
         this.activePointers.clear();
+        this.externalNotes.clear();
+        this.lastTriggeredNote = null;
         this.isMouseDown = false;
+        this.resetArpSeqVisualizer();
         if (window.synthMidi && typeof window.synthMidi.stopAllNotes === 'function') {
             window.synthMidi.stopAllNotes();
         } else {
@@ -593,8 +717,508 @@ class VirtualKeybed {
                 if (window.synthMidi) window.synthMidi.sendNoteOff(note);
             });
             this.activeNotes.clear();
-            document.querySelectorAll('.piano-key.active').forEach(el => el.classList.remove('active'));
+            document.querySelectorAll('.piano-key.active, .piano-key.arp-active, .piano-key.seq-active').forEach(el => {
+                el.classList.remove('active', 'arp-active', 'seq-active');
+            });
         }
+    }
+
+    getAllHeldNotes() {
+        const set = new Set([...this.activeNotes, ...this.externalNotes]);
+        return Array.from(set).sort((a, b) => a - b);
+    }
+
+    getLastHeldNote() {
+        const held = this.getAllHeldNotes();
+        if (held.length > 0) {
+            return (this.lastTriggeredNote && held.includes(this.lastTriggeredNote))
+                ? this.lastTriggeredNote
+                : held[held.length - 1];
+        }
+        return this.lastTriggeredNote || 60;
+    }
+
+    setArpActiveNote(note) {
+        if (this.currentArpNote === note) return;
+        this.clearArpHighlight();
+        this.currentArpNote = note;
+        if (note !== null) {
+            const keyEl = document.querySelector(`.piano-key[data-note="${note}"]`);
+            if (keyEl) {
+                keyEl.classList.add('arp-active', 'active');
+            }
+        }
+    }
+
+    clearArpHighlight() {
+        if (this.currentArpNote !== null) {
+            const keyEl = document.querySelector(`.piano-key[data-note="${this.currentArpNote}"]`);
+            if (keyEl) {
+                keyEl.classList.remove('arp-active');
+                if (!this.activeNotes.has(this.currentArpNote) && !this.externalNotes.has(this.currentArpNote)) {
+                    keyEl.classList.remove('active');
+                }
+            }
+            this.currentArpNote = null;
+        }
+    }
+
+    clearSeqNoteHighlight() {
+        if (this.currentSeqNote !== null) {
+            const keyEl = document.querySelector(`.piano-key[data-note="${this.currentSeqNote}"]`);
+            if (keyEl) {
+                keyEl.classList.remove('seq-active');
+                if (!this.activeNotes.has(this.currentSeqNote) && !this.externalNotes.has(this.currentSeqNote)) {
+                    keyEl.classList.remove('active');
+                }
+            }
+            this.currentSeqNote = null;
+        }
+    }
+
+    clearSeqStepHighlight() {
+        if (this.currentSeqStep !== -1) {
+            document.querySelectorAll('.seq-step-card.playing-step').forEach(c => c.classList.remove('playing-step'));
+            this.currentSeqStep = -1;
+        }
+    }
+
+    clearSeqHighlight() {
+        this.clearSeqNoteHighlight();
+        this.clearSeqStepHighlight();
+    }
+
+    setSeqActiveNote(note, stepIdx) {
+        if (this.currentSeqNote !== note) {
+            this.clearSeqNoteHighlight();
+            this.currentSeqNote = note;
+            if (note !== null) {
+                const keyEl = document.querySelector(`.piano-key[data-note="${note}"]`);
+                if (keyEl) {
+                    keyEl.classList.add('seq-active', 'active');
+                }
+            }
+        }
+        if (this.currentSeqStep !== stepIdx) {
+            this.clearSeqStepHighlight();
+            this.currentSeqStep = stepIdx;
+            if (stepIdx !== -1) {
+                const curCard = document.querySelector(`.seq-step-card[data-step="${stepIdx}"]`);
+                if (curCard) curCard.classList.add('playing-step');
+            }
+        }
+    }
+
+    setGaterActiveStep(stepIdx) {
+        if (this.currentGaterStep !== stepIdx) {
+            this.clearGaterHighlight();
+            this.currentGaterStep = stepIdx;
+            if (stepIdx !== -1) {
+                const curCol = document.querySelector(`.gater-step-col[data-step="${stepIdx}"]`);
+                if (curCol) curCol.classList.add('playing-step');
+            }
+        }
+    }
+
+    clearGaterHighlight() {
+        if (this.currentGaterStep !== -1) {
+            document.querySelectorAll('.gater-step-col.playing-step').forEach(c => c.classList.remove('playing-step'));
+            this.currentGaterStep = -1;
+        }
+    }
+
+    resetArpSeqVisualizer() {
+        this.clearArpHighlight();
+        this.clearSeqHighlight();
+        this.clearGaterHighlight();
+        this.seqRunning = false;
+        this.seqVirtualStep = 0;
+        this.seqDir = 1;
+        this.gaterRunning = false;
+        this.gaterVirtualStep = 0;
+        this.arpRunning = false;
+        this.arpStepIdx = 0;
+        this.arpDirectionUp = true;
+        this.arpCycleCount = 0;
+        this.latchedArpNotes = [];
+        this.activeNotes.clear();
+        this.externalNotes.clear();
+        document.querySelectorAll('.piano-key.active, .piano-key.arp-active, .piano-key.seq-active').forEach(el => {
+            el.classList.remove('active', 'arp-active', 'seq-active');
+        });
+        document.querySelectorAll('.seq-step-card.playing-step').forEach(card => {
+            card.classList.remove('playing-step');
+        });
+        document.querySelectorAll('.gater-step-col.playing-step').forEach(col => {
+            col.classList.remove('playing-step');
+        });
+    }
+
+    triggerSeqStep(isFirstStep = false) {
+        const seq = window.stepSequencer;
+        if (!seq || seq.playMode === 0) {
+            this.clearSeqHighlight();
+            this.seqRunning = false;
+            return;
+        }
+
+        const pool = (typeof seq.getActiveStepPool === 'function')
+            ? seq.getActiveStepPool()
+            : [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15];
+
+        const range = (seq.stepRange >= 1 && seq.stepRange <= 32) ? seq.stepRange : 16;
+        const currentRange = Math.max(1, Math.min(pool.length, range));
+        const loopMode = (seq.loopMode !== undefined) ? (seq.loopMode & 3) : 0;
+
+        if (isFirstStep) {
+            if (loopMode === 1) { // Rev: starts at currentRange - 1
+                this.seqVirtualStep = currentRange - 1;
+            } else { // Fwd, Bnce, Brwn: start at step 0
+                this.seqVirtualStep = 0;
+            }
+            this.seqDir = 1;
+        } else {
+            if (loopMode === 0) { // Fwd
+                this.seqVirtualStep = (this.seqVirtualStep + 1) % currentRange;
+            } else if (loopMode === 1) { // Rev
+                this.seqVirtualStep = (this.seqVirtualStep <= 0) ? (currentRange - 1) : (this.seqVirtualStep - 1);
+            } else if (loopMode === 2) { // Bnce
+                if (currentRange <= 1) {
+                    this.seqVirtualStep = 0;
+                } else if (this.seqDir === 1) {
+                    const next = this.seqVirtualStep + 1;
+                    if (next >= currentRange) {
+                        this.seqDir = -1;
+                        this.seqVirtualStep = (currentRange >= 2) ? (currentRange - 2) : 0;
+                    } else {
+                        this.seqVirtualStep = next;
+                    }
+                } else {
+                    const next = this.seqVirtualStep - 1;
+                    if (next < 0) {
+                        this.seqDir = 1;
+                        this.seqVirtualStep = (currentRange >= 2) ? 1 : 0;
+                    } else {
+                        this.seqVirtualStep = next;
+                    }
+                }
+            } else if (loopMode === 3) { // Brwn (Brownian Walk: 50% Fwd, 25% Back, 25% Repeat)
+                const r = Math.random();
+                let delta = 0;
+                if (r < 0.5) {
+                    delta = 1;
+                } else if (r < 0.75) {
+                    delta = -1;
+                } else {
+                    delta = 0;
+                }
+                let next = this.seqVirtualStep + delta;
+                if (next >= currentRange) {
+                    next = (currentRange >= 2) ? (currentRange - 2) : 0;
+                } else if (next < 0) {
+                    next = (currentRange >= 2) ? 1 : 0;
+                }
+                this.seqVirtualStep = next;
+            }
+        }
+
+        if (this.seqVirtualStep >= currentRange) {
+            this.seqVirtualStep = 0;
+        }
+
+        const realStep = pool[this.seqVirtualStep % pool.length];
+        const rawNote = (seq.notes && seq.notes[realStep] !== undefined) ? seq.notes[realStep] : 0;
+
+        if (rawNote > 0) {
+            let finalNote = rawNote;
+            if (seq.playMode === 1) {
+                // KEY mode: Transpose relative to C4 (60)
+                const rootHeld = this.getLastHeldNote() || 60;
+                finalNote = rawNote + (rootHeld - 60);
+                finalNote = Math.max(1, Math.min(127, finalNote));
+            }
+            this.setSeqActiveNote(finalNote, realStep);
+        } else {
+            // REST step
+            this.setSeqActiveNote(null, realStep);
+        }
+    }
+
+    triggerArpStep(isFirstStep = false) {
+        const arpSwitch = document.getElementById('arp-switch');
+        if (!arpSwitch || !arpSwitch.checked) {
+            this.clearArpHighlight();
+            this.arpRunning = false;
+            return;
+        }
+
+        const heldNotes = this.getAllHeldNotes();
+        const arpHold = document.getElementById('arp-hold-switch')?.checked;
+
+        if (heldNotes.length > 0) {
+            this.latchedArpNotes = [...heldNotes];
+        } else if (!arpHold) {
+            this.latchedArpNotes = [];
+        }
+
+        const activePool = this.latchedArpNotes;
+        if (activePool.length === 0) {
+            this.clearArpHighlight();
+            this.arpRunning = false;
+            this.arpStepIdx = 0;
+            return;
+        }
+
+        const arpMode = parseInt(document.getElementById('arp-mode-select')?.value || '0', 10);
+        const isOctPlus = document.getElementById('arp-octplus-switch')?.checked;
+        const isWalkMode = (arpMode >= 6 && arpMode <= 8);
+
+        let notesToPlay = [...activePool];
+
+        // Walk modes
+        if (isWalkMode) {
+            const minNote = activePool[0];
+            let maxNote = activePool[activePool.length - 1];
+            if (activePool.length === 1) maxNote = minNote + 12;
+            if (isOctPlus) maxNote += 12;
+            maxNote = Math.min(127, maxNote);
+
+            const walk = [];
+            const sc = (window.stepSequencer && window.stepSequencer.scaleIdx <= 8) ? window.stepSequencer.scaleIdx : 0;
+            const root = minNote % 12;
+            for (let n = minNote; n <= maxNote && walk.length < 64; n++) {
+                const rel = ((n % 12) - root + 12) % 12;
+                if (sc === 0 || this.scaleLut[sc][rel] === rel) {
+                    walk.push(n);
+                }
+            }
+            if (walk.length > 0) notesToPlay = walk;
+        }
+
+        const totalSteps = notesToPlay.length;
+        if (totalSteps === 0) return;
+
+        if (isFirstStep) {
+            if (arpMode === 1 || arpMode === 4 || arpMode === 7) { // DOWN modes
+                this.arpStepIdx = totalSteps - 1;
+            } else {
+                this.arpStepIdx = 0;
+            }
+            this.arpDirectionUp = true;
+            this.arpCycleCount = 0;
+        } else {
+            // Advance step based on direction
+            if (arpMode === 0 || arpMode === 3 || arpMode === 6) { // UP
+                this.arpStepIdx++;
+                if (this.arpStepIdx >= totalSteps) {
+                    this.arpStepIdx = 0;
+                    this.arpCycleCount++;
+                }
+            } else if (arpMode === 1 || arpMode === 4 || arpMode === 7) { // DOWN
+                if (this.arpStepIdx <= 0) {
+                    this.arpStepIdx = totalSteps - 1;
+                    this.arpCycleCount++;
+                } else {
+                    this.arpStepIdx--;
+                }
+            } else { // BOUNCE
+                if (totalSteps <= 1) {
+                    this.arpStepIdx = 0;
+                    this.arpCycleCount++;
+                } else if (this.arpDirectionUp) {
+                    this.arpStepIdx++;
+                    if (this.arpStepIdx >= totalSteps - 1) {
+                        this.arpStepIdx = totalSteps - 1;
+                        this.arpDirectionUp = false;
+                        this.arpCycleCount++;
+                    }
+                } else {
+                    if (this.arpStepIdx <= 0) {
+                        this.arpStepIdx = 1;
+                        this.arpDirectionUp = true;
+                    } else {
+                        this.arpStepIdx--;
+                    }
+                }
+            }
+        }
+
+        if (this.arpStepIdx >= totalSteps) this.arpStepIdx = 0;
+
+        let baseNote = notesToPlay[this.arpStepIdx];
+        let soundNote = baseNote;
+
+        if (!isWalkMode && isOctPlus && (this.arpCycleCount % 2 === 1)) {
+            soundNote = Math.min(127, baseNote + 12);
+        }
+
+        this.setArpActiveNote(soundNote);
+    }
+
+    startArpSeqVisualizer() {
+        if (this._arpSeqRaf) cancelAnimationFrame(this._arpSeqRaf);
+
+        const noteSizeBeats = [4.0, 2.0, 1.0, 0.5, 0.25, 0.125];
+
+        const tick = (now) => {
+            this._arpSeqRaf = requestAnimationFrame(tick);
+
+            // 1. ARPEGGIATOR REAL-TIME KEYBED LIGHTING
+            const arpSwitch = document.getElementById('arp-switch');
+            const isArpOn = arpSwitch ? arpSwitch.checked : false;
+
+            if (!isArpOn) {
+                if (this.arpRunning || this.currentArpNote !== null) {
+                    this.clearArpHighlight();
+                    this.arpRunning = false;
+                    this.arpStepIdx = 0;
+                    this.arpCycleCount = 0;
+                    this.arpDirectionUp = true;
+                }
+            } else {
+                const heldNotes = this.getAllHeldNotes();
+                const arpHold = document.getElementById('arp-hold-switch')?.checked;
+
+                if (heldNotes.length === 0 && !arpHold && this.latchedArpNotes.length === 0) {
+                    if (this.arpRunning || this.currentArpNote !== null) {
+                        this.clearArpHighlight();
+                        this.arpRunning = false;
+                        this.arpStepIdx = 0;
+                        this.arpCycleCount = 0;
+                    }
+                } else {
+                    const bpm = (window.stepSequencer && typeof window.stepSequencer.getBpm === 'function') 
+                        ? window.stepSequencer.getBpm() 
+                        : 120;
+                    const nsz = parseInt(document.getElementById('arp-notesize-select')?.value || '3', 10);
+                    const divBeat = noteSizeBeats[Math.min(5, Math.max(0, nsz))] || 0.5;
+                    const stepMs = Math.max(30, (60000 / bpm) * divBeat);
+
+                    if (!this.arpRunning) {
+                        this.arpRunning = true;
+                        this.triggerArpStep(true);
+                        this.lastArpTime = now;
+                    } else {
+                        const elapsed = now - this.lastArpTime;
+                        if (elapsed >= stepMs) {
+                            const steps = Math.floor(elapsed / stepMs);
+                            this.lastArpTime += steps * stepMs;
+                            if (now - this.lastArpTime > stepMs * 2) {
+                                this.lastArpTime = now;
+                            }
+                            this.triggerArpStep(false);
+                        }
+                    }
+                }
+            }
+
+            // 2. SEQUENCER REAL-TIME KEYBED & STEP LIGHTING
+            const seq = window.stepSequencer;
+            const seqPlayMode = seq ? seq.playMode : 0; // 0=OFF, 1=KEY, 2=HOLD, 3=FREE
+
+            if (!seq || seqPlayMode === 0) {
+                if (this.seqRunning || this.currentSeqNote !== null || this.currentSeqStep !== -1) {
+                    this.clearSeqHighlight();
+                    this.seqRunning = false;
+                    this.seqVirtualStep = 0;
+                }
+            } else if (seqPlayMode === 2 || seqPlayMode === 3) { // 2=HOLD, 3=FREE mode
+                const bpm = (typeof seq.getBpm === 'function') ? seq.getBpm() : 120;
+                const nsz = (seq.noteSize !== undefined) ? seq.noteSize : 3;
+                const divBeat = noteSizeBeats[Math.min(5, Math.max(0, nsz))] || 0.5;
+                const stepMs = Math.max(30, (60000 / bpm) * divBeat);
+
+                if (!this.seqRunning) {
+                    this.seqRunning = true;
+                    this.triggerSeqStep(true);
+                    this.lastSeqTime = now;
+                } else {
+                    const elapsed = now - this.lastSeqTime;
+                    if (elapsed >= stepMs) {
+                        const steps = Math.floor(elapsed / stepMs);
+                        this.lastSeqTime += steps * stepMs;
+                        if (now - this.lastSeqTime > stepMs * 2) {
+                            this.lastSeqTime = now;
+                        }
+                        for (let s = 0; s < Math.min(steps, 4); s++) {
+                            this.triggerSeqStep(false);
+                        }
+                    }
+                }
+            } else if (seqPlayMode === 1) { // 1=KEY mode
+                const heldNotes = this.getAllHeldNotes();
+                if (heldNotes.length === 0) {
+                    if (this.seqRunning || this.currentSeqNote !== null || this.currentSeqStep !== -1) {
+                        this.clearSeqHighlight();
+                        this.seqRunning = false;
+                        this.seqVirtualStep = 0;
+                    }
+                } else {
+                    const bpm = (typeof seq.getBpm === 'function') ? seq.getBpm() : 120;
+                    const nsz = (seq.noteSize !== undefined) ? seq.noteSize : 3;
+                    const divBeat = noteSizeBeats[Math.min(5, Math.max(0, nsz))] || 0.5;
+                    const stepMs = Math.max(30, (60000 / bpm) * divBeat);
+
+                    if (!this.seqRunning) {
+                        this.seqRunning = true;
+                        this.triggerSeqStep(true);
+                        this.lastSeqTime = now;
+                    } else {
+                        const elapsed = now - this.lastSeqTime;
+                        if (elapsed >= stepMs) {
+                            const steps = Math.floor(elapsed / stepMs);
+                            this.lastSeqTime += steps * stepMs;
+                            if (now - this.lastSeqTime > stepMs * 2) {
+                                this.lastSeqTime = now;
+                            }
+                            for (let s = 0; s < Math.min(steps, 4); s++) {
+                                this.triggerSeqStep(false);
+                            }
+                        }
+                    }
+                }
+            }
+
+            // 3. TRANCE GATER REAL-TIME STEP LIGHTING
+            const gater = window.tranceGater;
+            const isGaterOn = gater && (gater.isEnabled === 1);
+
+            if (!isGaterOn) {
+                if (this.gaterRunning || this.currentGaterStep !== -1) {
+                    this.clearGaterHighlight();
+                    this.gaterRunning = false;
+                    this.gaterVirtualStep = 0;
+                }
+            } else {
+                const bpm = (window.stepSequencer && typeof window.stepSequencer.getBpm === 'function')
+                    ? window.stepSequencer.getBpm()
+                    : 120;
+                const nsz = (gater.noteSize !== undefined) ? gater.noteSize : 4;
+                const divBeat = noteSizeBeats[Math.min(5, Math.max(0, nsz))] || 0.25;
+                const stepMs = Math.max(20, (60000 / bpm) * divBeat);
+                const activeSteps = Math.max(1, Math.min(32, gater.activeSteps || 16));
+
+                if (!this.gaterRunning) {
+                    this.gaterRunning = true;
+                    this.gaterVirtualStep = 0;
+                    this.lastGaterTime = now;
+                    this.setGaterActiveStep(0);
+                } else {
+                    const elapsed = now - this.lastGaterTime;
+                    if (elapsed >= stepMs) {
+                        const steps = Math.floor(elapsed / stepMs);
+                        this.lastGaterTime += steps * stepMs;
+                        if (now - this.lastGaterTime > stepMs * 2) {
+                            this.lastGaterTime = now;
+                        }
+                        this.gaterVirtualStep = (this.gaterVirtualStep + steps) % activeSteps;
+                        this.setGaterActiveStep(this.gaterVirtualStep);
+                    }
+                }
+            }
+        };
+
+        this._arpSeqRaf = requestAnimationFrame(tick);
     }
 
     setPitchWheelFromMidi(lsb, msb) {

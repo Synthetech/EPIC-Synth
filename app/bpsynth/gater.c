@@ -234,7 +234,17 @@ void handle_gater_sysex_stream(uint8_t gater_cmd, uint8_t *payload, uint16_t pay
             if (selectedGaterPatternIdx < 8) {
                 uint8_t hi_byte = (uint8_t)((payload[0] << 4) | (payload[1] & 0x0F));
                 uint8_t lo_byte = (uint8_t)((payload[2] << 4) | (payload[3] & 0x0F));
-                customGaterPatterns[selectedGaterPatternIdx] = ((uint16_t)hi_byte << 8) | lo_byte;
+                uint16_t ptn = ((uint16_t)hi_byte << 8) | lo_byte;
+                customGaterPatterns[selectedGaterPatternIdx] = ptn;
+                for (int s = 0; s < 16; s++) {
+                    bool cur_on = (ptn & (1 << (15 - s))) != 0;
+                    int next_s = (s + 1) % 16;
+                    bool next_on = (ptn & (1 << (15 - next_s))) != 0;
+                    gater_step_vol[s] = cur_on ? 3 : 0;
+                    gater_step_len[s] = (cur_on && next_on) ? 3 : 1; // 3 = TIE, 1 = 50% NORM
+                    gater_step_vol[s + 16] = gater_step_vol[s];
+                    gater_step_len[s + 16] = gater_step_len[s];
+                }
             }
             break;
         }
@@ -263,6 +273,16 @@ void handle_gater_sysex_stream(uint8_t gater_cmd, uint8_t *payload, uint16_t pay
             uint8_t byte_val = (uint8_t)((payload[0] << 4) | (payload[1] & 0x0F));
             if (byte_val < 8) {
                 selectedGaterPatternIdx = byte_val;
+                uint16_t ptn = customGaterPatterns[selectedGaterPatternIdx];
+                for (int s = 0; s < 16; s++) {
+                    bool cur_on = (ptn & (1 << (15 - s))) != 0;
+                    int next_s = (s + 1) % 16;
+                    bool next_on = (ptn & (1 << (15 - next_s))) != 0;
+                    gater_step_vol[s] = cur_on ? 3 : 0;
+                    gater_step_len[s] = (cur_on && next_on) ? 3 : 1; // 3 = TIE, 1 = 50% NORM
+                    gater_step_vol[s + 16] = gater_step_vol[s];
+                    gater_step_len[s + 16] = gater_step_len[s];
+                }
                 uint8_t stored_size = customGaterNoteSizes[selectedGaterPatternIdx];
                 if (stored_size <= 5) {
                     gater_noteSize = stored_size;

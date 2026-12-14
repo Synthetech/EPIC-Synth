@@ -1,4 +1,19 @@
 #include "midi_sysex.h"
+#include "bpsynth_ui.h"
+
+/* 7-to-8 bit MIDI unpack helper: decodes 7-bit MIDI bytes back to 8-bit binary */
+static void unpack8to7(const uint8_t *in, uint16_t in_len, uint8_t *out, uint16_t max_out) {
+    uint16_t ip = 0, op = 0;
+    while (ip < in_len && op < max_out) {
+        uint8_t msb = in[ip++];
+        for (int j = 0; j < 7 && ip < in_len && op < max_out; j++) {
+            uint8_t b = in[ip++];
+            if (msb & (1 << j)) b |= 0x80;
+            out[op++] = b;
+        }
+    }
+}
+
 static void format_preset_name(char *dst, const char *prefix, int num) {
     if (num < 0) num = 0;
     if (num > 999) num = 999;
@@ -34,61 +49,45 @@ static bool usb_sysex_active = false;
 
 extern int currPage;
 extern volatile bool screen_dirty;
+extern int presetNum;
 
 PresetSaveQueue preset_save_queue = {0};
 PendingPresetDump pending_preset_dump = {0};
 PendingChunkDump pending_chunk_dump = {0};
 
+typedef struct {
+    bool active;
+    uint8_t bank;
+    uint8_t slot;
+    uint8_t current_chunk;
+    uint8_t total_chunks;
+    uint8_t data[sizeof(SynthPreset)];
+} PatchDumpStream;
+
+static PatchDumpStream patch_dump_stream = {0};
+
 void send_single_patch_dump(uint8_t bank, uint8_t slot) {
     if (slot >= TOTAL_PRESETS_PER_BANK) slot = TOTAL_PRESETS_PER_BANK - 1;
 
     SynthPreset patch;
-    if (bank == 0) {
+    if (bank == activePresetBank && slot == activePresetSlot) {
+        const char *name = (bank == 1) ? user_preset_names[slot] : factory_presets[slot].name;
+        uint8_t cat = (bank == 1) ? user_preset_categories[slot] : factory_presets[slot].category;
+        preset_serialize_from_engine(&patch, name, cat);
+    } else if (bank == 0) {
         memcpy(&patch, &factory_presets[slot], sizeof(SynthPreset));
     } else {
         if (!preset_read(1, slot, &patch)) {
-            if (slot < 36) {
-                memcpy(&patch, &factory_presets[slot], sizeof(SynthPreset));
-                format_preset_name(patch.name, "USER", slot + 1);
-                patch.category = factory_presets[slot].category;
-            } else {
-                memcpy(&patch, &factory_presets[36], sizeof(SynthPreset));
-                format_preset_name(patch.name, "INIT", slot + 1);
-                patch.category = CAT_INIT;
-            }
+            build_default_user_preset(slot, &patch);
         }
     }
 
-    static uint8_t msg[1152];
-    uint16_t idx = 0;
-
-    msg[idx++] = SYSEX_START_BYTE;     // 0xF0
-    msg[idx++] = SYSEX_MFR_ID;         // 0x7D
-    msg[idx++] = SYSEX_MODEL_BYTE0;    // 'B'
-    msg[idx++] = SYSEX_MODEL_BYTE1;    // 'P'
-    msg[idx++] = SYSEX_MODEL_BYTE2;    // '5'
-    msg[idx++] = SYSEX_DEVICE_ID;      // 0x01
-    msg[idx++] = SYSEX_CMD_PATCH_DUMP; // 0x03
-    msg[idx++] = 0x11;                 // Single Patch Dump Response
-
-    // Bank (2 nibbles)
-    msg[idx++] = (bank >> 4) & 0x0F;
-    msg[idx++] = bank & 0x0F;
-
-    // Slot (2 nibbles)
-    msg[idx++] = (slot >> 4) & 0x0F;
-    msg[idx++] = slot & 0x0F;
-
-    // 512 bytes as 1024 nibbles
-    const uint8_t *raw = (const uint8_t*)&patch;
-    for (uint16_t i = 0; i < sizeof(SynthPreset); i++) {
-        msg[idx++] = (raw[i] >> 4) & 0x0F;
-        msg[idx++] = raw[i] & 0x0F;
-    }
-
-    msg[idx++] = SYSEX_END_BYTE; // 0xF7
-
-    midi_sysex_send(msg, idx);
+    patch_dump_stream.bank = bank;
+    patch_dump_stream.slot = slot;
+    patch_dump_stream.current_chunk = 0;
+    patch_dump_stream.total_chunks = 16;
+    memcpy(patch_dump_stream.data, &patch, sizeof(SynthPreset));
+    patch_dump_stream.active = true;
 }
 
 void send_patch_names_sysex_chunk(uint8_t bank, uint8_t chunk) {
@@ -155,15 +154,19 @@ static void handle_patch_dump_sysex_stream(uint8_t sub_cmd, uint8_t *payload, ui
     switch (sub_cmd) {
         // 0x10: Request Single Patch Dump (bank, slot)
         case 0x10: {
-            if (payload_len < 4) return;
-            uint8_t bank = (uint8_t)((payload[0] << 4) | (payload[1] & 0x0F));
-            uint8_t slot = (uint8_t)((payload[2] << 4) | (payload[3] & 0x0F));
+            uint8_t bank = 1, slot = 0;
+            if (payload_len >= 4) {
+                bank = (uint8_t)((payload[0] << 4) | (payload[1] & 0x0F));
+                slot = (uint8_t)((payload[2] << 4) | (payload[3] & 0x0F));
+            } else if (payload_len >= 2) {
+                bank = payload[0] & 0x7F;
+                slot = payload[1] & 0x7F;
+            } else {
+                return;
+            }
             if (slot >= TOTAL_PRESETS_PER_BANK) slot = TOTAL_PRESETS_PER_BANK - 1;
 
-            pending_preset_dump.bank = bank;
-            pending_preset_dump.slot = slot;
-            pending_preset_dump.send_dump = true;
-            pending_preset_dump.pending = true;
+            send_single_patch_dump(bank, slot);
             break;
         }
 
@@ -181,9 +184,34 @@ static void handle_patch_dump_sysex_stream(uint8_t sub_cmd, uint8_t *payload, ui
 
         // 0x12: Write Full Patch Dump (bank, slot, 512 or 160 bytes raw preset data)
         case 0x12: {
-            if (payload_len < 324) return;
-            uint8_t bank = (uint8_t)((payload[0] << 4) | (payload[1] & 0x0F));
-            uint8_t slot = (uint8_t)((payload[2] << 4) | (payload[3] & 0x0F));
+            uint8_t bank = 1, slot = 0;
+            uint16_t num_bytes = 0;
+            SynthPreset temp_patch;
+            memset(&temp_patch, 0, sizeof(SynthPreset));
+
+            if (payload_len >= 588) { // 512-byte 7-to-8 packed format (bank, slot, 586 packed bytes)
+                bank = payload[0] & 0x7F;
+                slot = payload[1] & 0x7F;
+                unpack8to7(&payload[2], payload_len - 2, (uint8_t*)&temp_patch, sizeof(SynthPreset));
+                num_bytes = sizeof(SynthPreset);
+            } else if (payload_len >= 185) { // 160-byte 7-to-8 packed format (bank, slot, 183 packed bytes)
+                bank = payload[0] & 0x7F;
+                slot = payload[1] & 0x7F;
+                unpack8to7(&payload[2], payload_len - 2, (uint8_t*)&temp_patch, 160);
+                num_bytes = 160;
+            } else if (payload_len >= 324) { // Legacy nibble format
+                bank = (uint8_t)((payload[0] << 4) | (payload[1] & 0x0F));
+                slot = (uint8_t)((payload[2] << 4) | (payload[3] & 0x0F));
+                uint8_t *raw = (uint8_t*)&temp_patch;
+                num_bytes = (payload_len >= 1028) ? sizeof(SynthPreset) : 160;
+                for (uint16_t i = 0; i < num_bytes; i++) {
+                    uint16_t nIdx = 4 + (i * 2);
+                    raw[i] = (uint8_t)((payload[nIdx] << 4) | (payload[nIdx + 1] & 0x0F));
+                }
+            } else {
+                return;
+            }
+
             if (slot >= TOTAL_PRESETS_PER_BANK) slot = TOTAL_PRESETS_PER_BANK - 1;
 
             if (bank == 1) { // Only User bank is writable
@@ -193,49 +221,11 @@ static void handle_patch_dump_sysex_stream(uint8_t sub_cmd, uint8_t *payload, ui
                     item->bank   = bank;
                     item->slot   = slot;
                     item->action = PRESET_SAVE_FULL_DUMP;
-                    memset(&item->full_patch, 0, sizeof(SynthPreset));
-
-                    uint16_t num_bytes = (payload_len >= 1028) ? sizeof(SynthPreset) : 160;
-                    if (num_bytes >= sizeof(SynthPreset)) {
-                        uint8_t *raw = (uint8_t*)&item->full_patch;
-                        for (uint16_t i = 0; i < sizeof(SynthPreset); i++) {
-                            uint16_t nIdx = 4 + (i * 2);
-                            raw[i] = (uint8_t)((payload[nIdx] << 4) | (payload[nIdx + 1] & 0x0F));
-                        }
-                    } else {
-                        // Unpack 160-byte legacy format into 512-byte SynthPreset
-                        uint8_t buf[160];
-                        for (uint16_t i = 0; i < 160; i++) {
-                            uint16_t nIdx = 4 + (i * 2);
-                            buf[i] = (uint8_t)((payload[nIdx] << 4) | (payload[nIdx + 1] & 0x0F));
-                        }
-                        memcpy(item->full_patch.name, buf, 10);
-                        item->full_patch.name[10] = '\0';
-                        item->full_patch.name[11] = '\0';
-                        item->full_patch.name[12] = '\0';
-                        item->full_patch.category = buf[10];
-                        memcpy(&item->full_patch.engineMode, &buf[11], 149);
+                    memcpy(&item->full_patch, &temp_patch, sizeof(SynthPreset));
+                    if (num_bytes < sizeof(SynthPreset)) {
                         item->full_patch.flt2_cutoff = 127;
-                        item->full_patch.super_stereo_width = 96;
                         item->full_patch.gater_active_steps = 16;
                         item->full_patch.seq_active_steps = 16;
-                        uint16_t g_ptn = ((uint16_t)buf[125] << 8) | buf[126];
-                        if (g_ptn == 0 && item->full_patch.gaterPtn_LCD < 8) g_ptn = GATER_PATTERNS[item->full_patch.gaterPtn_LCD];
-                        if (g_ptn == 0) g_ptn = 0xAAAA;
-                        item->full_patch.gaterPattern_LCD = g_ptn;
-                        for (int s = 0; s < 16; s++) {
-                            bool cur_on = (g_ptn & (1 << (15 - s))) != 0;
-                            int next_s = (s + 1) % 16;
-                            bool next_on = (g_ptn & (1 << (15 - next_s))) != 0;
-                            item->full_patch.gater_step_vol[s] = cur_on ? 3 : 0;
-                            item->full_patch.gater_step_len[s] = (cur_on && next_on) ? 3 : 1; // 3 = TIE, 1 = 50% NORM
-                            item->full_patch.gater_step_vol[s + 16] = item->full_patch.gater_step_vol[s];
-                            item->full_patch.gater_step_len[s + 16] = item->full_patch.gater_step_len[s];
-                            item->full_patch.seq_velocities[s] = 100;
-                            item->full_patch.seq_gate_lengths[s] = 1;
-                            item->full_patch.seq_velocities[s + 16] = 100;
-                            item->full_patch.seq_gate_lengths[s + 16] = 1;
-                        }
                     }
                     item->cat = item->full_patch.category;
                     strncpy(item->name, item->full_patch.name, 13);
@@ -248,50 +238,29 @@ static void handle_patch_dump_sysex_stream(uint8_t sub_cmd, uint8_t *payload, ui
 
         // 0x13: Audition / Direct Load to Live Engine (512 or 160 bytes)
         case 0x13: {
-            if (payload_len < 320) return;
             SynthPreset temp;
             memset(&temp, 0, sizeof(SynthPreset));
-            uint16_t num_bytes = (payload_len >= 1024) ? sizeof(SynthPreset) : 160;
-            if (num_bytes >= sizeof(SynthPreset)) {
+            if (payload_len >= 586) { // 512-byte 7-to-8 packed format
+                unpack8to7(payload, payload_len, (uint8_t*)&temp, sizeof(SynthPreset));
+            } else if (payload_len >= 183) { // 160-byte 7-to-8 packed format
+                unpack8to7(payload, payload_len, (uint8_t*)&temp, 160);
+                temp.flt2_cutoff = 127;
+                temp.gater_active_steps = 16;
+                temp.seq_active_steps = 16;
+            } else if (payload_len >= 320) { // Legacy nibble format
                 uint8_t *raw = (uint8_t*)&temp;
-                for (uint16_t i = 0; i < sizeof(SynthPreset); i++) {
+                uint16_t num_bytes = (payload_len >= 1024) ? sizeof(SynthPreset) : 160;
+                for (uint16_t i = 0; i < num_bytes; i++) {
                     uint16_t nIdx = i * 2;
                     raw[i] = (uint8_t)((payload[nIdx] << 4) | (payload[nIdx + 1] & 0x0F));
                 }
+                if (num_bytes < sizeof(SynthPreset)) {
+                    temp.flt2_cutoff = 127;
+                    temp.gater_active_steps = 16;
+                    temp.seq_active_steps = 16;
+                }
             } else {
-                // Unpack 160-byte legacy format into 512-byte SynthPreset
-                uint8_t buf[160];
-                for (uint16_t i = 0; i < 160; i++) {
-                    uint16_t nIdx = i * 2;
-                    buf[i] = (uint8_t)((payload[nIdx] << 4) | (payload[nIdx + 1] & 0x0F));
-                }
-                memcpy(temp.name, buf, 10);
-                temp.name[10] = '\0';
-                temp.name[11] = '\0';
-                temp.name[12] = '\0';
-                temp.category = buf[10];
-                memcpy(&temp.engineMode, &buf[11], 149);
-                temp.flt2_cutoff = 127;
-                temp.super_stereo_width = 96;
-                temp.gater_active_steps = 16;
-                temp.seq_active_steps = 16;
-                uint16_t g_ptn = ((uint16_t)buf[125] << 8) | buf[126];
-                if (g_ptn == 0 && temp.gaterPtn_LCD < 8) g_ptn = GATER_PATTERNS[temp.gaterPtn_LCD];
-                if (g_ptn == 0) g_ptn = 0xAAAA;
-                temp.gaterPattern_LCD = g_ptn;
-                for (int s = 0; s < 16; s++) {
-                    bool cur_on = (g_ptn & (1 << (15 - s))) != 0;
-                    int next_s = (s + 1) % 16;
-                    bool next_on = (g_ptn & (1 << (15 - next_s))) != 0;
-                    temp.gater_step_vol[s] = cur_on ? 3 : 0;
-                    temp.gater_step_len[s] = (cur_on && next_on) ? 3 : 1; // 3 = TIE, 1 = 50% NORM
-                    temp.gater_step_vol[s + 16] = temp.gater_step_vol[s];
-                    temp.gater_step_len[s + 16] = temp.gater_step_len[s];
-                    temp.seq_velocities[s] = 100;
-                    temp.seq_gate_lengths[s] = 1;
-                    temp.seq_velocities[s + 16] = 100;
-                    temp.seq_gate_lengths[s + 16] = 1;
-                }
+                return;
             }
             preset_apply_to_engine(&temp);
             load_toast_until = HAL_GetTick() + 1000;
@@ -441,6 +410,21 @@ void Process_Incoming_MIDI_Byte_Stream(uint8_t *midi_buffer, uint16_t length) {
                         case 0x39: wheelMod1_set(byte_val); break;
                         case 0x3A: wheelMod2_set(byte_val); break;
                         case 0x3B: wheelMod3_set(byte_val); break;
+                        default: break;
+                    }
+                    screen_dirty = true;
+                }
+            } else if (sub_cmd >= 0x50 && sub_cmd <= 0x55) {
+                // Per-Voice Panning FX
+                if (payload_len >= 2) {
+                    uint8_t byte_val = (uint8_t)(((payload_ptr[0] & 0x0F) << 4) | (payload_ptr[1] & 0x0F));
+                    switch (sub_cmd) {
+                        case 0x50: PanMode_LCD = (byte_val <= 15) ? byte_val : 0; break;
+                        case 0x51: PanDepth_LCD = (byte_val <= 127) ? byte_val : 0; break;
+                        case 0x52: PanRate_LCD = (byte_val <= 127) ? byte_val : 0; break;
+                        case 0x53: PanCenter_LCD = (byte_val <= 127) ? byte_val : 64; break;
+                        case 0x54: PanEnv_LCD = (byte_val <= 3) ? byte_val : 0; break;
+                        case 0x55: PanPol_LCD = (byte_val <= 2) ? byte_val : 0; break;
                         default: break;
                     }
                     screen_dirty = true;
@@ -602,12 +586,14 @@ bool midi_sysex_is_usb_active(void) {
  *        Packs raw SysEx byte streams into USB-MIDI 4-byte CIN packets
  *        and transmits simultaneously over USB-MIDI and DIN UART (USART1).
  */
-extern void js_sysex_output(const uint8_t *data, int len);
+extern int fm1_midi_send(const uint8_t *message, size_t bytes);
 
 void midi_sysex_send(const uint8_t *sysex_bytes, uint16_t len) {
     if (sysex_bytes == NULL || len == 0) return;
 
-    js_sysex_output(sysex_bytes, len);
+#ifndef FM1_HOST_TEST
+    fm1_midi_send(sysex_bytes, len);
+#endif
 
     // 1. Transmit via USB MIDI first (immediate, non-blocking)
     if (hUsbDeviceFS.dev_state == USBD_STATE_CONFIGURED) {
@@ -654,15 +640,35 @@ void midi_sysex_process_save_queue(void) {
 
         if (item.action == PRESET_SAVE_FULL_DUMP) {
             preset_save_user(item.slot, &item.full_patch);
+            activePresetBank = 1;
+            activePresetSlot = item.slot;
+            presetNum = item.slot + 1;
+            preset_apply_to_engine(&item.full_patch);
+            preset_schedule_last_loaded_save(1, item.slot);
+            screen_dirty = true;
+            bpsynth_ui_show_toast("PATCH SAVED!");
         } else if (item.action == PRESET_SAVE_LIVE_ENGINE) {
             SynthPreset temp;
             preset_serialize_from_engine(&temp, item.name, item.cat);
             preset_save_user(item.slot, &temp);
+            activePresetBank = 1;
+            activePresetSlot = item.slot;
+            presetNum = item.slot + 1;
+            preset_apply_to_engine(&temp);
+            preset_schedule_last_loaded_save(1, item.slot);
+            screen_dirty = true;
+            bpsynth_ui_show_toast("PATCH SAVED!");
         } else if (item.action == PRESET_SAVE_RENAME) {
             SynthPreset temp;
             if (preset_read(item.bank, item.slot, &temp)) {
                 format_preset_name(temp.name, item.name, item.slot + 1);
                 preset_save_user(item.slot, &temp);
+                activePresetBank = 1;
+                activePresetSlot = item.slot;
+                presetNum = item.slot + 1;
+                preset_apply_to_engine(&temp);
+                screen_dirty = true;
+                bpsynth_ui_show_toast("RENAME SAVED!");
             }
         }
     }
@@ -671,7 +677,61 @@ void midi_sysex_process_save_queue(void) {
         pending_preset_dump.pending = false;
         if (pending_preset_dump.send_dump) {
             send_single_patch_dump(pending_preset_dump.bank, pending_preset_dump.slot);
+        } else {
+            SynthPreset p;
+            activePresetBank = pending_preset_dump.bank;
+            activePresetSlot = pending_preset_dump.slot;
+            presetNum = pending_preset_dump.slot + 1;
+            if (preset_load(activePresetBank, activePresetSlot, &p)) {
+                preset_apply_to_engine(&p);
+            }
+            screen_dirty = true;
         }
+    }
+
+    if (patch_dump_stream.active) {
+        uint8_t chunk_idx = patch_dump_stream.current_chunk;
+        uint16_t offset = (uint16_t)chunk_idx * 32;
+        static uint8_t chunk_msg[80];
+        uint16_t idx = 0;
+
+        chunk_msg[idx++] = SYSEX_START_BYTE;     // 0xF0
+        chunk_msg[idx++] = SYSEX_MFR_ID;         // 0x7D
+        chunk_msg[idx++] = SYSEX_MODEL_BYTE0;    // 'B'
+        chunk_msg[idx++] = SYSEX_MODEL_BYTE1;    // 'P'
+        chunk_msg[idx++] = SYSEX_MODEL_BYTE2;    // '5'
+        chunk_msg[idx++] = SYSEX_DEVICE_ID;      // 0x01
+        chunk_msg[idx++] = SYSEX_CMD_PATCH_DUMP; // 0x03
+        chunk_msg[idx++] = 0x11;                 // Single Patch Dump (Chunked)
+
+        chunk_msg[idx++] = patch_dump_stream.bank & 0x7F;
+        chunk_msg[idx++] = patch_dump_stream.slot & 0x7F;
+        chunk_msg[idx++] = chunk_idx & 0x7F;
+        chunk_msg[idx++] = patch_dump_stream.total_chunks & 0x7F; // 16
+
+        // 32 bytes encoded as 64 nibbles
+        for (uint16_t i = 0; i < 32; i++) {
+            uint8_t b = patch_dump_stream.data[offset + i];
+            chunk_msg[idx++] = (b >> 4) & 0x0F;
+            chunk_msg[idx++] = b & 0x0F;
+        }
+
+        chunk_msg[idx++] = SYSEX_END_BYTE; // 0xF7 (idx = 77 bytes)
+
+#ifndef FM1_HOST_TEST
+        int res = fm1_midi_send(chunk_msg, idx);
+        if (res >= 0) {
+            patch_dump_stream.current_chunk++;
+            if (patch_dump_stream.current_chunk >= patch_dump_stream.total_chunks) {
+                patch_dump_stream.active = false;
+            }
+        }
+#else
+        patch_dump_stream.current_chunk++;
+        if (patch_dump_stream.current_chunk >= patch_dump_stream.total_chunks) {
+            patch_dump_stream.active = false;
+        }
+#endif
     }
 
     if (pending_chunk_dump.pending) {

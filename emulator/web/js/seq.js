@@ -10,8 +10,14 @@
 
 class StepSequencerModule {
     constructor() {
-        this.notes = [60, 62, 64, 65, 67, 69, 71, 72, 60, 62, 64, 65, 67, 69, 71, 72];
-        this.tieMask = 0x0000;
+        this.notes = [
+            60, 62, 64, 65, 67, 69, 71, 72, 60, 62, 64, 65, 67, 69, 71, 72,
+            60, 62, 64, 65, 67, 69, 71, 72, 60, 62, 64, 65, 67, 69, 71, 72
+        ];
+        this.velocities = new Array(32).fill(100);
+        this.gateLengths = new Array(32).fill(2);
+        this.activePage = 0; // 0 = Steps 1-16, 1 = Steps 17-32
+        this.tieMask = 0x00000000;
         this.stepRange = 16;
         this.playMode = 0;      // 0=OFF, 1=KEY, 2=FREE
         this.noteSize = 3;      // default 1/8 (index 3)
@@ -47,6 +53,7 @@ class StepSequencerModule {
 
         this.noteNames = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"];
         this._syncTimer = null;
+        this._lastPlayheadStep = -1;
     }
 
     init() {
@@ -75,32 +82,38 @@ class StepSequencerModule {
         return `${note}${octave}`;
     }
 
+    setActivePage(page) {
+        // Obsolete: All 32 steps are permanently visible across 2 rows.
+    }
+
     renderStepCards() {
         const container = document.getElementById('seq-grid-container');
         if (!container) return;
         container.innerHTML = '';
+        const gateLabels = ['25%', '50%', '75%', 'TIE'];
 
-        for (let i = 0; i < 16; i++) {
+        for (let i = 0; i < 32; i++) {
+            const stepIdx = i;
             const card = document.createElement('div');
-            card.className = 'seq-step-card' + (i < this.stepRange ? ' active-step' : ' inactive-step');
-            card.dataset.step = i;
+            card.className = 'seq-step-card' + (stepIdx < this.stepRange ? ' active-step' : ' inactive-step');
+            card.dataset.step = stepIdx;
 
-            // Step Header (Click to audition step pitch)
+            // 1. Step Header (Click to audition step pitch)
             const header = document.createElement('span');
             header.className = 'gater-step-num';
-            header.textContent = (i + 1).toString().padStart(2, '0');
+            header.textContent = (stepIdx + 1).toString().padStart(2, '0');
             header.title = 'Click to audition this step note';
 
             header.addEventListener('click', (e) => {
                 e.stopPropagation();
-                this.setRecCursor(i);
-                this.auditionStep(i);
+                this.setRecCursor(stepIdx);
+                this.auditionStep(stepIdx);
             });
 
-            // Note Select Dropdown
+            // 2. Note Select Dropdown (Pitch)
             const select = document.createElement('select');
             select.className = 'seq-note-select';
-            select.dataset.step = i;
+            select.dataset.step = stepIdx;
             
             // 0 = REST option
             const restOpt = document.createElement('option');
@@ -115,54 +128,155 @@ class StepSequencerModule {
                 opt.textContent = this.midiToName(note);
                 select.appendChild(opt);
             }
-            select.value = this.notes[i];
+            select.value = this.notes[stepIdx] || 0;
 
             select.addEventListener('change', (e) => {
                 if (this.isSyncing) return;
                 const newNote = parseInt(e.target.value, 10);
-                this.notes[i] = newNote;
-                if (window.synthMidi) window.synthMidi.sendSeqStepPitch(i, newNote);
+                this.notes[stepIdx] = newNote;
+                this.syncToPatch();
+                if (window.synthMidi) window.synthMidi.sendSeqStepPitch(stepIdx, newNote);
                 if (this.isStepRecActive) {
-                    this.setRecCursor(i);
+                    this.setRecCursor(stepIdx);
                 }
             });
 
-            // Tie / Slide Button
-            const tieBtn = document.createElement('button');
-            tieBtn.className = 'btn-tie';
-            tieBtn.type = 'button';
-            tieBtn.textContent = 'TIE';
-            tieBtn.dataset.step = i;
+            // 3. Velocity Box & Interactive Slider
+            const velBox = document.createElement('div');
+            velBox.className = 'seq-step-vel-box';
+            velBox.title = `Step ${stepIdx + 1} Velocity: 0-127`;
 
-            tieBtn.addEventListener('click', (e) => {
+            const velHeader = document.createElement('div');
+            velHeader.className = 'seq-vel-header';
+            const velLabel = document.createElement('span');
+            velLabel.className = 'seq-vel-label';
+            velLabel.textContent = 'VEL';
+            const velVal = document.createElement('span');
+            velVal.className = 'seq-vel-val';
+            const curVel = (this.velocities[stepIdx] !== undefined) ? this.velocities[stepIdx] : 100;
+            velVal.textContent = curVel;
+            velHeader.appendChild(velLabel);
+            velHeader.appendChild(velVal);
+
+            const velSlider = document.createElement('input');
+            velSlider.type = 'range';
+            velSlider.className = 'seq-vel-slider';
+            velSlider.min = 0;
+            velSlider.max = 127;
+            velSlider.value = curVel;
+            velSlider.dataset.step = stepIdx;
+
+            velSlider.addEventListener('input', (e) => {
+                const v = parseInt(e.target.value, 10);
+                this.velocities[stepIdx] = v;
+                velVal.textContent = v;
+                this.syncToPatch();
+                if (window.synthMidi && typeof window.synthMidi.sendSeqStepVelocity === 'function') {
+                    window.synthMidi.sendSeqStepVelocity(stepIdx, v);
+                }
+            });
+
+            velBox.appendChild(velHeader);
+            velBox.appendChild(velSlider);
+
+            // 4. Gate Length Pill Button (25%, 50%, 75%, 100% TIE)
+            const gatePill = document.createElement('button');
+            gatePill.type = 'button';
+            gatePill.className = 'seq-step-gate-pill btn-tie';
+            gatePill.dataset.step = stepIdx;
+            gatePill.title = `Click or Right-Click to cycle Gate Length (25%, 50%, 75%, 100% TIE)`;
+            const curGate = (this.gateLengths[stepIdx] !== undefined) ? (this.gateLengths[stepIdx] & 3) : 1;
+            gatePill.textContent = gateLabels[curGate];
+            if (curGate === 3) gatePill.classList.add('is-tied', 'active');
+
+            const cycleGate = (delta) => {
+                let g = (this.gateLengths[stepIdx] !== undefined) ? this.gateLengths[stepIdx] : 1;
+                g = (g + delta + 4) % 4;
+                this.gateLengths[stepIdx] = g;
+                gatePill.textContent = gateLabels[g];
+                const bitMask = (1 << stepIdx) >>> 0;
+                if (g === 3) {
+                    this.tieMask = ((this.tieMask | bitMask) >>> 0);
+                    gatePill.classList.add('is-tied', 'active');
+                } else {
+                    this.tieMask = ((this.tieMask & ~bitMask) >>> 0);
+                    gatePill.classList.remove('is-tied', 'active');
+                }
+                this.syncToPatch();
+                if (window.synthMidi) {
+                    if (typeof window.synthMidi.sendSeqStepGateLength === 'function') {
+                        window.synthMidi.sendSeqStepGateLength(stepIdx, g);
+                    }
+                    window.synthMidi.sendSeqTieMask(this.tieMask >>> 0);
+                }
+            };
+
+            gatePill.addEventListener('click', (e) => {
                 e.stopPropagation();
-                this.toggleTie(i);
+                cycleGate(1);
+            });
+            gatePill.addEventListener('contextmenu', (e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                cycleGate(-1);
             });
 
             // Clicking step card selects it as active record cursor
             card.addEventListener('click', (e) => {
                 if (e.target.tagName !== 'SELECT' && 
+                    e.target.tagName !== 'INPUT' &&
                     !e.target.closest('.glass-dropdown-wrapper') && 
+                    !e.target.classList.contains('seq-step-gate-pill') &&
                     !e.target.classList.contains('btn-tie')) {
-                    this.setRecCursor(i);
+                    this.setRecCursor(stepIdx);
                 }
             });
 
             card.appendChild(header);
             card.appendChild(select);
-            card.appendChild(tieBtn);
+            card.appendChild(velBox);
+            card.appendChild(gatePill);
             container.appendChild(card);
         }
     }
 
     updateStepCards() {
+        const gateLabels = ['25%', '50%', '75%', 'TIE'];
+
         const selects = document.querySelectorAll('.seq-note-select');
-        selects.forEach((sel, idx) => {
-            if (this.notes[idx] !== undefined) {
-                sel.value = this.notes[idx];
+        selects.forEach((sel) => {
+            const stepIdx = parseInt(sel.dataset.step, 10);
+            if (!isNaN(stepIdx) && this.notes[stepIdx] !== undefined) {
+                sel.value = this.notes[stepIdx];
                 if (window.glassDropdowns) {
                     window.glassDropdowns.syncSelect(sel);
                 }
+            }
+        });
+
+        const velSliders = document.querySelectorAll('.seq-vel-slider');
+        velSliders.forEach((sl) => {
+            const stepIdx = parseInt(sl.dataset.step, 10);
+            if (!isNaN(stepIdx)) {
+                const v = (this.velocities[stepIdx] !== undefined) ? this.velocities[stepIdx] : 100;
+                sl.value = v;
+                const card = sl.closest('.seq-step-card');
+                if (card) {
+                    const valDisp = card.querySelector('.seq-vel-val');
+                    if (valDisp) valDisp.textContent = v;
+                }
+            }
+        });
+
+        const gatePills = document.querySelectorAll('.seq-step-gate-pill');
+        gatePills.forEach((gp) => {
+            const stepIdx = parseInt(gp.dataset.step, 10);
+            if (!isNaN(stepIdx)) {
+                const g = (this.gateLengths[stepIdx] !== undefined) ? (this.gateLengths[stepIdx] & 3) : 1;
+                gp.textContent = gateLabels[g];
+                const isTied = (g === 3) || ((this.tieMask & (1 << stepIdx)) !== 0);
+                gp.classList.toggle('is-tied', isTied);
+                gp.classList.toggle('active', isTied);
             }
         });
     }
@@ -185,7 +299,10 @@ class StepSequencerModule {
             case 14: return [0, 1, 2, 3, 8, 9, 10, 11, 12, 13, 14, 15]; // 1-3-4
             case 0:
             default:
-                return [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15];
+                return [
+                    0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15,
+                    16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31
+                ];
         }
     }
 
@@ -299,6 +416,7 @@ class StepSequencerModule {
             window.synthMidi.sendSeqBeatLoop(newMode);
             window.synthMidi.sendSeqRange(targetRange);
         }
+        this.syncToPatch();
 
         // 3. Sequencer visual cueing (Quantized downbeat transition):
         // - Badge indicates target queued
@@ -380,8 +498,9 @@ class StepSequencerModule {
         const stepsKnobEl = document.querySelector('.knob-container[data-cc="122"]');
         if (stepsKnobEl && window.ccToKnobs && window.ccToKnobs.has(122)) {
             window.ccToKnobs.get(122).forEach(k => {
-                k.max = 16;
-                stepsKnobEl.dataset.max = 16;
+                const maxSteps = (m === 0) ? 32 : poolSize;
+                k.max = maxSteps;
+                stepsKnobEl.dataset.max = maxSteps;
                 k.setValue(this.stepRange, false);
             });
         }
@@ -395,13 +514,14 @@ class StepSequencerModule {
         const effectiveRange = Math.max(1, Math.min(this.stepRange, poolSize));
 
         const cards = document.querySelectorAll('.seq-step-card');
-        cards.forEach((card, idx) => {
-            if (!pool.includes(idx)) {
+        cards.forEach((card) => {
+            const stepIdx = parseInt(card.dataset.step, 10);
+            if (!pool.includes(stepIdx)) {
                 card.classList.add('beat-inactive');
                 card.classList.remove('active-step', 'inactive-step');
             } else {
                 card.classList.remove('beat-inactive');
-                const pos = pool.indexOf(idx);
+                const pos = pool.indexOf(stepIdx);
                 if (pos < effectiveRange) {
                     card.classList.add('active-step');
                     card.classList.remove('inactive-step');
@@ -426,17 +546,18 @@ class StepSequencerModule {
     }
 
     setRecCursor(stepIndex) {
-        if (stepIndex >= 0 && stepIndex < 16) {
+        if (stepIndex >= 0 && stepIndex < 32) {
             this.recCursor = stepIndex;
             this.updateRecCursorUI();
         }
     }
 
     auditionStep(stepIndex) {
-        if (stepIndex < 0 || stepIndex >= 16) return;
+        if (stepIndex < 0 || stepIndex >= 32) return;
         const note = this.notes[stepIndex];
+        const vel = (this.velocities && this.velocities[stepIndex] > 0) ? this.velocities[stepIndex] : 100;
         if (note > 0 && window.synthMidi && window.synthMidi.activeOutput) {
-            window.synthMidi.sendNoteOn(note, 100);
+            window.synthMidi.sendNoteOn(note, vel);
             setTimeout(() => {
                 if (window.synthMidi) window.synthMidi.sendNoteOff(note);
             }, 250);
@@ -452,8 +573,9 @@ class StepSequencerModule {
         }
 
         const cards = document.querySelectorAll('.seq-step-card');
-        cards.forEach((card, idx) => {
-            if (this.isStepRecActive && idx === this.recCursor) {
+        cards.forEach((card) => {
+            const stepIdx = parseInt(card.dataset.step, 10);
+            if (this.isStepRecActive && stepIdx === this.recCursor) {
                 card.classList.add('rec-cursor');
             } else {
                 card.classList.remove('rec-cursor');
@@ -484,18 +606,19 @@ class StepSequencerModule {
         }
 
         // 2. Update UI select element for this step
-        const selects = document.querySelectorAll('.seq-note-select');
-        if (selects[this.recCursor]) {
-            selects[this.recCursor].value = note;
+        const select = document.querySelector(`.seq-note-select[data-step="${this.recCursor}"]`);
+        if (select) {
+            select.value = note;
             if (window.glassDropdowns) {
-                window.glassDropdowns.syncSelect(selects[this.recCursor]);
+                window.glassDropdowns.syncSelect(select);
             }
         }
 
         // 3. Silently advance cursor to next step within range
-        const maxRange = Math.max(1, Math.min(16, this.stepRange));
+        const maxRange = Math.max(1, Math.min(32, this.stepRange));
         this.recCursor = (this.recCursor + 1) % maxRange;
         this.updateRecCursorUI();
+        this.syncToPatch();
     }
 
     /**
@@ -512,17 +635,18 @@ class StepSequencerModule {
             window.synthMidi.sendSeqStepPitch(this.recCursor, 0);
         }
 
-        const selects = document.querySelectorAll('.seq-note-select');
-        if (selects[this.recCursor]) {
-            selects[this.recCursor].value = 0;
+        const select = document.querySelector(`.seq-note-select[data-step="${this.recCursor}"]`);
+        if (select) {
+            select.value = 0;
             if (window.glassDropdowns) {
-                window.glassDropdowns.syncSelect(selects[this.recCursor]);
+                window.glassDropdowns.syncSelect(select);
             }
         }
 
-        const maxRange = Math.max(1, Math.min(16, this.stepRange));
+        const maxRange = Math.max(1, Math.min(32, this.stepRange));
         this.recCursor = (this.recCursor + 1) % maxRange;
         this.updateRecCursorUI();
+        this.syncToPatch();
     }
 
     /**
@@ -533,11 +657,13 @@ class StepSequencerModule {
     }
 
     /**
-     * Clear all 16 steps to REST (0) and reset ties
+     * Clear all 32 steps to REST (0) and reset ties
      */
     clearAllSteps() {
-        for (let i = 0; i < 16; i++) {
+        for (let i = 0; i < 32; i++) {
             this.notes[i] = 0;
+            this.gateLengths[i] = 1; // 50%
+            this.velocities[i] = 100;
             if (window.synthMidi) window.synthMidi.sendSeqStepPitch(i, 0);
         }
         this.tieMask = 0;
@@ -547,15 +673,69 @@ class StepSequencerModule {
         this.updateStepCards();
         this.updateUI();
         this.updateRecCursorUI();
+        this.syncToPatch();
         this.setSyncStatus("Sequencer cleared to REST");
     }
 
     toggleTie(stepIndex) {
-        // Step 0 is bit 0, Step 15 is bit 15 (matches firmware ptn->ties & (1 << i))
-        const bitMask = 1 << stepIndex;
-        this.tieMask ^= bitMask;
-        if (window.synthMidi) window.synthMidi.sendSeqTieMask(this.tieMask);
+        const bitMask = (1 << stepIndex) >>> 0;
+        this.tieMask = (this.tieMask ^ bitMask) >>> 0;
+        const isTied = (this.tieMask & bitMask) !== 0;
+        this.gateLengths[stepIndex] = isTied ? 3 : 1;
+        this.syncToPatch();
+        if (window.synthMidi) {
+            window.synthMidi.sendSeqTieMask(this.tieMask >>> 0);
+            if (typeof window.synthMidi.sendSeqStepGateLength === 'function') {
+                window.synthMidi.sendSeqStepGateLength(stepIndex, this.gateLengths[stepIndex]);
+            }
+        }
+        this.updateStepCards();
         this.updateUI();
+    }
+
+    syncToPatch() {
+        if (!window.presetManager) return;
+        const patch = window.presetManager.getActivePreset();
+        if (!patch || !patch.data || patch.data.length < 512) return;
+
+        // Legacy / Embedded Sequencer bytes (131..146: 16 notes)
+        for (let i = 0; i < 16; i++) {
+            patch.data[131 + i] = (typeof this.notes[i] === 'number') ? (this.notes[i] & 0x7F) : 0;
+        }
+        const tiesLow = this.tieMask & 0xFFFF;
+        patch.data[147] = tiesLow & 0xFF;
+        patch.data[148] = (tiesLow >> 8) & 0xFF;
+        patch.data[149] = this.noteSize & 0x07;
+        patch.data[150] = Math.max(1, Math.min(16, this.stepRange));
+        patch.data[151] = this.playMode & 0x03;
+        patch.data[152] = this.loopMode & 0x03;
+        patch.data[153] = this.scaleIdx & 0x0F;
+        patch.data[154] = this.beatLoopMode & 0x0F;
+
+        // 32-Step Extension (250..332)
+        for (let s = 0; s < 16; s++) {
+            patch.data[250 + s] = (typeof this.notes[16 + s] === 'number') ? (this.notes[16 + s] & 0x7F) : 0;
+        }
+        for (let s = 0; s < 32; s++) {
+            patch.data[266 + s] = (typeof this.velocities[s] === 'number') ? (this.velocities[s] & 0x7F) : 100;
+            patch.data[298 + s] = (typeof this.gateLengths[s] === 'number') ? (this.gateLengths[s] & 3) : 1;
+        }
+        const tiesHigh = (this.tieMask >>> 16) & 0xFFFF;
+        patch.data[330] = tiesHigh & 0xFF;
+        patch.data[331] = (tiesHigh >> 8) & 0xFF;
+        patch.data[332] = Math.max(1, Math.min(32, this.stepRange));
+
+        // Sync to WASM virtual EEPROM
+        if (window.wasmSynthAudio && window.wasmSynthAudio.module) {
+            const mod = window.wasmSynthAudio.module;
+            if (mod._wasm_get_eeprom_pointer) {
+                const ptr = mod._wasm_get_eeprom_pointer();
+                if (ptr && mod.HEAPU8) {
+                    const slotOffset = 0x0100 + (window.presetManager.activeSlot * 512);
+                    mod.HEAPU8.set(patch.data, ptr + slotOffset);
+                }
+            }
+        }
     }
 
     setSyncStatus(text, duration = 3500) {
@@ -579,11 +759,23 @@ class StepSequencerModule {
         this.isSyncing = true;
 
         try {
-            if (Array.isArray(seqData.notes) && seqData.notes.length === 16) {
-                this.notes = [...seqData.notes];
+            if (Array.isArray(seqData.notes)) {
+                for (let i = 0; i < 32; i++) {
+                    this.notes[i] = (i < seqData.notes.length) ? seqData.notes[i] : (this.notes[i % 16] || 0);
+                }
+            }
+            if (Array.isArray(seqData.velocities)) {
+                for (let i = 0; i < 32; i++) {
+                    this.velocities[i] = (i < seqData.velocities.length) ? seqData.velocities[i] : 100;
+                }
+            }
+            if (Array.isArray(seqData.gateLengths)) {
+                for (let i = 0; i < 32; i++) {
+                    this.gateLengths[i] = (i < seqData.gateLengths.length) ? seqData.gateLengths[i] : 2;
+                }
             }
             if (seqData.ties !== undefined) {
-                this.tieMask = seqData.ties;
+                this.tieMask = seqData.ties >>> 0;
             }
             if (seqData.noteSize !== undefined) {
                 this.noteSize = seqData.noteSize;
@@ -593,7 +785,7 @@ class StepSequencerModule {
                     if (window.glassDropdowns) window.glassDropdowns.syncSelect(sizeSel);
                 }
             }
-            if (seqData.range !== undefined && seqData.range >= 1 && seqData.range <= 16) {
+            if (seqData.range !== undefined && seqData.range >= 1 && seqData.range <= 32) {
                 this.stepRange = seqData.range;
                 this.userRangePreference = seqData.range;
                 const stepsKnobEl = document.querySelector('.knob-container[data-cc="122"]');
@@ -700,6 +892,7 @@ class StepSequencerModule {
             noteSizeSel.addEventListener('change', (e) => {
                 if (this.isSyncing) return;
                 this.noteSize = parseInt(e.target.value, 10);
+                this.syncToPatch();
                 if (window.synthMidi) window.synthMidi.sendSeqNoteSize(this.noteSize);
             });
         }
@@ -710,6 +903,7 @@ class StepSequencerModule {
             loopSel.addEventListener('change', (e) => {
                 if (this.isSyncing) return;
                 this.loopMode = parseInt(e.target.value, 10);
+                this.syncToPatch();
                 if (window.synthMidi) window.synthMidi.sendSeqLoopMode(this.loopMode);
             });
         }
@@ -722,6 +916,7 @@ class StepSequencerModule {
                 this.scaleIdx = parseInt(e.target.value, 10);
                 const arpScaleSel = document.getElementById('arp-scale-select');
                 if (arpScaleSel) arpScaleSel.value = String(this.scaleIdx);
+                this.syncToPatch();
                 if (window.synthMidi) window.synthMidi.sendSeqScale(this.scaleIdx);
             });
         }
@@ -732,7 +927,12 @@ class StepSequencerModule {
             playSel.addEventListener('change', (e) => {
                 if (this.isSyncing) return;
                 this.playMode = parseInt(e.target.value, 10);
+                this.syncToPatch();
                 if (window.synthMidi) window.synthMidi.sendSeqPlayMode(this.playMode);
+                if (this.playMode === 0 && window.virtualKeybed) {
+                    window.virtualKeybed.clearSeqHighlight();
+                    window.virtualKeybed.seqRunning = false;
+                }
             });
         }
 
@@ -766,14 +966,15 @@ class StepSequencerModule {
         const btnAllBeats = document.getElementById('seq-beatloop-all-btn');
         if (btnAllBeats) {
             btnAllBeats.addEventListener('click', () => {
-                this.stepRange = 16;
-                this.userRangePreference = 16;
+                const targetRange = Math.max(16, this.userRangePreference || 32);
+                this.stepRange = targetRange;
+                this.userRangePreference = targetRange;
                 const stepsKnobEl = document.querySelector('.knob-container[data-cc="122"]');
                 if (stepsKnobEl && window.ccToKnobs && window.ccToKnobs.has(122)) {
                     window.ccToKnobs.get(122).forEach(k => {
-                        k.max = 16;
-                        stepsKnobEl.dataset.max = 16;
-                        k.setValue(16, false);
+                        k.max = 32;
+                        stepsKnobEl.dataset.max = 32;
+                        k.setValue(targetRange, false);
                     });
                 }
                 this.applyBeatSelection([1, 2, 3, 4]);
@@ -840,15 +1041,46 @@ class StepSequencerModule {
     }
 
     updateUI() {
-        const tieBtns = document.querySelectorAll('.btn-tie');
-        tieBtns.forEach((btn, idx) => {
-            const isTied = (this.tieMask & (1 << idx)) !== 0;
-            if (isTied) {
-                btn.classList.add('active');
-            } else {
-                btn.classList.remove('active');
+        const cards = document.querySelectorAll('.seq-step-card');
+        cards.forEach((card) => {
+            const stepIdx = parseInt(card.dataset.step, 10);
+            if (isNaN(stepIdx)) return;
+            const isTied = (this.tieMask & (1 << stepIdx)) !== 0;
+            const tieBtn = card.querySelector('.btn-tie');
+            if (tieBtn) {
+                tieBtn.classList.toggle('active', isTied);
             }
+            card.classList.toggle('active-step', stepIdx < this.stepRange);
+            card.classList.toggle('inactive-step', stepIdx >= this.stepRange);
         });
+    }
+
+    setLivePlayhead(step) {
+        if (this._lastPlayheadStep === step) return;
+        this._lastPlayheadStep = step;
+
+        if (window.virtualKeybed) {
+            if (step >= 0 && step < 32) {
+                window.virtualKeybed.seqVirtualStep = step;
+                window.virtualKeybed.lastSeqTime = performance.now();
+                const rawNote = (this.notes && this.notes[step] !== undefined) ? this.notes[step] : 0;
+                let finalNote = rawNote;
+                if (rawNote > 0 && (this.playMode === 1 || this.playMode === 2)) {
+                    const rootHeld = window.virtualKeybed.getLastHeldNote() || 60;
+                    finalNote = rawNote + (rootHeld - 60);
+                    finalNote = Math.max(1, Math.min(127, finalNote));
+                }
+                window.virtualKeybed.setSeqActiveNote(rawNote > 0 ? finalNote : null, step);
+            } else {
+                window.virtualKeybed.clearSeqHighlight();
+            }
+        } else {
+            document.querySelectorAll('.seq-step-card.playing-step').forEach(c => c.classList.remove('playing-step'));
+            if (step >= 0 && step < 32) {
+                const curCard = document.querySelector(`.seq-step-card[data-step="${step}"]`);
+                if (curCard) curCard.classList.add('playing-step');
+            }
+        }
     }
 }
 

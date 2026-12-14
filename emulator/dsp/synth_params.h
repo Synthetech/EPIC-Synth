@@ -40,6 +40,8 @@ extern char psMemCopy[13];
 extern char editBuf[10];
 
 extern int engineMode;
+extern int paraphonic_mode;
+extern int flt_trigger_mode;
 extern int poly1_wave1;
 extern int poly1_off1;
 
@@ -193,6 +195,13 @@ extern uint8_t RingModDepth_LCD;
 extern uint8_t RingModMix_LCD;
 extern uint8_t RingModLfo_LCD;
 extern uint8_t RingModTrk_LCD;
+
+extern uint8_t PanMode_LCD;
+extern uint8_t PanDepth_LCD;
+extern uint8_t PanRate_LCD;
+extern uint8_t PanCenter_LCD;
+extern uint8_t PanEnv_LCD;
+extern uint8_t PanPol_LCD;
 
 extern uint8_t ModWhlSel1_LCD;
 extern uint8_t ModWhlSel2_LCD;
@@ -437,7 +446,14 @@ typedef struct {
     uint8_t  seq_gate_lengths[32]; // 32 bytes: Per-step note gate length (0..3: 25%, 50%, 75%, TIE)
     uint16_t seq_ties_ext;         // 2 bytes: Steps 16..31 ties (steps 0..15 in seq_ties)
     uint8_t  seq_active_steps;     // 1 byte: 1..32 Sequencer active steps
-    uint8_t  reserved_expansion[179]; // 179 bytes padding to reach exactly 512 bytes total!
+    uint8_t  paraphonic_mode;      // 0=Off, 1=On
+    uint8_t  pan_mode;             // 0=OFF, 1..15
+    uint8_t  pan_depth;            // 0..127
+    uint8_t  pan_rate;             // 0..127
+    uint8_t  pan_center;           // 0..127 (default 64)
+    uint8_t  pan_env_mod;          // 0..3 (0=NONE, 1=FLT EG, 2=AMP EG, 3=VEL)
+    uint8_t  pan_polarity;         // 0=Normal (L->R), 1=Invert (R->L)
+    uint8_t  reserved_expansion[172]; // 172 bytes padding to reach exactly 512 bytes total!
 } SynthPreset;
 #pragma pack(pop)
 
@@ -473,6 +489,7 @@ extern uint32_t load_toast_until;
 
 void check_eeprom(void);
 void preset_init_cache(void);
+void build_default_user_preset(int i, SynthPreset *p);
 void preset_serialize_from_engine(SynthPreset* p, const char* name, uint8_t category);
 void preset_apply_to_engine(const SynthPreset* p);
 bool preset_load(uint8_t bank, uint8_t slot, SynthPreset* out_preset);

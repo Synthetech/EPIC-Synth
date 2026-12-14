@@ -262,6 +262,10 @@ class PresetManager {
         this.btnOpenModal  = document.getElementById('btn-open-preset-manager');
         this.btnQuickSave  = document.getElementById('btn-quick-save');
         this.selectMidiCh  = document.getElementById('global-midi-ch-select');
+        this.btnToggleDeviceSync = document.getElementById('btn-toggle-device-sync');
+        this.btnModalDeviceSync  = document.getElementById('btn-modal-device-sync');
+        const storedSync = localStorage.getItem('epic_device_sync_enabled');
+        this.deviceSyncEnabled = (storedSync !== null) ? (storedSync === 'true') : true;
 
         // Modal & Grid
         this.modal          = document.getElementById('preset-manager-modal');
@@ -366,6 +370,13 @@ class PresetManager {
         if (this.btnNext) {
             this.btnNext.addEventListener('click', () => this.stepPreset(1));
         }
+        if (this.btnToggleDeviceSync) {
+            this.btnToggleDeviceSync.addEventListener('click', () => this.toggleDeviceSync());
+        }
+        if (this.btnModalDeviceSync) {
+            this.btnModalDeviceSync.addEventListener('click', () => this.toggleDeviceSync());
+        }
+        this.updateDeviceSyncUI();
         if (this.btnOpenModal) {
             this.btnOpenModal.addEventListener('click', () => this.openModal());
         }
@@ -838,6 +849,39 @@ class PresetManager {
         this.loadPreset(this.activeBank, newSlot);
     }
 
+    updateDeviceSyncUI() {
+        const text = this.deviceSyncEnabled ? '&#8646; DEVICE SYNC: ON' : '&#8646; DEVICE SYNC: OFF';
+        const title = this.deviceSyncEnabled
+            ? 'Live Device Sync is ON: Selecting presets pulls & mirrors the hardware in real time for fast editing. (Click to switch to Web Library mode)'
+            : 'Live Device Sync is OFF: Selecting presets loads from Web/Emulator library (use PUSH to send to hardware). (Click to switch to Device Sync mode)';
+
+        if (this.btnToggleDeviceSync) {
+            this.btnToggleDeviceSync.classList.toggle('active', this.deviceSyncEnabled);
+            this.btnToggleDeviceSync.innerHTML = text;
+            this.btnToggleDeviceSync.title = title;
+        }
+        if (this.btnModalDeviceSync) {
+            this.btnModalDeviceSync.classList.toggle('active', this.deviceSyncEnabled);
+            this.btnModalDeviceSync.innerHTML = text;
+            this.btnModalDeviceSync.title = title;
+        }
+    }
+
+    toggleDeviceSync(forceState) {
+        this.deviceSyncEnabled = (forceState !== undefined) ? !!forceState : !this.deviceSyncEnabled;
+        localStorage.setItem('epic_device_sync_enabled', this.deviceSyncEnabled ? 'true' : 'false');
+        this.updateDeviceSyncUI();
+        if (this.deviceSyncEnabled) {
+            this.showToast('&#8646; Device Sync ON: Presets mirror hardware in real time');
+            const midi = window.synthMidi || window.midi;
+            if (midi && midi.activeOutput && typeof midi.requestActivePreset === 'function') {
+                midi.requestActivePreset();
+            }
+        } else {
+            this.showToast('&#8646; Device Sync OFF: Presets load Web Library (use PUSH to send to synth)');
+        }
+    }
+
     toggleActiveBank() {
         const nextBank = (this.activeBank === 0) ? 1 : 0;
         console.log(`[PresetManager] Toggling active bank to ${nextBank === 0 ? 'P (Factory)' : 'U (User)'}`);
@@ -869,17 +913,11 @@ class PresetManager {
 
         const targetArr = (bank === 0) ? this.factoryPresets : this.userPresets;
         const currentPreset = targetArr[this.activeSlot];
-
-        // 1. If preset data is already cached in memory, apply immediately to GUI
-        if (currentPreset && currentPreset.data && currentPreset.data.length >= 160 && (currentPreset.isLoaded || currentPreset.data.slice(11, 100).some(b => b > 0))) {
-            console.log(`[PresetManager] Applying cached preset data for Bank ${bank === 0 ? 'P' : 'U'} Slot ${this.activeSlot + 1}`);
-            this.applyPresetToGUI(currentPreset.data);
-        }
-
-        // 2. Dispatch MIDI commands to synthesizer
         const midi = window.synthMidi || window.midi;
-        if (midi && midi.activeOutput) {
-            // Cut notes and silence previous preset (stops any held arp notes)
+        const isDeviceConnected = !!(midi && midi.activeOutput);
+
+        if (this.deviceSyncEnabled && isDeviceConnected) {
+            // WORKFLOW 1: Fast Device Editing (Live Mirror)
             midi.sendRawMidi([0xB0, 120, 0], 'GUI CC 120 (ALL SOUND OFF)');
             midi.sendRawMidi([0xB0, 123, 0], 'GUI CC 123 (ALL NOTES OFF)');
             if (window.virtualKeybed) {
@@ -892,11 +930,39 @@ class PresetManager {
             }
 
             midi.sendProgramChange(this.activeSlot, this.activeBank);
-            const hasCleanData = currentPreset && currentPreset.isLoaded && currentPreset.data && currentPreset.data.length >= 160;
-            if (currentPreset && currentPreset.data && currentPreset.data.length >= 160) {
-                midi.sendAuditionPatch(currentPreset.data);
-            } else if (!hasCleanData) {
-                midi.requestPatchDump(this.activeBank, this.activeSlot);
+            if (this._patchDumpTimeout) clearTimeout(this._patchDumpTimeout);
+            this._patchDumpTimeout = setTimeout(() => {
+                const curMidi = window.synthMidi || window.midi;
+                if (curMidi && curMidi.activeOutput && this.deviceSyncEnabled) {
+                    curMidi.requestPatchDump(this.activeBank, this.activeSlot);
+                }
+            }, 60);
+        } else {
+            // WORKFLOW 2: Web / Emulator Library Mode
+            // 1. If preset data is already cached in memory, apply immediately to GUI
+            if (currentPreset && currentPreset.data && currentPreset.data.length >= 160 && (currentPreset.isLoaded || currentPreset.data.slice(11, 100).some(b => b > 0))) {
+                console.log(`[PresetManager] Applying cached preset data for Bank ${bank === 0 ? 'P' : 'U'} Slot ${this.activeSlot + 1}`);
+                this.applyPresetToGUI(currentPreset.data);
+            }
+
+            // 2. Dispatch MIDI commands to synthesizer
+            if (isDeviceConnected) {
+                // Cut notes and silence previous preset (stops any held arp notes)
+                midi.sendRawMidi([0xB0, 120, 0], 'GUI CC 120 (ALL SOUND OFF)');
+                midi.sendRawMidi([0xB0, 123, 0], 'GUI CC 123 (ALL NOTES OFF)');
+                if (window.virtualKeybed) {
+                    window.virtualKeybed.heldPhysicalKeys.clear();
+                    window.virtualKeybed.activeNotes.clear();
+                    document.querySelectorAll('.piano-key.active').forEach(el => el.classList.remove('active'));
+                }
+                if (window.wasmSynthAudio) {
+                    window.wasmSynthAudio.clearAudioBuffer();
+                }
+
+                midi.sendProgramChange(this.activeSlot, this.activeBank);
+                if (currentPreset && currentPreset.data && currentPreset.data.length >= 160) {
+                    midi.sendAuditionPatch(currentPreset.data);
+                }
             }
         }
     }
@@ -916,19 +982,15 @@ class PresetManager {
             document.querySelectorAll('.piano-key.active').forEach(el => el.classList.remove('active'));
         }
 
-        // Immediately apply preset data to GUI controls!
-        const targetArr = (this.activeBank === 0) ? this.factoryPresets : this.userPresets;
-        if (targetArr[this.activeSlot] && targetArr[this.activeSlot].isLoaded && targetArr[this.activeSlot].data && targetArr[this.activeSlot].data.length >= 160) {
-            console.log(`[PresetManager] Applying preset from Program Change: Bank ${this.activeBank === 0 ? 'P' : 'U'} Slot ${this.activeSlot + 1}`);
-            this.applyPresetToGUI(targetArr[this.activeSlot].data);
-        }
-
-        const midi = window.synthMidi || window.midi;
-        if (midi && midi.activeOutput) {
-            if (this.activeBank === 1 && this.dirtySlots && this.dirtySlots.has(this.activeSlot) && targetArr[this.activeSlot] && targetArr[this.activeSlot].data) {
-                midi.sendAuditionPatch(targetArr[this.activeSlot].data);
-            } else {
+        if (this.deviceSyncEnabled) {
+            const midi = window.synthMidi || window.midi;
+            if (midi && midi.activeOutput) {
                 midi.requestPatchDump(this.activeBank, this.activeSlot);
+            }
+        } else {
+            const targetArr = (this.activeBank === 0) ? this.factoryPresets : this.userPresets;
+            if (targetArr[this.activeSlot] && targetArr[this.activeSlot].data && targetArr[this.activeSlot].data.length >= 160) {
+                this.applyPresetToGUI(targetArr[this.activeSlot].data);
             }
         }
     }
@@ -2791,17 +2853,16 @@ class PresetManager {
 
     onMidiConnected() {
         if (this._syncTimer) clearTimeout(this._syncTimer);
-        this._syncTimer = setTimeout(() => {
-            const midi = window.synthMidi || window.midi;
-            if (midi && typeof midi.requestActivePreset === 'function') {
-                console.log("[PresetManager] Querying current active preset from H5...");
-                midi.requestActivePreset();
+        const midi = window.synthMidi || window.midi;
+        if (midi && midi.activeOutput) {
+            console.log(`[PresetManager] Connected to ${midi.activeOutput.name || 'hardware'}.`);
+            if (this.deviceSyncEnabled && typeof midi.requestActivePreset === 'function') {
+                this._syncTimer = setTimeout(() => {
+                    console.log("[PresetManager] Live Device Sync active: querying active preset from hardware...");
+                    midi.requestActivePreset();
+                }, 200);
             }
-            setTimeout(() => {
-                console.log("[PresetManager] Background syncing Bank U names from H5...");
-                this.syncUserBankFromHardware();
-            }, 600);
-        }, 250);
+        }
     }
 
     updateSyncButtonState(inProgress, customText = null) {

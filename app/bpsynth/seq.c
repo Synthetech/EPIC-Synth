@@ -1,4 +1,5 @@
 #include "seq.h"
+#include <stdio.h>
 #include "main.h"
 #include "synth_params.h"
 #include "audio_engine.h"
@@ -14,6 +15,7 @@ volatile SeqPattern customSeqPatterns[8];
 volatile uint8_t selectedSeqPatternIdx = 0;
 uint8_t seq_edit_cursor = 0;
 volatile uint8_t seq_step = 0;
+volatile bool seq_step_was_tied = false;
 volatile uint8_t seq_enabled = 0;
 uint8_t seq_edit_mode = 0;
 uint8_t seq_held_note = 0;
@@ -104,8 +106,24 @@ void seq_rebuild_step_pool(void) {
             for (int i = 8; i < 16; i++) seq_step_pool[p++] = i;
             break;
         case SEQ_BL_ALL: // All beats (steps 0..31)
-        default:
             for (int i = 0; i < 32; i++) seq_step_pool[p++] = i;
+            break;
+        default:
+            if (seq_beat_loop == 15) { // Beats 1-4 (0x0F, steps 0..15)
+                for (int i = 0; i < 16; i++) seq_step_pool[p++] = i;
+            } else if (seq_beat_loop >= 16 && seq_beat_loop < 255) { // 8-bit beatmask (Beats 1..8)
+                for (int b = 0; b < 8; b++) {
+                    if (seq_beat_loop & (1U << b)) {
+                        int base = b * 4;
+                        for (int s = 0; s < 4; s++) {
+                            seq_step_pool[p++] = (uint8_t)(base + s);
+                        }
+                    }
+                }
+            }
+            if (p == 0) {
+                for (int i = 0; i < 32; i++) seq_step_pool[p++] = i;
+            }
             break;
     }
     seq_pool_size = p;
@@ -115,8 +133,86 @@ void seq_rebuild_step_pool(void) {
     seq_step = seq_step_pool[seq_virtual_step];
 }
 
+void seq_format_beat_loop_name(uint8_t mode, char *buf, int buf_len) {
+    if (!buf || buf_len <= 0) return;
+    if (mode < SEQ_BL_COUNT) {
+        snprintf(buf, buf_len, "%s", seq_beat_loop_names[mode]);
+        return;
+    }
+    if (mode == 15) {
+        snprintf(buf, buf_len, "B1-4 (1-16)");
+        return;
+    }
+    if (mode == 255) {
+        snprintf(buf, buf_len, "ALL");
+        return;
+    }
+    int pos = 0;
+    buf[0] = '\0';
+    for (int b = 0; b < 8; b++) {
+        if (mode & (1U << b)) {
+            int written = snprintf(buf + pos, buf_len - pos, "%s%d", (pos > 0) ? "," : "B", b + 1);
+            if (written > 0 && pos + written < buf_len) {
+                pos += written;
+            } else {
+                break;
+            }
+        }
+    }
+    if (pos == 0) snprintf(buf, buf_len, "ALL");
+}
+
+static volatile bool seq_chop_expand_pending = false;
+
+uint8_t seq_beat_loop_to_mask(uint8_t bl_mode) {
+    switch (bl_mode) {
+        case 0:
+        case 255: return 0xFF;
+        case 1:   return 0x01;
+        case 2:   return 0x02;
+        case 3:   return 0x04;
+        case 4:   return 0x08;
+        case 5:   return 0x03;
+        case 6:   return 0x06;
+        case 7:   return 0x0C;
+        case 8:   return 0x05;
+        case 9:   return 0x0A;
+        case 10:  return 0x09;
+        case 11:  return 0x07;
+        case 12:  return 0x0E;
+        case 13:  return 0x0B;
+        case 14:  return 0x0D;
+        case 15:  return 0x0F;
+        default:  return bl_mode;
+    }
+}
+
+uint8_t seq_mask_to_beat_loop(uint8_t mask) {
+    if (mask == 0 || mask == 255) return 0;
+    if ((mask & 0xF0) == 0) {
+        switch (mask & 0x0F) {
+            case 0x01: return 1;
+            case 0x02: return 2;
+            case 0x04: return 3;
+            case 0x08: return 4;
+            case 0x03: return 5;
+            case 0x06: return 6;
+            case 0x0C: return 7;
+            case 0x05: return 8;
+            case 0x0A: return 9;
+            case 0x09: return 10;
+            case 0x07: return 11;
+            case 0x0E: return 12;
+            case 0x0B: return 13;
+            case 0x0D: return 14;
+            case 0x0F: return 15;
+        }
+    }
+    return mask;
+}
+
 void seq_set_beat_loop(uint8_t bl_mode) {
-    if (bl_mode >= SEQ_BL_COUNT) bl_mode = 0;
+    if (bl_mode == 255) bl_mode = 0;
     
     // Check if sequencer is currently actively playing
     bool is_playing = (seq_play_mode > 0 && 
@@ -133,12 +229,19 @@ void seq_set_beat_loop(uint8_t bl_mode) {
         seq_beat_loop = bl_mode;
         seq_rebuild_step_pool();
         volatile SeqPattern* ptn = &customSeqPatterns[0];
-        if (ptn->range > seq_pool_size) {
+        if (seq_chop_expand_pending || ptn->range > seq_pool_size) {
             ptn->range = seq_pool_size;
+            seq_active_steps = seq_pool_size;
         }
+        seq_chop_expand_pending = false;
         seq_send_live_beat_loop(seq_beat_loop);
         seq_send_live_range(ptn->range);
     }
+}
+
+void seq_set_beat_loop_chop(uint8_t bl_mode) {
+    seq_chop_expand_pending = true;
+    seq_set_beat_loop(bl_mode);
 }
 
 const uint8_t scale_lut[9][12] = {
@@ -290,6 +393,8 @@ void seq_tick_playback(void) {
             audio_seq_note_off(last_seq_midi_note);
             last_seq_midi_note = 0;
         }
+        audio_seq_all_notes_off();
+        seq_step_was_tied = false;
         __set_PRIMASK(primask);
         return;
     }
@@ -300,6 +405,8 @@ void seq_tick_playback(void) {
             audio_seq_note_off(last_seq_midi_note);
             last_seq_midi_note = 0;
         }
+        audio_seq_all_notes_off();
+        seq_step_was_tied = false;
         __set_PRIMASK(primask);
         return;
     }
@@ -340,9 +447,11 @@ void seq_tick_playback(void) {
         seq_pending_beat_loop = 255;
         seq_rebuild_step_pool();
         pool_lim = (seq_pool_size >= 1 && seq_pool_size <= 32) ? seq_pool_size : 32;
-        if (ptn->range > pool_lim) {
+        if (seq_chop_expand_pending || ptn->range > pool_lim) {
             ptn->range = pool_lim;
+            seq_active_steps = pool_lim;
         }
+        seq_chop_expand_pending = false;
         current_range = (ptn->range >= 1 && ptn->range <= pool_lim) ? ptn->range : pool_lim;
         seq_virtual_step = 0;
         seq_dir = 1;
@@ -419,6 +528,7 @@ void seq_tick_playback(void) {
         was_tied = ((ptn->ties & (1U << (last_played_step & 31))) != 0) ||
                    (ptn->gate_lengths[last_played_step & 31] == 3);
     }
+    seq_step_was_tied = was_tied;
 
     seq_gate_released = false;
 
@@ -605,6 +715,8 @@ bool handle_seq_midi_note(uint8_t status, uint8_t note, uint8_t vel) {
                         audio_seq_note_off(last_seq_midi_note);
                         last_seq_midi_note = 0;
                     }
+                    audio_seq_all_notes_off();
+                    seq_step_was_tied = false;
                     seq_reset_flag = 1;
                     seq_reset_clock_phase();
                     screen_dirty = true;
@@ -662,6 +774,13 @@ void handle_sequencer_sysex_stream(uint8_t seq_cmd, uint8_t *payload, uint16_t p
                 uint8_t low_byte  = (uint8_t)(((payload[2] & 0x0F) << 4) | (payload[3] & 0x0F));
                 ptn->ties = ((uint16_t)high_byte << 8) | low_byte;
             }
+            for (int s = 0; s < 32; s++) {
+                if ((ptn->ties & (1U << s)) != 0) {
+                    ptn->gate_lengths[s] = 3;
+                } else if (ptn->gate_lengths[s] == 3) {
+                    ptn->gate_lengths[s] = 1;
+                }
+            }
             break;
         }
 
@@ -693,6 +812,8 @@ void handle_sequencer_sysex_stream(uint8_t seq_cmd, uint8_t *payload, uint16_t p
                         audio_seq_note_off(last_seq_midi_note);
                         last_seq_midi_note = 0;
                     }
+                    audio_seq_all_notes_off();
+                    seq_step_was_tied = false;
                     seq_keys_held = 0;
                     last_kb_note = 0;
                     seq_reset_flag = 1;
@@ -839,10 +960,9 @@ void handle_sequencer_sysex_stream(uint8_t seq_cmd, uint8_t *payload, uint16_t p
                 } else {
                     val1 = (uint8_t)(payload[0] & 0x0F);
                 }
-                if (val1 < SEQ_BL_COUNT) {
-                    seq_set_beat_loop(val1);
-                    screen_dirty = true;
-                }
+                if (val1 == 255) val1 = 0;
+                seq_set_beat_loop(val1);
+                screen_dirty = true;
             }
             break;
         }

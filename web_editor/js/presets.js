@@ -111,17 +111,21 @@ class PresetManager {
         for (let i = 0; i < 149; i++) {
             buf[14 + i] = data160[11 + i] || 0;
         }
-        // Engine mode mapping
+        // Engine mode mapping (0=Super, 2=Classic Poly, 3=Classic Mono, 4=4-OP FM)
         const origEng = data160[11] || 0;
         if (origEng === 0) {
             buf[14] = 0; // Super Osc
             buf[170] = 0;
         } else if (origEng === 4) {
-            buf[14] = 2; // 4-OP FM
+            buf[14] = 4; // 4-OP FM
             buf[170] = 0;
         } else {
-            buf[14] = 1; // Classic
+            buf[14] = (origEng === 3) ? 3 : 2; // Classic Poly (2) or Classic Mono (3)
             buf[170] = (origEng === 3) ? 1 : 0; // 1=Mono, 0=Poly
+            if (origEng === 1) {
+                if (buf[17] === 0 && buf[15] !== 0) buf[17] = buf[15];
+                if (buf[20] === 0 && buf[16] !== 0) buf[20] = buf[16];
+            }
         }
         // Phase 2: Dual Filters & Pre-Drive defaults
         buf[163] = 127; // flt2_cutoff
@@ -329,6 +333,10 @@ class PresetManager {
         this.btnModalArrowNav  = document.getElementById('btn-modal-arrow-nav');
         const storedNav = localStorage.getItem('epic_arrow_preset_nav');
         this.arrowPresetNavEnabled = (storedNav !== null) ? (storedNav === 'true') : true;
+        this.btnToggleDeviceSync = document.getElementById('btn-toggle-device-sync');
+        this.btnModalDeviceSync  = document.getElementById('btn-modal-device-sync');
+        const storedSync = localStorage.getItem('epic_device_sync_enabled');
+        this.deviceSyncEnabled = (storedSync !== null) ? (storedSync === 'true') : true;
         this.btnOpenModal  = document.getElementById('btn-open-preset-manager');
         this.btnQuickSave  = document.getElementById('btn-quick-save');
         this.selectMidiCh  = document.getElementById('global-midi-ch-select');
@@ -413,6 +421,10 @@ class PresetManager {
         this.btnImportSyx  = document.getElementById('btn-import-syx');
         this.inputSyxFile  = document.getElementById('input-syx-file');
         this.btnSaveAll    = document.getElementById('btn-save-all-presets');
+        this.btnPullActive = document.getElementById('btn-pull-active-preset');
+        this.btnPullActiveModal = document.getElementById('btn-pull-active-preset-modal');
+        this.btnPushActive = document.getElementById('btn-push-active-preset');
+        this.btnPushActiveModal = document.getElementById('btn-push-active-preset-modal');
     }
 
     bindEvents() {
@@ -444,6 +456,13 @@ class PresetManager {
             this.btnModalArrowNav.addEventListener('click', () => this.toggleArrowNav());
         }
         this.updateArrowNavUI();
+        if (this.btnToggleDeviceSync) {
+            this.btnToggleDeviceSync.addEventListener('click', () => this.toggleDeviceSync());
+        }
+        if (this.btnModalDeviceSync) {
+            this.btnModalDeviceSync.addEventListener('click', () => this.toggleDeviceSync());
+        }
+        this.updateDeviceSyncUI();
         if (this.btnOpenModal) {
             this.btnOpenModal.addEventListener('click', () => this.openModal());
         }
@@ -459,6 +478,22 @@ class PresetManager {
         // Quick Save from Header
         if (this.btnQuickSave) {
             this.btnQuickSave.addEventListener('click', () => this.quickSaveActivePatch());
+        }
+
+        // Pull Active from Header & Modal
+        if (this.btnPullActive) {
+            this.btnPullActive.addEventListener('click', () => this.pullActivePresetFromHardware());
+        }
+        if (this.btnPullActiveModal) {
+            this.btnPullActiveModal.addEventListener('click', () => this.pullActivePresetFromHardware());
+        }
+
+        // Push Active to Hardware from Header & Modal
+        if (this.btnPushActive) {
+            this.btnPushActive.addEventListener('click', () => this.pushActivePresetToHardware());
+        }
+        if (this.btnPushActiveModal) {
+            this.btnPushActiveModal.addEventListener('click', () => this.pushActivePresetToHardware());
         }
 
         // Custom Quick Save Dialog Actions
@@ -613,17 +648,20 @@ class PresetManager {
                 let srcData;
                 if (this.popoutBank === this.activeBank && this.popoutSlot === this.activeSlot) {
                     srcData = this.captureCurrentGuiToPreset(patch.name, patch.category);
-                } else if (patch.data && patch.data.length >= 160) {
+                } else if (patch.data && patch.data.length >= 512) {
                     srcData = new Uint8Array(patch.data);
+                } else if (patch.data && patch.data.length >= 160) {
+                    srcData = this.expand160To512(patch.data);
                 } else {
-                    srcData = new Uint8Array(160);
+                    srcData = new Uint8Array(512);
                 }
 
-                const nameStr = (patch.name || `PATCH ${this.popoutSlot + 1}`).padEnd(10, ' ').substring(0, 10);
-                for (let i = 0; i < 10; i++) {
+                const nameStr = (patch.name || `PATCH ${this.popoutSlot + 1}`).padEnd(12, ' ').substring(0, 12);
+                for (let i = 0; i < 12; i++) {
                     srcData[i] = nameStr.charCodeAt(i);
                 }
-                srcData[10] = (patch.category || 0) & 0x0F;
+                srcData[12] = 0;
+                srcData[13] = (patch.category || 0) & 0x0F;
 
                 this.stagingDock[targetDock] = {
                     name: patch.name,
@@ -658,17 +696,20 @@ class PresetManager {
                     srcData = this.captureCurrentGuiToPreset(srcPreset.name, srcPreset.category);
                     srcPreset.data = new Uint8Array(srcData);
                     srcPreset.isLoaded = true;
-                } else if (srcPreset && srcPreset.data && srcPreset.data.length >= 160) {
+                } else if (srcPreset && srcPreset.data && srcPreset.data.length >= 512) {
                     srcData = new Uint8Array(srcPreset.data);
+                } else if (srcPreset && srcPreset.data && srcPreset.data.length >= 160) {
+                    srcData = this.expand160To512(srcPreset.data);
                 } else {
-                    srcData = new Uint8Array(160);
+                    srcData = new Uint8Array(512);
                 }
 
-                const nameStr = (srcPreset.name || `PATCH ${srcSlot + 1}`).padEnd(10, ' ').substring(0, 10);
-                for (let i = 0; i < 10; i++) {
+                const nameStr = (srcPreset.name || `PATCH ${srcSlot + 1}`).padEnd(12, ' ').substring(0, 12);
+                for (let i = 0; i < 12; i++) {
                     srcData[i] = nameStr.charCodeAt(i);
                 }
-                srcData[10] = (srcPreset.category || 0) & 0x0F;
+                srcData[12] = 0;
+                srcData[13] = (srcPreset.category || 0) & 0x0F;
 
                 this.closePopout();
 
@@ -821,9 +862,14 @@ class PresetManager {
             return false;
         };
 
-        // Global Left/Right Arrow Keys for Auditioning Presets
+        // Global 2D Grid Arrow Keys and < > for Auditioning Presets
         window.addEventListener('keydown', (e) => {
-            if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
+            const isLeft = (e.key === 'ArrowLeft' || e.key === '<');
+            const isRight = (e.key === 'ArrowRight' || e.key === '>');
+            const isUp = (e.key === 'ArrowUp');
+            const isDown = (e.key === 'ArrowDown');
+
+            if (!isLeft && !isRight && !isUp && !isDown) return;
             if (!this.arrowPresetNavEnabled) return;
 
             const activeEl = document.activeElement;
@@ -833,10 +879,18 @@ class PresetManager {
             e.preventDefault();
             e.stopPropagation();
 
-            if (e.key === 'ArrowLeft') {
-                this.stepPreset(-1);
-            } else if (e.key === 'ArrowRight') {
-                this.stepPreset(1);
+            const isModalOpen = (this.modal && !this.modal.classList.contains('hidden'));
+
+            if (isModalOpen) {
+                if (isUp) this.stepPresetGrid(-1, 0);
+                else if (isDown) this.stepPresetGrid(1, 0);
+                else if (isLeft) this.stepPresetGrid(0, -1);
+                else if (isRight) this.stepPresetGrid(0, 1);
+            } else {
+                if (isUp) this.stepPreset(-5);
+                else if (isDown) this.stepPreset(5);
+                else if (isLeft) this.stepPreset(-1);
+                else if (isRight) this.stepPreset(1);
             }
         }, true);
 
@@ -945,22 +999,73 @@ class PresetManager {
     }
 
     stepPreset(delta) {
-        let newSlot = this.activeSlot + delta;
-        if (newSlot >= this.TOTAL_PRESETS) newSlot = 0;
-        if (newSlot < 0) newSlot = this.TOTAL_PRESETS - 1;
+        let newSlot = (this.activeSlot + delta) % this.TOTAL_PRESETS;
+        if (newSlot < 0) newSlot += this.TOTAL_PRESETS;
         this.loadPreset(this.activeBank, newSlot);
+    }
+
+    getGridColumns() {
+        if (!this.presetGrid) return 5;
+        try {
+            const style = window.getComputedStyle(this.presetGrid);
+            const cols = style.getPropertyValue('grid-template-columns').trim().split(/\s+/).length;
+            return (cols > 0) ? cols : 5;
+        } catch (e) {
+            return 5;
+        }
+    }
+
+    stepPresetGrid(rowDelta, colDelta) {
+        if (!this.presetGrid) {
+            this.stepPreset(rowDelta * 5 + colDelta);
+            return;
+        }
+        const visibleCards = Array.from(this.presetGrid.querySelectorAll('.preset-card:not(.dimmed)'));
+        if (visibleCards.length === 0) {
+            this.stepPreset(rowDelta * 5 + colDelta);
+            return;
+        }
+
+        const targetBank = this.viewBank;
+        let currIdx = visibleCards.findIndex(c => parseInt(c.getAttribute('data-slot'), 10) === this.activeSlot && targetBank === this.activeBank);
+        if (currIdx === -1) {
+            currIdx = 0;
+        }
+
+        const cols = this.getGridColumns();
+        const total = visibleCards.length;
+
+        let nextIdx;
+        if (rowDelta !== 0) {
+            nextIdx = currIdx + (rowDelta * cols);
+            if (nextIdx < 0) {
+                const remCol = currIdx % cols;
+                const lastRowStart = Math.floor((total - 1) / cols) * cols;
+                nextIdx = lastRowStart + remCol;
+                if (nextIdx >= total) nextIdx -= cols;
+                if (nextIdx < 0) nextIdx = 0;
+            } else if (nextIdx >= total) {
+                nextIdx = currIdx % cols;
+                if (nextIdx >= total) nextIdx = total - 1;
+            }
+        } else {
+            nextIdx = (currIdx + colDelta + total) % total;
+        }
+
+        const targetSlot = parseInt(visibleCards[nextIdx].getAttribute('data-slot'), 10);
+        this.loadPreset(targetBank, targetSlot);
     }
 
     updateArrowNavUI() {
         if (this.btnToggleArrowNav) {
             this.btnToggleArrowNav.classList.toggle('active', this.arrowPresetNavEnabled);
-            this.btnToggleArrowNav.textContent = this.arrowPresetNavEnabled ? '◀▶ KEYS: ON' : '◀▶ KEYS: OFF';
-            this.btnToggleArrowNav.title = `Laptop Left/Right Arrow Keys to change presets is ${this.arrowPresetNavEnabled ? 'ENABLED' : 'DISABLED'} (Click to toggle)`;
+            this.btnToggleArrowNav.textContent = this.arrowPresetNavEnabled ? '▲▼ / ◀▶ KEYS' : 'KEYS: OFF';
+            this.btnToggleArrowNav.title = `Laptop Arrow Keys (Up/Down/Left/Right or < >) to change presets is ${this.arrowPresetNavEnabled ? 'ENABLED' : 'DISABLED'} (Click to toggle)`;
         }
         if (this.btnModalArrowNav) {
             this.btnModalArrowNav.classList.toggle('active', this.arrowPresetNavEnabled);
-            this.btnModalArrowNav.textContent = this.arrowPresetNavEnabled ? '◀▶ ARROW AUDITION: ON' : '◀▶ ARROW AUDITION: OFF';
-            this.btnModalArrowNav.title = `Laptop Left/Right Arrow Keys to change presets is ${this.arrowPresetNavEnabled ? 'ENABLED' : 'DISABLED'} (Click to toggle)`;
+            this.btnModalArrowNav.textContent = this.arrowPresetNavEnabled ? '▲▼ / ◀▶ AUDITION: ON' : 'AUDITION: OFF';
+            this.btnModalArrowNav.title = `Laptop Arrow Keys (Up/Down/Left/Right or < >) to change presets is ${this.arrowPresetNavEnabled ? 'ENABLED' : 'DISABLED'} (Click to toggle)`;
         }
     }
 
@@ -968,6 +1073,39 @@ class PresetManager {
         this.arrowPresetNavEnabled = (forceState !== undefined) ? !!forceState : !this.arrowPresetNavEnabled;
         localStorage.setItem('epic_arrow_preset_nav', this.arrowPresetNavEnabled ? 'true' : 'false');
         this.updateArrowNavUI();
+    }
+
+    updateDeviceSyncUI() {
+        const text = this.deviceSyncEnabled ? '&#8646; DEVICE SYNC: ON' : '&#8646; DEVICE SYNC: OFF';
+        const title = this.deviceSyncEnabled
+            ? 'Live Device Sync is ON: Selecting presets pulls & mirrors the hardware in real time for fast editing. (Click to switch to Web Library mode)'
+            : 'Live Device Sync is OFF: Selecting presets loads from Web/Emulator library (use PUSH to send to hardware). (Click to switch to Device Sync mode)';
+
+        if (this.btnToggleDeviceSync) {
+            this.btnToggleDeviceSync.classList.toggle('active', this.deviceSyncEnabled);
+            this.btnToggleDeviceSync.innerHTML = text;
+            this.btnToggleDeviceSync.title = title;
+        }
+        if (this.btnModalDeviceSync) {
+            this.btnModalDeviceSync.classList.toggle('active', this.deviceSyncEnabled);
+            this.btnModalDeviceSync.innerHTML = text;
+            this.btnModalDeviceSync.title = title;
+        }
+    }
+
+    toggleDeviceSync(forceState) {
+        this.deviceSyncEnabled = (forceState !== undefined) ? !!forceState : !this.deviceSyncEnabled;
+        localStorage.setItem('epic_device_sync_enabled', this.deviceSyncEnabled ? 'true' : 'false');
+        this.updateDeviceSyncUI();
+        if (this.deviceSyncEnabled) {
+            this.showToast('&#8646; Device Sync ON: Presets mirror hardware in real time');
+            const midi = window.synthMidi || window.midi;
+            if (midi && midi.activeOutput && typeof midi.requestActivePreset === 'function') {
+                midi.requestActivePreset();
+            }
+        } else {
+            this.showToast('&#8646; Device Sync OFF: Presets load Web Library (use PUSH to send to synth)');
+        }
     }
 
     toggleActiveBank() {
@@ -995,32 +1133,23 @@ class PresetManager {
             if (prevActive) prevActive.classList.remove('active');
             if (this.viewBank === this.activeBank) {
                 const newActive = this.presetGrid.querySelector(`.preset-card[data-slot="${this.activeSlot}"]`);
-                if (newActive) newActive.classList.add('active');
+                if (newActive) {
+                    newActive.classList.add('active');
+                    if (typeof newActive.scrollIntoView === 'function') {
+                        newActive.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+                    }
+                }
             }
         }
 
         const targetArr = (bank === 0) ? this.factoryPresets : this.userPresets;
         const currentPreset = targetArr[this.activeSlot];
-
-        // 1. If preset data is already cached in memory, apply immediately to GUI
-        if (currentPreset && currentPreset.data && currentPreset.data.length >= 160 && (currentPreset.isLoaded || currentPreset.data.slice(11, 100).some(b => b > 0))) {
-            console.log(`[PresetManager] Applying cached preset data for Bank ${bank === 0 ? 'P' : 'U'} Slot ${this.activeSlot + 1}`);
-            this.applyPresetToGUI(currentPreset.data);
-        }
-
-        // 2. Synchronize Virtual EEPROM slot in WASM engine if User Bank
-        if (bank === 1 && currentPreset && currentPreset.data && currentPreset.data.length >= 160) {
-            const synth = window.wasmSynthAudio || window.wasmSynth;
-            if (synth && typeof synth.writeEeprom === 'function') {
-                const patch512 = (currentPreset.data.length >= 512) ? currentPreset.data : this.expand160To512(currentPreset.data);
-                synth.writeEeprom(0x0100 + (this.activeSlot * 512), patch512);
-            }
-        }
-
-        // 3. Dispatch MIDI commands to synthesizer
         const midi = window.synthMidi || window.midi;
-        if (midi && midi.activeOutput) {
-            // Cut notes and silence previous preset (stops any held arp notes)
+        const isDeviceConnected = !!(midi && midi.activeOutput);
+
+        if (this.deviceSyncEnabled && isDeviceConnected) {
+            // WORKFLOW 1: Fast Device Editing (Live Mirror)
+            // Silence previous notes and send Program Change + Patch Dump Request to hardware
             midi.sendRawMidi([0xB0, 120, 0], 'GUI CC 120 (ALL SOUND OFF)');
             midi.sendRawMidi([0xB0, 123, 0], 'GUI CC 123 (ALL NOTES OFF)');
             if (window.virtualKeybed) {
@@ -1039,11 +1168,54 @@ class PresetManager {
             }
 
             midi.sendProgramChange(this.activeSlot, this.activeBank);
-            const hasCleanData = currentPreset && currentPreset.isLoaded && currentPreset.data && currentPreset.data.length >= 160;
-            if (currentPreset && currentPreset.data && currentPreset.data.length >= 160) {
-                midi.sendAuditionPatch(currentPreset.data);
-            } else if (!hasCleanData) {
-                midi.requestPatchDump(this.activeBank, this.activeSlot);
+            if (this._patchDumpTimeout) clearTimeout(this._patchDumpTimeout);
+            this._patchDumpTimeout = setTimeout(() => {
+                const curMidi = window.synthMidi || window.midi;
+                if (curMidi && curMidi.activeOutput && this.deviceSyncEnabled) {
+                    curMidi.requestPatchDump(this.activeBank, this.activeSlot);
+                }
+            }, 60);
+        } else {
+            // WORKFLOW 2: Web / Emulator Library Mode
+            // 1. If preset data is already cached in memory, apply immediately to GUI
+            if (currentPreset && currentPreset.data && currentPreset.data.length >= 160 && (currentPreset.isLoaded || currentPreset.data.slice(11, 100).some(b => b > 0))) {
+                console.log(`[PresetManager] Applying cached preset data for Bank ${bank === 0 ? 'P' : 'U'} Slot ${this.activeSlot + 1}`);
+                this.applyPresetToGUI(currentPreset.data);
+            }
+
+            // 2. Synchronize Virtual EEPROM slot in WASM engine if User Bank
+            if (bank === 1 && currentPreset && currentPreset.data && currentPreset.data.length >= 160) {
+                const synth = window.wasmSynthAudio || window.wasmSynth;
+                if (synth && typeof synth.writeEeprom === 'function') {
+                    const patch512 = (currentPreset.data.length >= 512) ? currentPreset.data : this.expand160To512(currentPreset.data);
+                    synth.writeEeprom(0x0100 + (this.activeSlot * 512), patch512);
+                }
+            }
+
+            // 3. Dispatch MIDI commands to synthesizer
+            if (isDeviceConnected) {
+                // Cut notes and silence previous preset (stops any held arp notes)
+                midi.sendRawMidi([0xB0, 120, 0], 'GUI CC 120 (ALL SOUND OFF)');
+                midi.sendRawMidi([0xB0, 123, 0], 'GUI CC 123 (ALL NOTES OFF)');
+                if (window.virtualKeybed) {
+                    if (typeof window.virtualKeybed.resetArpSeqVisualizer === 'function') {
+                        window.virtualKeybed.resetArpSeqVisualizer();
+                    } else {
+                        window.virtualKeybed.heldPhysicalKeys.clear();
+                        window.virtualKeybed.activeNotes.clear();
+                        document.querySelectorAll('.piano-key.active, .piano-key.arp-active, .piano-key.seq-active').forEach(el => {
+                            el.classList.remove('active', 'arp-active', 'seq-active');
+                        });
+                    }
+                }
+                if (window.wasmSynthAudio) {
+                    window.wasmSynthAudio.clearAudioBuffer();
+                }
+
+                midi.sendProgramChange(this.activeSlot, this.activeBank);
+                if (currentPreset && currentPreset.data && currentPreset.data.length >= 160) {
+                    midi.sendAuditionPatch(currentPreset.data);
+                }
             }
         }
     }
@@ -1069,19 +1241,15 @@ class PresetManager {
             }
         }
 
-        // Immediately apply preset data to GUI controls!
-        const targetArr = (this.activeBank === 0) ? this.factoryPresets : this.userPresets;
-        if (targetArr[this.activeSlot] && targetArr[this.activeSlot].isLoaded && targetArr[this.activeSlot].data && targetArr[this.activeSlot].data.length >= 160) {
-            console.log(`[PresetManager] Applying preset from Program Change: Bank ${this.activeBank === 0 ? 'P' : 'U'} Slot ${this.activeSlot + 1}`);
-            this.applyPresetToGUI(targetArr[this.activeSlot].data);
-        }
-
-        const midi = window.synthMidi || window.midi;
-        if (midi && midi.activeOutput) {
-            if (this.activeBank === 1 && this.dirtySlots && this.dirtySlots.has(this.activeSlot) && targetArr[this.activeSlot] && targetArr[this.activeSlot].data) {
-                midi.sendAuditionPatch(targetArr[this.activeSlot].data);
-            } else {
+        if (this.deviceSyncEnabled) {
+            const midi = window.synthMidi || window.midi;
+            if (midi && midi.activeOutput) {
                 midi.requestPatchDump(this.activeBank, this.activeSlot);
+            }
+        } else {
+            const targetArr = (this.activeBank === 0) ? this.factoryPresets : this.userPresets;
+            if (targetArr[this.activeSlot] && targetArr[this.activeSlot].data && targetArr[this.activeSlot].data.length >= 160) {
+                this.applyPresetToGUI(targetArr[this.activeSlot].data);
             }
         }
     }
@@ -1096,72 +1264,61 @@ class PresetManager {
                 targetArr[slot].data = new Uint8Array(rawBytes);
                 targetArr[slot].isLoaded = true;
                 let nameStr = '';
-                for (let i = 0; i < 9; i++) {
+                for (let i = 0; i < 12; i++) {
                     const b = rawBytes[i];
                     nameStr += (b >= 32 && b <= 126) ? String.fromCharCode(b) : ' ';
                 }
                 targetArr[slot].name = nameStr.trimEnd() || `PATCH ${slot + 1}`;
-                targetArr[slot].category = rawBytes[10];
+                targetArr[slot].category = (typeof rawBytes[13] === 'number') ? rawBytes[13] : (rawBytes[10] || 0);
                 console.log(`[Preset Dump] Received Slot U:${slot + 1} "${targetArr[slot].name}" (Cat: ${targetArr[slot].category})`);
             }
             this.advanceToNextDumpSlot(slot);
             return;
         }
 
-        // 1. If this slot was recently saved in the Web Controller, reject incoming hardware echo dumps!
-        if (bank === 1 && this.lastSavedSlot === slot && (Date.now() - (this.lastSavedTime || 0)) < 4000) {
+        const isUserPull = !!this.isPullingActive;
+        this.isPullingActive = false;
+
+        // 1. If this slot was recently saved in the Web Controller, reject incoming hardware echo dumps (unless explicit pull)!
+        if (!isUserPull && bank === 1 && this.lastSavedSlot === slot && (Date.now() - (this.lastSavedTime || 0)) < 4000) {
             console.log(`[PresetManager] Ignoring hardware dump echo for freshly saved Slot U:${slot + 1}`);
             return;
         }
 
-        // 2. If this slot in Bank U is currently dirty (modified or swapped, waiting to be committed),
-        // DO NOT let the stale dump from hardware overwrite our new data!
-        if (bank === 1 && this.dirtySlots && this.dirtySlots.has(slot)) {
-            console.log(`[PresetManager] Preserving dirty swapped/edited slot U${slot + 1} against stale hardware dump`);
-            if (this.activeBank === 1 && this.activeSlot === slot && this.userPresets[slot] && this.userPresets[slot].data) {
-                this.applyPresetToGUI(this.userPresets[slot].data);
-            }
-            return;
-        }
-
-        // 3. Protect populated user presets from having custom names overwritten by generic hardware names ("USER ###" or "INIT ###")
-        // 3. Protect populated user presets from having custom sound data & names overwritten by generic hardware names ("USER ###" or "INIT ###")
-        let preservedName = null;
-        let shouldPreserveSoundData = false;
-        if (bank === 1 && this.userPresets[slot] && this.userPresets[slot].isLoaded) {
-            let incomingName = '';
-            for (let i = 0; i < 9; i++) {
-                const b = rawBytes[i];
-                incomingName += (b >= 32 && b <= 126) ? String.fromCharCode(b) : ' ';
-            }
-            incomingName = incomingName.trim();
-            const currentName = (this.userPresets[slot].name || '').trim();
-            const isIncomingGeneric = (incomingName.startsWith('USER ') || incomingName.startsWith('INIT ') || incomingName === '' || incomingName === 'PATCH');
-            const isCurrentCustom = (currentName && !currentName.startsWith('USER ') && !currentName.startsWith('INIT '));
-            const hasExistingCustomSound = this.userPresets[slot].data && this.userPresets[slot].data.slice(14, 150).some(b => b > 0);
-            if (isIncomingGeneric && (isCurrentCustom || hasExistingCustomSound)) {
-                console.warn(`[PresetManager] Preserving local user preset "${currentName}" (U:${slot + 1}) against blank/generic incoming dump ("${incomingName}")`);
-                preservedName = currentName;
-                shouldPreserveSoundData = true;
-            }
+        // Clear any dirty flag for this slot since we now have fresh data from hardware
+        if (this.dirtySlots) {
+            this.dirtySlots.delete(slot);
         }
 
         const targetArr = (bank === 0) ? this.factoryPresets : this.userPresets;
         if (targetArr[slot]) {
-            if (!shouldPreserveSoundData) {
-                targetArr[slot].data = new Uint8Array(rawBytes);
-                targetArr[slot].category = rawBytes[10];
-            }
-            targetArr[slot].isLoaded = true;
             let nameStr = '';
-            for (let i = 0; i < 9; i++) {
+            for (let i = 0; i < 12; i++) {
                 const b = rawBytes[i];
                 nameStr += (b >= 32 && b <= 126) ? String.fromCharCode(b) : ' ';
             }
-            targetArr[slot].name = preservedName || nameStr.trimEnd() || `PATCH ${slot + 1}`;
+            nameStr = nameStr.trimEnd();
+            const dumpName = nameStr || `PATCH ${slot + 1}`;
+            const isGenericDump = dumpName.startsWith('USER ') || dumpName.startsWith('INIT ');
+            const localHasCustom = targetArr[slot].name && !targetArr[slot].name.trim().startsWith('USER ') && !targetArr[slot].name.trim().startsWith('INIT ');
+
+            // Always accept sound data from hardware dump
+            targetArr[slot].data = new Uint8Array(rawBytes);
+            if (isGenericDump && localHasCustom && !this.isPullingActive && !this.deviceSyncEnabled) {
+                console.log(`[PresetManager] Preserving local custom name "${targetArr[slot].name}" against generic dump "${dumpName}" while updating sound data`);
+            } else {
+                targetArr[slot].name = dumpName;
+            }
+            targetArr[slot].category = (typeof rawBytes[13] === 'number') ? rawBytes[13] : (rawBytes[10] || 0);
+            targetArr[slot].isLoaded = true;
+
             if (bank === 1) {
                 if (!this.isDumpingAllPatches) {
                     this.saveLocalUserPresets();
+                    if (window.wasmSynthAudio && typeof window.wasmSynthAudio.writeEeprom === 'function') {
+                        const patch512 = (targetArr[slot].data.length >= 512) ? targetArr[slot].data : this.expand160To512(targetArr[slot].data);
+                        window.wasmSynthAudio.writeEeprom(0x0100 + (slot * 512), patch512);
+                    }
                 }
                 if (this.committedUserPresets) {
                     this.committedUserPresets[slot] = {
@@ -1172,12 +1329,6 @@ class PresetManager {
                     };
                 }
             }
-        }
-
-        // If performing automated sequential full dump from H5 hardware, advance to next slot
-        if (this.isDumpingAllPatches && bank === 1) {
-            this.handleSequentialDumpArrival(slot);
-            return;
         }
 
         // Always sync active state and GUI controls to the patch dump from synth
@@ -1192,28 +1343,22 @@ class PresetManager {
         }
         console.log(`[PresetManager] Applying patch dump to GUI: "${targetArr[slot]?.name || ''}" (Bank ${bank === 0 ? 'P' : 'U'}, Slot ${slot + 1})`);
         this.applyPresetToGUI(targetArr[slot].data);
-        if (shouldPreserveSoundData && bank === 1) {
-            const m = window.synthMidi || window.midi;
-            if (m && m.activeOutput) {
-                m.sendAuditionPatch(targetArr[slot].data);
-                m.sendPatchDump(1, slot, targetArr[slot].data);
-            }
+        if (!this.isDumpingAllPatches) {
+            this.showToast(`✓ Received ${bank === 0 ? 'P' : 'U'}:${String(slot + 1).padStart(3, '0')} "${targetArr[slot].name}" from Synth!`);
         }
+        this.isPullingActive = false;
     }
 
     applyPresetToGUI(rawBytes) {
         if (!rawBytes || rawBytes.length < 160) return;
         const d = (rawBytes instanceof Uint8Array) ? rawBytes : new Uint8Array(rawBytes);
 
-        // Immediately apply to DSP audio engine (both WASM worklet and hardware MIDI)
+        // Apply to WASM worklet audio engine if active
         const synth = window.wasmSynthAudio || window.wasmSynth;
         if (synth && typeof synth.loadPreset === 'function') {
             synth.loadPreset(d);
         }
         const midi = window.synthMidi || window.midi;
-        if (midi && midi.activeOutput && midi.activeOutput.id !== 'wasm-internal') {
-            midi.sendAuditionPatch(d);
-        }
         if (midi && typeof midi.clearCcCache === 'function') {
             midi.clearCcCache();
         }
@@ -1264,32 +1409,37 @@ class PresetManager {
 
             // 1. Voice Engine
             let engineMode = 0;
+            const rawEng = d[11 + off];
             if (is512) {
-                const rawEng = d[14];
                 if (rawEng === 0) engineMode = 0;
                 else if (rawEng === 4) engineMode = 4;
+                else if (rawEng === 2 && (d[22] > 0 || (d[23] > 0 && d[17] === 0 && d[19] === 0))) engineMode = 4;
                 else engineMode = (rawEng === 3 || d[170] === 1) ? 3 : 1;
             } else {
-                engineMode = d[11] <= 4 ? d[11] : 0;
+                if (rawEng === 0) engineMode = 0;
+                else if (rawEng === 4) engineMode = 4;
+                else if (rawEng === 3) engineMode = 3;
+                else engineMode = 1;
             }
             if (typeof window.switchEngine === 'function') {
                 window.switchEngine(engineMode, false);
             }
 
             // 2. Oscillators & Engine-specific Controls
-            const osc1Wave = (engineMode === 1 || engineMode === 2) ? (d[14 + off] || d[12 + off] || 0) : (engineMode === 3 ? d[27 + off] : 0);
-            setSelect('poly2-wave1-select', osc1Wave);
-            setSelect('mono-wave1-select', osc1Wave);
+            const polyWave1 = (rawEng === 1 && d[14 + off] === 0 && d[12 + off] !== 0) ? d[12 + off] : d[14 + off];
+            const polyWave2 = d[15 + off];
+            const monoWave1 = d[27 + off];
+            const monoWave2 = d[28 + off];
+            setSelect('poly2-wave1-select', (engineMode === 3) ? monoWave1 : polyWave1);
+            setSelect('mono-wave1-select', (engineMode === 1 || engineMode === 2) ? polyWave1 : monoWave1);
 
-            const osc2Wave = (engineMode === 1 || engineMode === 2) ? d[15 + off] : (engineMode === 3 ? d[28 + off] : 0);
-            setSelect('poly2-wave2-select', osc2Wave);
-            setSelect('mono-wave2-select', osc2Wave);
+            setSelect('poly2-wave2-select', (engineMode === 3) ? monoWave2 : polyWave2);
+            setSelect('mono-wave2-select', (engineMode === 1 || engineMode === 2) ? polyWave2 : monoWave2);
 
-            const rawW3 = is512 ? (d[178] !== undefined ? d[178] : d[29 + off]) : d[29 + off];
+            const rawW3 = is512 ? ((d[178] !== undefined && d[178] !== 0) ? d[178] : d[29 + off]) : d[29 + off];
             setSelect('mono-wave3-select', (rawW3 <= 4) ? rawW3 : (rawW3 & 0x03));
 
             setSelect('super-wave-select', d[24 + off] <= 2 ? d[24 + off] : 0);
-            setKnob(94, d[25 + off]); // Spread (CC 94)
             if (is512) {
                 setKnobById('super-stereo-width-knob', d[184] !== undefined ? d[184] : 96);
             }
@@ -1302,12 +1452,12 @@ class PresetManager {
             setKnob(56, Math.max(0, Math.min(126, toSigned(d[23 + off]) + 63))); // fm_ratio
 
             // Tuning & Detune
-            const poly2Off1 = toSigned(d[17 + off]);
+            const poly2Off1 = (rawEng === 1 && d[17 + off] === 0 && d[13 + off] !== 0) ? toSigned(d[13 + off]) : toSigned(d[17 + off]);
             const poly2Off2 = toSigned(d[18 + off]);
-            const monoTune1 = (Math.abs(toSigned(d[31 + off])) > 24) ? Math.round((toSigned(d[31 + off]) * 24) / 63) : toSigned(d[31 + off]);
-            const monoTune2 = (Math.abs(toSigned(d[32 + off])) > 24) ? Math.round((toSigned(d[32 + off]) * 24) / 63) : toSigned(d[32 + off]);
-            const off1Val = (engineMode === 1 || engineMode === 2) ? poly2Off1 : ((engineMode === 3) ? monoTune1 : toSigned(d[13 + off]));
-            const off2Val = (engineMode === 1 || engineMode === 2) ? poly2Off2 : ((engineMode === 3) ? monoTune2 : 0);
+            const monoTune1 = Math.max(-24, Math.min(24, Math.round((toSigned(d[31 + off]) * 24) / 63)));
+            const monoTune2 = Math.max(-24, Math.min(24, Math.round((toSigned(d[32 + off]) * 24) / 63)));
+            const off1Val = (engineMode === 3) ? monoTune1 : poly2Off1;
+            const off2Val = (engineMode === 3) ? monoTune2 : poly2Off2;
             const cc11Val = Math.max(0, Math.min(127, Math.round(((off1Val + 24) * 127) / 48)));
             const cc12Val = Math.max(0, Math.min(127, Math.round(((off2Val + 24) * 127) / 48)));
             setKnob(11, cc11Val);
@@ -1329,17 +1479,12 @@ class PresetManager {
                 setSelect('sub-oct-select', d[172] || 0);
                 const subVolVal = d[173] || 0;
                 const fmDepthVal = d[174] || 0;
-                const fmEnvVal = Math.max(0, Math.min(127, toSigned(d[175] || 0) + 64));
+                const fmEnvVal = Math.max(0, Math.min(126, toSigned(d[175] || 0) + 63));
                 setKnobById('sub-vol-knob', subVolVal);
                 setKnobById('fm-depth-knob', fmDepthVal);
                 setKnobById('fm-env-mod-knob', fmEnvVal);
-                if (midi && midi.activeOutput && typeof midi.sendCC === 'function') {
-                    midi.sendCC(96, subVolVal, true);
-                    midi.sendCC(97, fmDepthVal, true);
-                    midi.sendCC(98, fmEnvVal, true);
-                }
                 setKnobById('analog-drift-knob', d[177] || 0);
-                setKnobById('super-stereo-width-knob', d[184] || 96);
+                setKnobById('super-stereo-width-knob', d[184] !== undefined ? d[184] : 96);
 
                 // Classic Mono
                 setKnobById('mono-drift-knob', d[177] || 0);
@@ -1360,7 +1505,7 @@ class PresetManager {
             setKnob(7, d[40 + off]);  // Amp Volume
             setKnob(57, d[41 + off]); // Trem Depth
             setKnob(58, d[42 + off]); // Trem Speed
-            setSelect('trem-wave-select', d[43 + off] <= 4 ? d[43 + off] : 0);
+            setSelect('trem-wave-select', d[43 + off] <= 5 ? d[43 + off] : 0);
             setKnob(82, d[44 + off]); // Trem Atk
             setKnob(83, d[45 + off]); // Trem Sus
             setKnob(84, d[46 + off]); // Trem Rel
@@ -1422,6 +1567,9 @@ class PresetManager {
             }
 
             // 5. PWM
+            if (typeof window.updatePwmModeUI === 'function') {
+                window.updatePwmModeUI(d[63 + off], d[64 + off]);
+            }
             setKnob(99, d[63 + off]); // PWM Waveshape
             setKnob(69, d[64 + off]); // PWM Depth
             setKnob(70, d[65 + off]); // PWM Rate
@@ -1517,6 +1665,34 @@ class PresetManager {
                     window.visualizers.updateFilter2('type', 0);
                 }
             }
+
+            // Paraphonic Mode (per-preset setting at offset 333)
+            const isPara = (is512 && d[333] !== undefined) ? (d[333] > 0) : false;
+            if (typeof window.updateParaphonicUI === 'function') {
+                window.updateParaphonicUI(isPara, true);
+            }
+
+            // Panning FX (offsets 334..339)
+            const panMode = (is512 && d[334] !== undefined && d[334] <= 15) ? d[334] : 0;
+            let panDepth = (is512 && d[335] !== undefined && d[335] <= 127) ? d[335] : 64;
+            let panRate = (is512 && d[336] !== undefined && d[336] <= 127) ? d[336] : 64;
+            let panCenter = (is512 && d[337] !== undefined && d[337] <= 127) ? d[337] : 64;
+            // Default uninitialized or zeroed centers to 64 (center)
+            if (panDepth === 0 && panRate === 0 && panCenter === 0) {
+                panDepth = 64;
+                panRate = 64;
+                panCenter = 64;
+            } else if (panCenter === 0 && (panMode === 0 || (panDepth === 0 && panRate === 0))) {
+                panCenter = 64;
+            }
+            const panEnvMod = (is512 && d[338] !== undefined && d[338] <= 3) ? d[338] : 0;
+            const panPol = (is512 && d[339] !== undefined && d[339] <= 2) ? d[339] : 0;
+            if (typeof window.updatePanUI === 'function') {
+                window.updatePanUI(panMode, panDepth, panRate, panCenter, panEnvMod, panPol, false);
+            }
+            setSelect('pan-mode-select', panMode);
+            setSelect('pan-env-select', panEnvMod);
+            setSelect('pan-pol-select', panPol);
 
             // 7. Effects
             // Delay
@@ -1660,7 +1836,7 @@ class PresetManager {
                     const seqPlayMode = d[148 + off] <= 3 ? d[148 + off] : 0;
                     const seqLoopMode = d[149 + off] <= 3 ? d[149 + off] : 0;
                     const seqScaleIdx = d[150 + off] <= 8 ? d[150 + off] : 0;
-                    const seqBeatLoop = (d[151 + off] !== undefined && d[151 + off] <= 10) ? d[151 + off] : 0;
+                    const seqBeatLoop = (d[151 + off] !== undefined && d[151 + off] !== 255) ? d[151 + off] : 0;
 
                     window.stepSequencer.loadPresetSequence({
                         notes: seqNotes,
@@ -1681,7 +1857,7 @@ class PresetManager {
                     const seqPlayMode = d[148] <= 3 ? d[148] : 0;
                     const seqLoopMode = d[149] <= 3 ? d[149] : 0;
                     const seqScaleIdx = d[150] <= 8 ? d[150] : 0;
-                    const seqBeatLoop = (d[151] !== undefined && d[151] <= 10) ? d[151] : 0;
+                    const seqBeatLoop = (d[151] !== undefined && d[151] !== 255) ? d[151] : 0;
 
                     window.stepSequencer.loadPresetSequence({
                         notes: seqNotes,
@@ -1778,10 +1954,10 @@ class PresetManager {
             data[14] = 4; // FM (canonical hardware 4)
             data[170] = 0;
         } else if (activeEngine === 3) {
-            data[14] = 1; // Classic
+            data[14] = 3; // Classic Mono
             data[170] = 1; // Mono
         } else {
-            data[14] = 1; // Classic
+            data[14] = 2; // Classic Poly
             data[170] = 0; // Poly
         }
 
@@ -1790,39 +1966,47 @@ class PresetManager {
         const cc12 = getKnob(12, 64);
         const off1Val = Math.max(-24, Math.min(24, Math.round((cc11 * 48) / 127) - 24));
         const off2Val = Math.max(-24, Math.min(24, Math.round((cc12 * 48) / 127) - 24));
+        const cc94 = getKnob(94, 20);
 
-        // poly1
-        data[15] = getSelect('poly1-wave1-select', 0);
-        data[16] = toSignedByte(off1Val);
+        if (activeEngine === 1 || activeEngine === 2) {
+            // Classic Poly active: update poly1/poly2 waveforms, tune, and detune
+            const w1 = getSelect('poly2-wave1-select', 0);
+            const w2 = getSelect('poly2-wave2-select', 0);
+            data[15] = w1;
+            data[16] = toSignedByte(off1Val);
+            data[17] = w1;
+            data[18] = w2;
+            data[19] = cc94;
+            data[20] = toSignedByte(off1Val);
+            data[21] = toSignedByte(off2Val);
+        } else if (activeEngine === 3) {
+            // Classic Mono active: update mono waveforms, tune, and detune
+            data[30] = getSelect('mono-wave1-select', 0);
+            data[31] = getSelect('mono-wave2-select', 0);
+            data[32] = getSelect('mono-wave3-select', 0);
+            data[33] = cc94;
+            data[34] = toSignedByte(Math.round((off1Val * 63) / 24));
+            data[35] = toSignedByte(Math.round((off2Val * 63) / 24));
+        } else if (activeEngine === 0) {
+            // Super Osc active: update super wave and spread
+            data[27] = getSelect('super-wave-select', 0);
+            data[28] = cc94;
+        }
 
-        // poly2
-        data[17] = getSelect('poly2-wave1-select', 0);
-        data[18] = getSelect('poly2-wave2-select', 0);
-        data[19] = getKnob(94, 64); // detune
-        data[20] = toSignedByte(off1Val);
-        data[21] = toSignedByte(off2Val);
-
-        // FM
+        // Always capture non-shared engine-specific selects
         data[22] = getSelect('fm-template-select', 0);
         data[23] = getKnob(53, 0); // index
         data[24] = toSignedByte(Math.max(-63, Math.min(63, getKnob(54, 63) - 63))); // envdep
         data[25] = getKnob(55, 0); // feedback
         data[26] = toSignedByte(Math.max(-63, Math.min(63, getKnob(56, 63) - 63))); // ratio
-
-        // Super
         data[27] = getSelect('super-wave-select', 0);
-        data[28] = getKnob(94, 64); // spread
-
-        // Mono / Poly Sync & Pitch Mod
         data[29] = getSwitch('poly-sync-switch') ? 1 : 0;
-        data[30] = getSelect('mono-wave1-select', 0);
-        data[31] = getSelect('mono-wave2-select', 0);
         data[32] = getSelect('mono-wave3-select', 0);
-        data[33] = getKnob(94, 64); // detune
-        data[34] = toSignedByte(Math.round((off1Val * 63) / 24));
-        data[35] = toSignedByte(Math.round((off2Val * 63) / 24));
-        const xpEl = document.getElementById('poly-sync-eg-knob') || document.getElementById('poly-xpitch-knob') || document.getElementById('mono-sync-eg-knob') || document.getElementById('mono-xpitch-knob');
-        const xpVal = (xpEl && xpEl._rotaryKnob) ? xpEl._rotaryKnob.value : getKnob(31, getKnob(30, 63));
+
+        const xpEl = (activeEngine === 3)
+            ? (document.getElementById('mono-sync-eg-knob') || document.getElementById('poly-sync-eg-knob'))
+            : (document.getElementById('poly-sync-eg-knob') || document.getElementById('mono-sync-eg-knob'));
+        const xpVal = (xpEl && xpEl._rotaryKnob) ? xpEl._rotaryKnob.value : getKnob(30, 63);
         data[36] = toSignedByte(Math.max(-63, Math.min(63, xpVal - 63)));
 
         // 5. Amp & Tremolo (37..51)
@@ -1972,7 +2156,7 @@ class PresetManager {
             data[151] = (typeof window.stepSequencer.playMode === 'number') ? (window.stepSequencer.playMode & 0x03) : 0;
             data[152] = (typeof window.stepSequencer.loopMode === 'number') ? (window.stepSequencer.loopMode & 0x03) : 0;
             data[153] = (typeof window.stepSequencer.scaleIdx === 'number') ? (window.stepSequencer.scaleIdx & 0x0F) : 0;
-            data[154] = (typeof window.stepSequencer.beatLoopMode === 'number') ? (window.stepSequencer.beatLoopMode & 0x0F) : 0;
+            data[154] = (typeof window.stepSequencer.beatLoopMode === 'number') ? (window.stepSequencer.beatLoopMode & 0xFF) : 0;
         }
 
         // Phase 2: Dual Filters & Pre-Drive (163..169)
@@ -1989,7 +2173,7 @@ class PresetManager {
         data[172] = getSelect('sub-oct-select', 0);
         data[173] = getKnobById('sub-vol-knob', 0);
         data[174] = getKnobById('fm-depth-knob', 0);
-        data[175] = toSignedByte(Math.max(-64, Math.min(63, getKnobById('fm-env-mod-knob', 64) - 64)));
+        data[175] = toSignedByte(Math.max(-63, Math.min(63, getKnobById('fm-env-mod-knob', 63) - 63)));
         data[176] = 0; // pwm_phase_mode (control removed from Web UI; keep struct byte zeroed for 512B compat)
         const isMonoActive = document.getElementById('subpanel-engine-3') && document.getElementById('subpanel-engine-3').classList.contains('active');
         data[177] = isMonoActive ? getKnobById('mono-drift-knob', 0) : getKnobById('analog-drift-knob', 0);
@@ -2024,6 +2208,20 @@ class PresetManager {
             data[331] = (fullTies >> 24) & 0xFF;
             data[332] = (typeof window.stepSequencer.stepRange === 'number') ? Math.max(1, Math.min(32, window.stepSequencer.stepRange)) : 16;
         }
+
+        // Phase 5: Paraphonic Mode (333)
+        data[333] = getSwitch('paraphonic-switch');
+
+        // Phase 6: Panning FX (334..339)
+        const panModeSel = document.getElementById('pan-mode-select');
+        const panEnvSel = document.getElementById('pan-env-select');
+        const panPolSel = document.getElementById('pan-pol-select');
+        data[334] = panModeSel ? parseInt(panModeSel.value, 10) : 0;
+        data[335] = (window.panKnobs && window.panKnobs.depth) ? window.panKnobs.depth.value : 64;
+        data[336] = (window.panKnobs && window.panKnobs.rate) ? window.panKnobs.rate.value : 64;
+        data[337] = (window.panKnobs && window.panKnobs.center) ? window.panKnobs.center.value : 64;
+        data[338] = panEnvSel ? parseInt(panEnvSel.value, 10) : 0;
+        data[339] = panPolSel ? parseInt(panPolSel.value, 10) : 0;
 
         return data;
     }
@@ -2551,20 +2749,55 @@ class PresetManager {
             if (this.confirmBtnCancel) this.confirmBtnCancel.textContent = "CANCEL";
             if (this.confirmBtnAlt) this.confirmBtnAlt.classList.add('hidden');
             this.confirmPendingAction = () => {
-                const copyData = new Uint8Array(source.data || 160);
-                const nameStr = (source.name || `PATCH ${dstSlot + 1}`).padEnd(10, ' ').substring(0, 10);
-                for (let i = 0; i < 10; i++) {
+                let copyData;
+                if (source.data && source.data.length >= 512) {
+                    copyData = new Uint8Array(source.data);
+                } else if (source.data && source.data.length >= 160) {
+                    copyData = this.expand160To512(source.data);
+                } else {
+                    copyData = new Uint8Array(512);
+                }
+
+                const cleanName = (source.name || `PATCH ${dstSlot + 1}`).trim().substring(0, 9).padEnd(9, ' ');
+                const nameStr = cleanName.padEnd(12, ' ').substring(0, 12);
+                for (let i = 0; i < 12; i++) {
                     copyData[i] = nameStr.charCodeAt(i);
                 }
-                copyData[10] = (source.category || 0) & 0x0F;
+                copyData[12] = 0;
+                copyData[13] = (source.category || 0) & 0x0F;
 
                 this.userPresets[dstSlot] = {
-                    name: source.name.padEnd(9, ' ').substring(0, 9),
+                    name: cleanName,
                     category: source.category,
                     data: copyData,
                     isLoaded: true
                 };
-                this.markSlotDirty(dstSlot);
+
+                // Sync to WASM Virtual EEPROM
+                const synth = window.wasmSynthAudio || window.wasmSynth;
+                if (synth && typeof synth.writeEeprom === 'function') {
+                    synth.writeEeprom(0x0100 + (dstSlot * 512), copyData);
+                }
+
+                // Transmit full 512-byte patch dump to physical synth if connected
+                const midi = window.synthMidi || window.midi;
+                if (midi && midi.activeOutput) {
+                    midi.sendPatchDump(1, dstSlot, copyData);
+                    this.dirtySlots.delete(dstSlot);
+                    if (this.committedUserPresets) {
+                        this.committedUserPresets[dstSlot] = {
+                            name: cleanName,
+                            category: source.category,
+                            data: new Uint8Array(copyData),
+                            isLoaded: true
+                        };
+                    }
+                    this.lastSavedSlot = dstSlot;
+                    this.lastSavedTime = Date.now();
+                } else {
+                    this.markSlotDirty(dstSlot);
+                }
+
                 this.saveLocalUserPresets();
                 // Complete copy mode without resetting bank so user sees their new patch in Bank U
                 this.copyModeSource = null;
@@ -2575,11 +2808,8 @@ class PresetManager {
                 if (this.activeBank === 1 && this.activeSlot === dstSlot) {
                     this.renderHeaderBezel();
                     this.applyPresetToGUI(copyData);
-                    const midi = window.synthMidi || window.midi;
-                    if (midi && midi.activeOutput) {
-                        midi.sendAuditionPatch(copyData);
-                    }
                 }
+                this.showToast(`✓ Copied "${cleanName.trim()}" to U:${dstNumStr}!`);
             };
             this.confirmDialog.classList.remove('hidden');
         }
@@ -2634,6 +2864,42 @@ class PresetManager {
         this.toastTimer = setTimeout(() => {
             if (this.presetToast) this.presetToast.classList.add('hidden');
         }, 2600);
+    }
+
+    pullActivePresetFromHardware() {
+        const midi = window.synthMidi || window.midi;
+        if (!midi || !midi.activeOutput) {
+            this.showToast("Cannot pull: MIDI Out not connected!", true);
+            return;
+        }
+        this.lastSavedTime = 0;
+        if (this.dirtySlots) this.dirtySlots.delete(this.activeSlot);
+        this.isPullingActive = true;
+        const bankName = (this.activeBank === 0) ? 'P' : 'U';
+        const slotNum = String(this.activeSlot + 1).padStart(3, '0');
+        this.showToast(`⤓ Requesting ${bankName}:${slotNum} from Synth...`);
+        midi.requestPatchDump(this.activeBank, this.activeSlot);
+    }
+
+    pushActivePresetToHardware() {
+        const midi = window.synthMidi || window.midi;
+        if (!midi || !midi.activeOutput) {
+            this.showToast("Cannot push: MIDI Out not connected!", true);
+            return;
+        }
+        const currentPreset = (this.activeBank === 0)
+            ? this.factoryPresets[this.activeSlot]
+            : this.userPresets[this.activeSlot];
+        if (!currentPreset || !currentPreset.data) {
+            this.showToast("Cannot push: active preset has no sound data!", true);
+            return;
+        }
+        const targetSlot = this.activeSlot;
+        const patch512 = (currentPreset.data.length >= 512) ? currentPreset.data : this.expand160To512(currentPreset.data);
+        midi.sendPatchDump(1, targetSlot, patch512);
+
+        const slotNum = String(targetSlot + 1).padStart(3, '0');
+        this.showToast(`✓ Pushed "${currentPreset.name.trim()}" to Hardware Slot U:${slotNum}!`);
     }
 
     quickSaveActivePatch() {
@@ -2736,11 +3002,6 @@ class PresetManager {
         }
         if (midi && midi.activeOutput) {
             midi.sendPatchDump(1, targetSlot, capturedData);
-            setTimeout(() => {
-                if (midi && midi.activeOutput) {
-                    midi.sendProgramChange(targetSlot, 1);
-                }
-            }, 60);
         }
 
         // Switch active selection to the newly saved User Preset
@@ -2872,11 +3133,6 @@ class PresetManager {
         }
         if (midi && midi.activeOutput) {
             midi.sendPatchDump(1, slot, capturedData);
-            setTimeout(() => {
-                if (midi && midi.activeOutput) {
-                    midi.sendProgramChange(slot, 1);
-                }
-            }, 60);
         }
 
         // Switch active selection to this User Preset
@@ -3084,17 +3340,16 @@ class PresetManager {
 
     onMidiConnected() {
         if (this._syncTimer) clearTimeout(this._syncTimer);
-        this._syncTimer = setTimeout(() => {
-            const midi = window.synthMidi || window.midi;
-            if (midi && typeof midi.requestActivePreset === 'function') {
-                console.log("[PresetManager] Querying current active preset from H5...");
-                midi.requestActivePreset();
+        const midi = window.synthMidi || window.midi;
+        if (midi && midi.activeOutput) {
+            console.log(`[PresetManager] Connected to ${midi.activeOutput.name || 'hardware'}.`);
+            if (this.deviceSyncEnabled && typeof midi.requestActivePreset === 'function') {
+                this._syncTimer = setTimeout(() => {
+                    console.log("[PresetManager] Live Device Sync active: querying active preset from hardware...");
+                    midi.requestActivePreset();
+                }, 200);
             }
-            setTimeout(() => {
-                console.log("[PresetManager] Background syncing Bank U names from H5...");
-                this.syncUserBankFromHardware();
-            }, 600);
-        }, 250);
+        }
     }
 
     updateSyncButtonState(inProgress, customText = null) {

@@ -84,10 +84,16 @@ function initApp() {
     knobElements.forEach((el, i) => {
         try {
             const cc = parseInt(el.dataset.cc, 10);
+            const panParam = el.dataset.panParam;
             const knobOptions = {
                 onChange: (val) => {
                     if (!isNaN(cc) && window.synthMidi) {
                         window.synthMidi.sendCC(cc, val);
+                    }
+                    if (panParam && window.synthMidi) {
+                        if (panParam === 'depth') window.synthMidi.sendPanDepth(val);
+                        else if (panParam === 'rate') window.synthMidi.sendPanRate(val);
+                        else if (panParam === 'center') window.synthMidi.sendPanCenter(val);
                     }
                     // Keep duplicate knobs with same CC synchronized across engine subpanels
                     if (!isNaN(cc) && ccToKnobs.has(cc)) {
@@ -127,9 +133,20 @@ function initApp() {
                     }
                     return `${val}`;
                 };
+            } else if (panParam === 'center') {
+                knobOptions.displayFn = (val) => {
+                    const offset = val - 64;
+                    if (offset === 0) return 'CTR';
+                    return (offset > 0) ? `R${offset}` : `L${Math.abs(offset)}`;
+                };
             }
 
             const knob = new RotaryKnob(el, knobOptions);
+
+            if (panParam) {
+                if (!window.panKnobs) window.panKnobs = {};
+                window.panKnobs[panParam] = knob;
+            }
 
             if (!isNaN(cc)) {
                 if (!ccToKnobs.has(cc)) {
@@ -408,6 +425,11 @@ function setupThemeSwitcher() {
  */
 
 function isFxCombinationAllowed(em, swWave, ft, delay, chorus, phaser, reverb) {
+    // All FX combinations are unlocked in EPIC2. The DSP engine dynamically budgets voices.
+    return true;
+}
+
+function legacy_isFxCombinationAllowed(em, swWave, ft, delay, chorus, phaser, reverb) {
     const count = (delay ? 1 : 0) + (chorus ? 1 : 0) + (phaser ? 1 : 0) + (reverb ? 1 : 0);
     if (count === 0) return true;
 
@@ -710,6 +732,18 @@ function setupEngineSwitcher() {
             syncHeaderGroup.style.display = (idx === 1 || idx === 3) ? 'flex' : 'none';
         }
 
+        // Paraphonic applies across Super Osc (0), Classic Poly (1), 4-OP FM (4)
+        const paraHeaderGroup = document.getElementById('osc-para-header-group');
+        if (paraHeaderGroup) {
+            if (idx === 3) { // Classic Mono: dim since mono is 1-voice
+                paraHeaderGroup.style.opacity = '0.35';
+                paraHeaderGroup.style.pointerEvents = 'none';
+            } else {
+                paraHeaderGroup.style.opacity = '1';
+                paraHeaderGroup.style.pointerEvents = 'auto';
+            }
+        }
+
         evaluateFxAndFilterLimits();
     };
     window.switchEngine = switchEngine;
@@ -887,16 +921,35 @@ function setupDropdownCCs() {
         }
     }
 
-    // CC 121 (Classic Poly vs Mono switch from hardware) -> switch cleanly between Classic Poly (1) / Classic Mono (3) tab
-    if (window.synthMidi) {
-        window.synthMidi.registerCCListener(121, (val) => {
-            const activeTab = document.querySelector('.engine-tab-btn.active');
-            const cur = activeTab ? parseInt(activeTab.dataset.engine, 10) : 0;
-            if ((cur === 1 || cur === 3) && typeof window.switchEngine === 'function') {
-                const target = (val > 63) ? 3 : 1;
-                if (cur !== target) window.switchEngine(target, false);
-            }
+    // Paraphonic Header Switch (CC 121)
+    const paraSwitch = document.getElementById('paraphonic-switch');
+    const paraHeaderGroup = document.getElementById('osc-para-header-group');
+
+    const updateParaphonicUI = (isPara, notifyMidi = false) => {
+        if (paraHeaderGroup) {
+            paraHeaderGroup.classList.toggle('active', isPara);
+        }
+        if (paraSwitch && paraSwitch.checked !== isPara) {
+            paraSwitch.checked = isPara;
+        }
+        if (notifyMidi && window.synthMidi) {
+            window.synthMidi.sendCC(121, isPara ? 127 : 0);
+        }
+    };
+    window.updateParaphonicUI = updateParaphonicUI;
+
+    if (paraSwitch) {
+        paraSwitch.addEventListener('change', (e) => {
+            const isPara = e.target.checked;
+            updateParaphonicUI(isPara, true);
         });
+
+        if (window.synthMidi) {
+            window.synthMidi.registerCCListener(121, (val) => {
+                const isPara = val > 63;
+                updateParaphonicUI(isPara, false);
+            });
+        }
     }
 
     // HardSync Header Switch (CC 23)
@@ -1346,6 +1399,125 @@ function setupDropdownCCs() {
         }
     }
 
+    // Auto-Pan / Panning Controls
+    const panSw = document.getElementById('pan-switch');
+    const panModeSel = document.getElementById('pan-mode-select');
+    const panEnvSel = document.getElementById('pan-env-select');
+    const panPolSel = document.getElementById('pan-pol-select');
+    let lastActivePanMode = 1; // default to STATIC if turned on from 0
+
+    function updatePanGreyout(enabled) {
+        const body = document.getElementById('pan-body');
+        if (body) {
+            body.style.opacity = enabled ? '1' : '0.4';
+            body.style.pointerEvents = enabled ? 'all' : 'none';
+        }
+    }
+
+    if (panSw) {
+        panSw.addEventListener('change', (e) => {
+            const isChecked = e.target.checked;
+            updatePanGreyout(isChecked);
+            if (isChecked) {
+                const mode = (panModeSel && parseInt(panModeSel.value, 10) > 0) ? parseInt(panModeSel.value, 10) : (lastActivePanMode || 1);
+                if (panModeSel) {
+                    panModeSel.value = String(mode);
+                    if (window.glassDropdowns && typeof window.glassDropdowns.syncSelect === 'function') {
+                        window.glassDropdowns.syncSelect(panModeSel);
+                    }
+                }
+                if (window.synthMidi) window.synthMidi.sendPanMode(mode);
+            } else {
+                if (panModeSel && parseInt(panModeSel.value, 10) > 0) {
+                    lastActivePanMode = parseInt(panModeSel.value, 10);
+                }
+                if (panModeSel) {
+                    panModeSel.value = '0';
+                    if (window.glassDropdowns && typeof window.glassDropdowns.syncSelect === 'function') {
+                        window.glassDropdowns.syncSelect(panModeSel);
+                    }
+                }
+                if (window.synthMidi) window.synthMidi.sendPanMode(0);
+            }
+        });
+    }
+
+    if (panModeSel) {
+        panModeSel.addEventListener('change', (e) => {
+            const mode = parseInt(e.target.value, 10);
+            if (mode > 0) lastActivePanMode = mode;
+            if (panSw) panSw.checked = (mode > 0);
+            updatePanGreyout(mode > 0);
+            if (window.glassDropdowns && typeof window.glassDropdowns.syncSelect === 'function') {
+                window.glassDropdowns.syncSelect(panModeSel);
+            }
+            if (window.synthMidi) window.synthMidi.sendPanMode(mode);
+        });
+    }
+
+    if (panEnvSel) {
+        panEnvSel.addEventListener('change', (e) => {
+            const env = parseInt(e.target.value, 10);
+            if (window.glassDropdowns && typeof window.glassDropdowns.syncSelect === 'function') {
+                window.glassDropdowns.syncSelect(panEnvSel);
+            }
+            if (window.synthMidi) window.synthMidi.sendPanEnvMod(env);
+        });
+    }
+
+    if (panPolSel) {
+        panPolSel.addEventListener('change', (e) => {
+            const pol = parseInt(e.target.value, 10);
+            if (window.glassDropdowns && typeof window.glassDropdowns.syncSelect === 'function') {
+                window.glassDropdowns.syncSelect(panPolSel);
+            }
+            if (window.synthMidi) window.synthMidi.sendPanPolarity(pol);
+        });
+    }
+
+    // Initial state sync
+    if (panSw && panModeSel) {
+        const initOn = parseInt(panModeSel.value, 10) > 0;
+        panSw.checked = initOn;
+        updatePanGreyout(initOn);
+    }
+
+    window.updatePanUI = function(mode, depth, rate, center, envMod, pol, notify = false) {
+        if (panModeSel) {
+            panModeSel.value = String(mode);
+            if (window.glassDropdowns && typeof window.glassDropdowns.syncSelect === 'function') {
+                window.glassDropdowns.syncSelect(panModeSel);
+            }
+        }
+        if (panSw) panSw.checked = (mode > 0);
+        updatePanGreyout(mode > 0);
+        if (panEnvSel) {
+            panEnvSel.value = String(envMod);
+            if (window.glassDropdowns && typeof window.glassDropdowns.syncSelect === 'function') {
+                window.glassDropdowns.syncSelect(panEnvSel);
+            }
+        }
+        if (panPolSel) {
+            panPolSel.value = String(pol);
+            if (window.glassDropdowns && typeof window.glassDropdowns.syncSelect === 'function') {
+                window.glassDropdowns.syncSelect(panPolSel);
+            }
+        }
+        if (window.panKnobs) {
+            if (window.panKnobs.depth) window.panKnobs.depth.setValue(depth, false);
+            if (window.panKnobs.rate) window.panKnobs.rate.setValue(rate, false);
+            if (window.panKnobs.center) window.panKnobs.center.setValue(center, false);
+        }
+        if (notify && window.synthMidi) {
+            window.synthMidi.sendPanMode(mode);
+            window.synthMidi.sendPanDepth(depth);
+            window.synthMidi.sendPanRate(rate);
+            window.synthMidi.sendPanCenter(center);
+            window.synthMidi.sendPanEnvMod(envMod);
+            window.synthMidi.sendPanPolarity(pol);
+        }
+    };
+
     // Dual Filters & Pre-Drive Selects and Switches
     const driveCurveSel = document.getElementById('drive-curve-select');
     if (driveCurveSel) {
@@ -1449,7 +1621,7 @@ function setupDropdownCCs() {
         });
     }
 
-    // Tremolo WaveShape Select (CC 80: 0-4)
+    // Tremolo WaveShape Select (CC 80: 0-5)
     const tremWaveSelect = document.getElementById('trem-wave-select');
     if (tremWaveSelect) {
         tremWaveSelect.addEventListener('change', (e) => {
@@ -1459,7 +1631,7 @@ function setupDropdownCCs() {
         });
         if (window.synthMidi) {
             window.synthMidi.registerCCListener(80, (val) => {
-                const idx = val <= 4 ? val : Math.min(4, Math.floor((val * 5) / 128));
+                const idx = val <= 5 ? val : Math.min(5, Math.floor((val * 6) / 128));
                 tremWaveSelect.value = String(idx);
             });
         }
@@ -1980,23 +2152,35 @@ function setupUtilityTab() {
                     const subCmd = data.length > 7 ? data[7] : 0;
                     if (cmd === 0x03) { // CMD_PATCH_DUMP
                         if (subCmd === 0x11 && data.length >= 12) {
-                            const bank = ((data[8] & 0x0F) << 4) | (data[9] & 0x0F);
-                            const slot = ((data[10] & 0x0F) << 4) | (data[11] & 0x0F);
-                            const bankLetter = (bank === 0) ? 'P' : 'U';
-                            let patchName = '';
-                            if (data.length >= 12 + 18) {
-                                for (let i = 0; i < 9; i++) {
-                                    const hi = data[12 + (i * 2)] & 0x0F;
-                                    const lo = data[12 + (i * 2) + 1] & 0x0F;
-                                    const b = (hi << 4) | lo;
-                                    if (b >= 32 && b <= 126) patchName += String.fromCharCode(b);
+                            if (data.length === 77 || data[11] > 1) {
+                                const bank = data[8];
+                                const slot = data[9];
+                                const chunk = data[10];
+                                const total = data[11];
+                                const bankLetter = (bank === 0) ? 'P' : 'U';
+                                statusStr = `${dirPrefix}: PATCH CHUNK`;
+                                noteStr = `${bankLetter}${slot + 1} (${chunk + 1}/${total})`;
+                                velStr = `${data.length} B`;
+                                logMsg = `${dirPrefix}: PATCH CHUNK [${bankLetter}${slot + 1}] (${chunk + 1}/${total})`;
+                            } else {
+                                const bank = ((data[8] & 0x0F) << 4) | (data[9] & 0x0F);
+                                const slot = ((data[10] & 0x0F) << 4) | (data[11] & 0x0F);
+                                const bankLetter = (bank === 0) ? 'P' : 'U';
+                                let patchName = '';
+                                if (data.length >= 12 + 18) {
+                                    for (let i = 0; i < 9; i++) {
+                                        const hi = data[12 + (i * 2)] & 0x0F;
+                                        const lo = data[12 + (i * 2) + 1] & 0x0F;
+                                        const b = (hi << 4) | lo;
+                                        if (b >= 32 && b <= 126) patchName += String.fromCharCode(b);
+                                    }
+                                    patchName = patchName.trim();
                                 }
-                                patchName = patchName.trim();
+                                statusStr = `${dirPrefix}: SYSEX PATCH`;
+                                noteStr = `${bankLetter}${slot + 1}: ${patchName || 'PATCH'}`;
+                                velStr = `${data.length} B`;
+                                logMsg = `${dirPrefix}: PATCH DUMP [${bankLetter}${slot + 1}] "${patchName || 'PRESET'}" (${data.length} bytes)`;
                             }
-                            statusStr = `${dirPrefix}: SYSEX PATCH`;
-                            noteStr = `${bankLetter}${slot + 1}: ${patchName || 'PATCH'}`;
-                            velStr = `${data.length} B`;
-                            logMsg = `${dirPrefix}: PATCH DUMP [${bankLetter}${slot + 1}] "${patchName || 'PRESET'}" (${data.length} bytes)`;
                         } else if (subCmd === 0x14 || subCmd === 0x15) {
                             statusStr = `${dirPrefix}: SYSEX NAMES`;
                             noteStr = 'CHUNK';

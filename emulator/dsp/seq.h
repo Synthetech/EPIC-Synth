@@ -21,6 +21,7 @@ extern volatile SeqPattern customSeqPatterns[8];
 extern volatile uint8_t selectedSeqPatternIdx;
 extern uint8_t seq_edit_cursor;
 extern volatile uint8_t seq_step;
+extern volatile bool seq_step_was_tied;
 extern volatile uint8_t seq_enabled; // 0 = OFF, 1 = FREE, 2 = KEY
 extern uint8_t seq_edit_mode;
 extern uint8_t seq_held_note;

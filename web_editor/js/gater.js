@@ -23,6 +23,7 @@ class TranceGaterModule {
         this.slew = 10;
         this.depth = 127;
         this.activeSlot = 0;
+        this._lastPlayheadStep = -1;
 
         // Initialize with classic trance rhythm: 1110 1010 1110 1010
         this.applyTemplateRhythm(0xEAEA);
@@ -49,7 +50,7 @@ class TranceGaterModule {
         this.activeSteps = 16;
     }
 
-    loadPresetGater(cfg) {
+    loadPresetGater(cfg, sendMidi = false) {
         if (!cfg) return;
         if (typeof cfg.isEnabled === 'number') this.isEnabled = cfg.isEnabled > 0 ? 1 : 0;
         if (typeof cfg.noteSize === 'number') this.noteSize = Math.max(0, Math.min(5, cfg.noteSize));
@@ -69,17 +70,13 @@ class TranceGaterModule {
 
         this.updateSwitchUI();
         this.updateUI();
-        this.syncToEngine();
+        if (sendMidi) {
+            this.syncToEngine();
+        }
     }
 
     setActivePage(page) {
-        this.activePage = page === 1 ? 1 : 0;
-        const btnP1 = document.getElementById('gater-tab-p1');
-        const btnP2 = document.getElementById('gater-tab-p2');
-        if (btnP1) btnP1.classList.toggle('active', this.activePage === 0);
-        if (btnP2) btnP2.classList.toggle('active', this.activePage === 1);
-        this.renderPads();
-        this.updateUI();
+        // Obsolete: All 32 steps are permanently visible across 2 rows.
     }
 
     setActiveSteps(steps) {
@@ -150,10 +147,7 @@ class TranceGaterModule {
         if (!grid) return;
         grid.innerHTML = '';
 
-        const startIdx = this.activePage * 16;
-
-        for (let i = 0; i < 32; i++) {
-            const stepIdx = startIdx + i;
+        for (let stepIdx = 0; stepIdx < 32; stepIdx++) {
             const col = document.createElement('div');
             col.className = 'gater-step-col';
             col.dataset.step = stepIdx;
@@ -216,11 +210,9 @@ class TranceGaterModule {
     }
 
     updateUI() {
-        const startIdx = this.activePage * 16;
         const lenLabels = ['25%', '50%', '75%', 'TIE'];
 
-        for (let i = 0; i < 32; i++) {
-            const stepIdx = startIdx + i;
+        for (let stepIdx = 0; stepIdx < 32; stepIdx++) {
             const col = document.querySelector(`.gater-step-col[data-step="${stepIdx}"]`);
             if (!col) continue;
 
@@ -298,6 +290,10 @@ class TranceGaterModule {
         if (swLabel) swLabel.textContent = isOn ? 'ON' : 'OFF';
         if (container) container.classList.toggle('gater-disabled', !isOn);
         if (headerControls) headerControls.classList.toggle('gater-disabled', !isOn);
+        if (!isOn) {
+            document.querySelectorAll('.gater-step-col.playing-step').forEach(c => c.classList.remove('playing-step'));
+            this._lastPlayheadStep = -1;
+        }
     }
 
     attachEvents() {
@@ -316,13 +312,6 @@ class TranceGaterModule {
                 }
             });
         }
-
-        // Page Tabs
-        const btnP1 = document.getElementById('gater-tab-p1');
-        if (btnP1) btnP1.addEventListener('click', () => this.setActivePage(0));
-
-        const btnP2 = document.getElementById('gater-tab-p2');
-        if (btnP2) btnP2.addEventListener('click', () => this.setActivePage(1));
 
         // Active Steps Slider / Number
         const rangeInput = document.getElementById('gater-active-steps-range');
@@ -383,6 +372,27 @@ class TranceGaterModule {
                 this.updateUI();
                 this.syncToEngine();
             });
+        }
+    }
+
+    setLivePlayhead(step) {
+        if (this._lastPlayheadStep === step) return;
+        this._lastPlayheadStep = step;
+
+        if (window.virtualKeybed) {
+            if (step >= 0 && step < 32 && this.isEnabled === 1) {
+                window.virtualKeybed.gaterVirtualStep = step;
+                window.virtualKeybed.lastGaterTime = performance.now();
+                window.virtualKeybed.setGaterActiveStep(step);
+            } else {
+                window.virtualKeybed.clearGaterHighlight();
+            }
+        } else {
+            document.querySelectorAll('.gater-step-col.playing-step').forEach(c => c.classList.remove('playing-step'));
+            if (step >= 0 && step < 32 && this.isEnabled === 1) {
+                const col = document.querySelector(`.gater-step-col[data-step="${step}"]`);
+                if (col) col.classList.add('playing-step');
+            }
         }
     }
 }

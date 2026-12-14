@@ -65,21 +65,21 @@ void WheelMod_setup(uint8_t select, uint8_t val) {
             break;
 
         case OSC1_FRQ_MW: {
-            int semitones = ((int)val - 63) * 24 / 64;
+            int semitones = ((int)val * 48 + 63) / 127 - 24;
             if (semitones > 24) semitones = 24;
             if (semitones < -24) semitones = -24;
             poly1_off1 = semitones;
             poly2_off1 = semitones;
-            mono_tune1 = (int)val - 63;
+            mono_tune1 = (semitones >= 0) ? ((semitones * 63 + 12) / 24) : -(((-semitones) * 63 + 11) / 24);
             break;
         }
 
         case OSC2_FRQ_MW: {
-            int semitones = ((int)val - 63) * 24 / 64;
+            int semitones = ((int)val * 48 + 63) / 127 - 24;
             if (semitones > 24) semitones = 24;
             if (semitones < -24) semitones = -24;
             poly2_off2 = semitones;
-            mono_tune2 = (int)val - 63;
+            mono_tune2 = (semitones >= 0) ? ((semitones * 63 + 12) / 24) : -(((-semitones) * 63 + 11) / 24);
             break;
         }
 

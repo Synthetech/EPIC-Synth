@@ -18,6 +18,72 @@ USBD_HandleTypeDef hUsbDeviceFS = {USBD_STATE_CONFIGURED};
 
 volatile bool oled_dma_busy = false;
 volatile bool screen_dirty = false;
+void bpsynth_ui_show_toast(const char *msg) { (void)msg; }
+
+void build_default_user_preset(int i, SynthPreset *p) {
+    memset(p, 0, sizeof(SynthPreset));
+    if (i < 0 || i >= TOTAL_PRESETS_PER_BANK) return;
+
+    const uint8_t *orig = backup_user_presets[i];
+    char orig_name[10];
+    memcpy(orig_name, orig, 10);
+    orig_name[9] = '\0';
+    strncpy(p->name, orig_name, 12);
+    p->name[12] = '\0';
+    for (int k = (int)strlen(p->name); k < 12; k++) p->name[k] = ' ';
+    p->category = orig[10];
+
+    uint8_t *p_params = &p->engineMode;
+    memcpy(p_params, &orig[11], 149);
+
+    uint8_t orig_eng = orig[11];
+    if (orig_eng == 0) {
+        p->engineMode = 0;
+        p->classic_playMode = 0;
+    } else if (orig_eng == 4) {
+        p->engineMode = 4;
+        p->classic_playMode = 0;
+    } else {
+        p->engineMode = (orig_eng == 3) ? 3 : 2;
+        p->classic_playMode = (orig_eng == 3) ? 1 : 0;
+    }
+
+    p->flt2_cutoff = 127;
+    p->flt2_reso = 0;
+    p->flt2_type = 0;
+    p->flt_routing = 0;
+    p->flt_link = 0;
+    p->drive_amt = 0;
+    p->drive_curve = 0;
+    p->flt_fm_amt = 0;
+    p->flt_fm_src = 0;
+    p->super_stereo_width = 96;
+    p->sub_wave = 0;
+    p->sub_oct = 0;
+    p->sub_vol = 0;
+    p->fm_depth = 0;
+    p->fm_env_mod = 0;
+    p->pwm_phase_mode = 0;
+
+    uint8_t rng = (p->seq_range >= 1 && p->seq_range <= 32) ? p->seq_range : 16;
+    p->seq_active_steps = rng;
+    for (int s = 0; s < 16; s++) {
+        uint8_t note = (p->seq_notes[s] <= 127) ? p->seq_notes[s] : 0;
+        p->seq_velocities[s] = (note > 0) ? 100 : 0;
+        bool tied = (p->seq_ties & (1U << s)) != 0;
+        p->seq_gate_lengths[s] = tied ? 3 : 2;
+        if (rng == 16) {
+            p->seq_notes_ext[s] = note;
+            p->seq_velocities[s + 16] = p->seq_velocities[s];
+            p->seq_gate_lengths[s + 16] = p->seq_gate_lengths[s];
+        } else {
+            p->seq_notes_ext[s] = 0;
+            p->seq_velocities[s + 16] = 100;
+            p->seq_gate_lengths[s + 16] = 1;
+        }
+    }
+    p->seq_ties_ext = (rng == 16) ? p->seq_ties : 0;
+}
 int currPage = 0;
 int presetNum = 1;
 
@@ -487,7 +553,7 @@ void process_midi_cc(uint8_t cc, uint8_t val) {
             break;
 
         case 121:
-            classic_playMode = (val > 63) ? 1 : 0;
+            paraphonic_mode = (val > 63) ? 1 : 0;
             break;
 
         case 122: {
@@ -754,3 +820,17 @@ void wasm_render_audio(int frames) {
     }
     fifo_count -= frames;
 }
+
+EMSCRIPTEN_KEEPALIVE
+int wasm_get_seq_step(void) {
+    if (seq_play_mode == 0) return -1;
+    if (seq_play_mode == 1 && seq_keys_held == 0) return -1;
+    return (int)(seq_step & 31);
+}
+
+EMSCRIPTEN_KEEPALIVE
+int wasm_get_gater_step(void) {
+    if (gaterSw_LCD == 0) return -1;
+    return (int)(gater_step & 31);
+}
+

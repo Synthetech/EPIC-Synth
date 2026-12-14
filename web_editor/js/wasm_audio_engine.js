@@ -288,6 +288,13 @@ class WasmSynthAudio {
                                 this.module.HEAPU8.set(new Uint8Array(msg.data), this.eepromPtr);
                             }
                         }
+                    } else if (msg.type === 'playhead') {
+                        if (window.stepSequencer && typeof window.stepSequencer.setLivePlayhead === 'function') {
+                            window.stepSequencer.setLivePlayhead(msg.seqStep);
+                        }
+                        if (window.tranceGater && typeof window.tranceGater.setLivePlayhead === 'function') {
+                            window.tranceGater.setLivePlayhead(msg.gaterStep);
+                        }
                     }
                 };
 
@@ -319,6 +326,17 @@ class WasmSynthAudio {
                 const frames = outL.length;
 
                 this.module._wasm_render_audio(frames);
+
+                if (this.module) {
+                    const curSeq = this.module._wasm_get_seq_step ? this.module._wasm_get_seq_step() : -1;
+                    const curGater = this.module._wasm_get_gater_step ? this.module._wasm_get_gater_step() : -1;
+                    if (window.stepSequencer && typeof window.stepSequencer.setLivePlayhead === 'function') {
+                        window.stepSequencer.setLivePlayhead(curSeq);
+                    }
+                    if (window.tranceGater && typeof window.tranceGater.setLivePlayhead === 'function') {
+                        window.tranceGater.setLivePlayhead(curGater);
+                    }
+                }
 
                 const heapF32 = this.module.HEAPF32;
                 const lStart = this.leftOffset;

@@ -142,7 +142,10 @@ if ($web -match '/\*FM1_[A-Z_]+\*/') { throw 'Unexpanded HTML placeholder.' }
 if ($PackageJson) {
     $hash = Hash $output
     [IO.File]::WriteAllText((Join-Path (Split-Path $output) 'SHA256SUMS.txt'), "$hash  $([IO.Path]::GetFileName($output))`n", $utf8)
-    Write-Host "Integrated FM1 workbench: $output"
+    $previewOut = Join-Path $root 'build/preview/index.html'
+    [IO.Directory]::CreateDirectory((Split-Path $previewOut)) | Out-Null
+    [IO.File]::WriteAllText($previewOut, $web, $utf8)
+    Write-Host "Integrated FM1 workbench: $output (and synced $previewOut)"
     [pscustomobject]@{file=$output;sha256=$hash;simulator_sha256=(Hash $compiled.file);
         simulator_source_sha256=$compiled.source_sha256;simulator_bytes=$wasm.Length}
 } else { Write-Host 'Preview: build/preview/index.html' }

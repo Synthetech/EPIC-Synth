@@ -92,7 +92,8 @@ class RotaryKnob {
             return (st > 0 ? `+${st}` : `${st}`);
         }
         if (this.container.dataset.bipolar) {
-            const bi = Math.round(val - 63);
+            const center = (this.defaultVal === 64) ? 64 : 63;
+            const bi = Math.round(val - center);
             return (bi > 0 ? `+${bi}` : `${bi}`);
         }
         return `${val}${this.unit}`;
@@ -176,8 +177,8 @@ class RotaryKnob {
         let lastClickTime = 0;
 
         const resetToZeroOrDefault = () => {
-            // For Pitch Depth or bipolar knobs, 63 represents 0. For others, defaultVal.
-            const resetVal = (this.isBipolar || this.container.id === 'pitch-depth-knob') ? 63 : this.defaultVal;
+            // For Pan Center, 64 is dead center. For Pitch Depth or other bipolar knobs, 63 represents 0. For others, defaultVal.
+            const resetVal = (this.container.id === 'pan-center-knob') ? 64 : ((this.isBipolar || this.container.id === 'pitch-depth-knob') ? 63 : this.defaultVal);
             this.setValue(resetVal, true);
         };
 

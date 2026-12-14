@@ -55,56 +55,39 @@ PresetSaveQueue preset_save_queue = {0};
 PendingPresetDump pending_preset_dump = {0};
 PendingChunkDump pending_chunk_dump = {0};
 
+typedef struct {
+    bool active;
+    uint8_t bank;
+    uint8_t slot;
+    uint8_t current_chunk;
+    uint8_t total_chunks;
+    uint8_t data[sizeof(SynthPreset)];
+} PatchDumpStream;
+
+static PatchDumpStream patch_dump_stream = {0};
+
 void send_single_patch_dump(uint8_t bank, uint8_t slot) {
     if (slot >= TOTAL_PRESETS_PER_BANK) slot = TOTAL_PRESETS_PER_BANK - 1;
 
     SynthPreset patch;
-    if (bank == 0) {
+    if (bank == activePresetBank && slot == activePresetSlot) {
+        const char *name = (bank == 1) ? user_preset_names[slot] : factory_presets[slot].name;
+        uint8_t cat = (bank == 1) ? user_preset_categories[slot] : factory_presets[slot].category;
+        preset_serialize_from_engine(&patch, name, cat);
+    } else if (bank == 0) {
         memcpy(&patch, &factory_presets[slot], sizeof(SynthPreset));
     } else {
         if (!preset_read(1, slot, &patch)) {
-            if (slot < 36) {
-                memcpy(&patch, &factory_presets[slot], sizeof(SynthPreset));
-                format_preset_name(patch.name, "USER", slot + 1);
-                patch.category = factory_presets[slot].category;
-            } else {
-                memcpy(&patch, &factory_presets[36], sizeof(SynthPreset));
-                format_preset_name(patch.name, "INIT", slot + 1);
-                patch.category = CAT_INIT;
-            }
+            build_default_user_preset(slot, &patch);
         }
     }
 
-    static uint8_t msg[1152];
-    uint16_t idx = 0;
-
-    msg[idx++] = SYSEX_START_BYTE;     // 0xF0
-    msg[idx++] = SYSEX_MFR_ID;         // 0x7D
-    msg[idx++] = SYSEX_MODEL_BYTE0;    // 'B'
-    msg[idx++] = SYSEX_MODEL_BYTE1;    // 'P'
-    msg[idx++] = SYSEX_MODEL_BYTE2;    // '5'
-    msg[idx++] = SYSEX_DEVICE_ID;      // 0x01
-    msg[idx++] = SYSEX_CMD_PATCH_DUMP; // 0x03
-    msg[idx++] = 0x11;                 // Single Patch Dump Response
-
-    // Bank (2 nibbles)
-    msg[idx++] = (bank >> 4) & 0x0F;
-    msg[idx++] = bank & 0x0F;
-
-    // Slot (2 nibbles)
-    msg[idx++] = (slot >> 4) & 0x0F;
-    msg[idx++] = slot & 0x0F;
-
-    // 512 bytes as 1024 nibbles
-    const uint8_t *raw = (const uint8_t*)&patch;
-    for (uint16_t i = 0; i < sizeof(SynthPreset); i++) {
-        msg[idx++] = (raw[i] >> 4) & 0x0F;
-        msg[idx++] = raw[i] & 0x0F;
-    }
-
-    msg[idx++] = SYSEX_END_BYTE; // 0xF7
-
-    midi_sysex_send(msg, idx);
+    patch_dump_stream.bank = bank;
+    patch_dump_stream.slot = slot;
+    patch_dump_stream.current_chunk = 0;
+    patch_dump_stream.total_chunks = 16;
+    memcpy(patch_dump_stream.data, &patch, sizeof(SynthPreset));
+    patch_dump_stream.active = true;
 }
 
 void send_patch_names_sysex_chunk(uint8_t bank, uint8_t chunk) {
@@ -171,15 +154,19 @@ static void handle_patch_dump_sysex_stream(uint8_t sub_cmd, uint8_t *payload, ui
     switch (sub_cmd) {
         // 0x10: Request Single Patch Dump (bank, slot)
         case 0x10: {
-            if (payload_len < 4) return;
-            uint8_t bank = (uint8_t)((payload[0] << 4) | (payload[1] & 0x0F));
-            uint8_t slot = (uint8_t)((payload[2] << 4) | (payload[3] & 0x0F));
+            uint8_t bank = 1, slot = 0;
+            if (payload_len >= 4) {
+                bank = (uint8_t)((payload[0] << 4) | (payload[1] & 0x0F));
+                slot = (uint8_t)((payload[2] << 4) | (payload[3] & 0x0F));
+            } else if (payload_len >= 2) {
+                bank = payload[0] & 0x7F;
+                slot = payload[1] & 0x7F;
+            } else {
+                return;
+            }
             if (slot >= TOTAL_PRESETS_PER_BANK) slot = TOTAL_PRESETS_PER_BANK - 1;
 
-            pending_preset_dump.bank = bank;
-            pending_preset_dump.slot = slot;
-            pending_preset_dump.send_dump = true;
-            pending_preset_dump.pending = true;
+            send_single_patch_dump(bank, slot);
             break;
         }
 
@@ -427,6 +414,21 @@ void Process_Incoming_MIDI_Byte_Stream(uint8_t *midi_buffer, uint16_t length) {
                     }
                     screen_dirty = true;
                 }
+            } else if (sub_cmd >= 0x50 && sub_cmd <= 0x55) {
+                // Per-Voice Panning FX
+                if (payload_len >= 2) {
+                    uint8_t byte_val = (uint8_t)(((payload_ptr[0] & 0x0F) << 4) | (payload_ptr[1] & 0x0F));
+                    switch (sub_cmd) {
+                        case 0x50: PanMode_LCD = (byte_val <= 15) ? byte_val : 0; break;
+                        case 0x51: PanDepth_LCD = (byte_val <= 127) ? byte_val : 0; break;
+                        case 0x52: PanRate_LCD = (byte_val <= 127) ? byte_val : 0; break;
+                        case 0x53: PanCenter_LCD = (byte_val <= 127) ? byte_val : 64; break;
+                        case 0x54: PanEnv_LCD = (byte_val <= 3) ? byte_val : 0; break;
+                        case 0x55: PanPol_LCD = (byte_val <= 2) ? byte_val : 0; break;
+                        default: break;
+                    }
+                    screen_dirty = true;
+                }
             }
             break;
 
@@ -642,6 +644,7 @@ void midi_sysex_process_save_queue(void) {
             activePresetSlot = item.slot;
             presetNum = item.slot + 1;
             preset_apply_to_engine(&item.full_patch);
+            preset_schedule_last_loaded_save(1, item.slot);
             screen_dirty = true;
             bpsynth_ui_show_toast("PATCH SAVED!");
         } else if (item.action == PRESET_SAVE_LIVE_ENGINE) {
@@ -652,6 +655,7 @@ void midi_sysex_process_save_queue(void) {
             activePresetSlot = item.slot;
             presetNum = item.slot + 1;
             preset_apply_to_engine(&temp);
+            preset_schedule_last_loaded_save(1, item.slot);
             screen_dirty = true;
             bpsynth_ui_show_toast("PATCH SAVED!");
         } else if (item.action == PRESET_SAVE_RENAME) {
@@ -683,6 +687,51 @@ void midi_sysex_process_save_queue(void) {
             }
             screen_dirty = true;
         }
+    }
+
+    if (patch_dump_stream.active) {
+        uint8_t chunk_idx = patch_dump_stream.current_chunk;
+        uint16_t offset = (uint16_t)chunk_idx * 32;
+        static uint8_t chunk_msg[80];
+        uint16_t idx = 0;
+
+        chunk_msg[idx++] = SYSEX_START_BYTE;     // 0xF0
+        chunk_msg[idx++] = SYSEX_MFR_ID;         // 0x7D
+        chunk_msg[idx++] = SYSEX_MODEL_BYTE0;    // 'B'
+        chunk_msg[idx++] = SYSEX_MODEL_BYTE1;    // 'P'
+        chunk_msg[idx++] = SYSEX_MODEL_BYTE2;    // '5'
+        chunk_msg[idx++] = SYSEX_DEVICE_ID;      // 0x01
+        chunk_msg[idx++] = SYSEX_CMD_PATCH_DUMP; // 0x03
+        chunk_msg[idx++] = 0x11;                 // Single Patch Dump (Chunked)
+
+        chunk_msg[idx++] = patch_dump_stream.bank & 0x7F;
+        chunk_msg[idx++] = patch_dump_stream.slot & 0x7F;
+        chunk_msg[idx++] = chunk_idx & 0x7F;
+        chunk_msg[idx++] = patch_dump_stream.total_chunks & 0x7F; // 16
+
+        // 32 bytes encoded as 64 nibbles
+        for (uint16_t i = 0; i < 32; i++) {
+            uint8_t b = patch_dump_stream.data[offset + i];
+            chunk_msg[idx++] = (b >> 4) & 0x0F;
+            chunk_msg[idx++] = b & 0x0F;
+        }
+
+        chunk_msg[idx++] = SYSEX_END_BYTE; // 0xF7 (idx = 77 bytes)
+
+#ifndef FM1_HOST_TEST
+        int res = fm1_midi_send(chunk_msg, idx);
+        if (res >= 0) {
+            patch_dump_stream.current_chunk++;
+            if (patch_dump_stream.current_chunk >= patch_dump_stream.total_chunks) {
+                patch_dump_stream.active = false;
+            }
+        }
+#else
+        patch_dump_stream.current_chunk++;
+        if (patch_dump_stream.current_chunk >= patch_dump_stream.total_chunks) {
+            patch_dump_stream.active = false;
+        }
+#endif
     }
 
     if (pending_chunk_dump.pending) {

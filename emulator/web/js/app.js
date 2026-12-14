@@ -397,6 +397,11 @@ function setupThemeSwitcher() {
  */
 
 function isFxCombinationAllowed(em, swWave, ft, delay, chorus, phaser, reverb) {
+    // All FX combinations are unlocked in EPIC2. The DSP engine dynamically budgets voices.
+    return true;
+}
+
+function legacy_isFxCombinationAllowed(em, swWave, ft, delay, chorus, phaser, reverb) {
     const count = (delay ? 1 : 0) + (chorus ? 1 : 0) + (phaser ? 1 : 0) + (reverb ? 1 : 0);
     if (count === 0) return true;
 

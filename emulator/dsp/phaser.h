@@ -33,10 +33,12 @@ extern float phaser_dmin;
 extern float phaser_dmax;
 extern float phaser_lfoPhase;
 extern float phaser_lfoInc;
-extern float phaser_zm1;
+extern float phaser_zm1_L;
+extern float phaser_zm1_R;
 
-// History buffer placed in SRAM2
-extern float phaser_old[PH_MAX_STAGES];
+// History buffers placed in SRAM2
+extern float phaser_old_L[PH_MAX_STAGES];
+extern float phaser_old_R[PH_MAX_STAGES];
 
 // Control Functions
 void PhaserInit(void);
@@ -51,13 +53,19 @@ void Phaser_sync_params(void);
 
 // --- Fast Static Inline Phaser DSP Loop (DSP Rule #1) ---
 
-static inline float phaser_allpass(float yin, int ind, float a1) {
-    float yout = -yin * a1 + phaser_old[ind];
-    phaser_old[ind] = yout * a1 + yin;
+static inline __attribute__((always_inline)) float phaser_allpass_L(float yin, int ind, float a1) {
+    float yout = -yin * a1 + phaser_old_L[ind];
+    phaser_old_L[ind] = yout * a1 + yin;
     return yout;
 }
 
-static inline float Phaser_compute(float xin) {
+static inline __attribute__((always_inline)) float phaser_allpass_R(float yin, int ind, float a1) {
+    float yout = -yin * a1 + phaser_old_R[ind];
+    phaser_old_R[ind] = yout * a1 + yin;
+    return yout;
+}
+
+static inline __attribute__((always_inline)) float Phaser_compute(float xin) {
     if (!phaserON) return xin;
 
     // Fast table-lookup LFO (0 calls to sinf!)
@@ -72,20 +80,21 @@ static inline float Phaser_compute(float xin) {
     if (phaser_lfoPhase >= _2PI) phaser_lfoPhase -= _2PI;
 
     // Filter coefficient
-    float a1 = (1.0f - d) / (1.0f + d);
+    float inv_1pd = 1.0f - d * (1.0f - d);
+    float a1 = (1.0f - d) * inv_1pd;
 
     // Cascaded allpass filter stages
-    float yout = phaser_allpass(xin + phaser_zm1 * phaser_fb, 0, a1);
+    float yout = phaser_allpass_L(xin + phaser_zm1_L * phaser_fb, 0, a1);
     for (int i = 1; i < phaser_stages; i++) {
-        yout = phaser_allpass(yout, i, a1);
+        yout = phaser_allpass_L(yout, i, a1);
     }
-    phaser_zm1 = yout;
+    phaser_zm1_L = yout;
 
-    // Mix dry and phase-shifted signal (matching F411 full wet/dry mix)
+    // Mix dry and phase-shifted signal
     return (1.0f - phaser_wet) * xin + phaser_wet * yout;
 }
 
-static inline void Phaser_compute_stereo(float *sigL, float *sigR) {
+static inline __attribute__((always_inline)) void Phaser_compute_stereo(float *sigL, float *sigR) {
     if (!phaserON) return;
 
     // Fast table-lookup LFO (0 calls to sinf!)
@@ -102,17 +111,24 @@ static inline void Phaser_compute_stereo(float *sigL, float *sigR) {
     float inv_1pd = 1.0f - d * (1.0f - d);
     float a1 = (1.0f - d) * inv_1pd;
 
-    float xin = 0.5f * (*sigL + *sigR);
-    float yout = phaser_allpass(xin + phaser_zm1 * phaser_fb, 0, a1);
+    // True Discrete Stereo Channels (Preserves 100% Panner stereo width & separation)
+    float inL = *sigL;
+    float youtL = phaser_allpass_L(inL + phaser_zm1_L * phaser_fb, 0, a1);
     for (int i = 1; i < phaser_stages; i++) {
-        yout = phaser_allpass(yout, i, a1);
+        youtL = phaser_allpass_L(youtL, i, a1);
     }
-    phaser_zm1 = yout;
+    phaser_zm1_L = youtL;
+
+    float inR = *sigR;
+    float youtR = phaser_allpass_R(inR + phaser_zm1_R * phaser_fb, 0, a1);
+    for (int i = 1; i < phaser_stages; i++) {
+        youtR = phaser_allpass_R(youtR, i, a1);
+    }
+    phaser_zm1_R = youtR;
 
     float dry_gain = 1.0f - phaser_wet;
-    float wet_sig = phaser_wet * yout;
-    *sigL = dry_gain * (*sigL) + wet_sig;
-    *sigR = dry_gain * (*sigR) + wet_sig;
+    *sigL = dry_gain * inL + phaser_wet * youtL;
+    *sigR = dry_gain * inR + phaser_wet * youtR;
 }
 
 #ifdef __cplusplus

@@ -13,7 +13,7 @@ emcc wasm_bridge.c audio_engine.c synth_params.c delay.c reverb.c chorus.c phase
     -O3 ^
     -s WASM=1 ^
     -s ALLOW_MEMORY_GROWTH=1 ^
-    -s EXPORTED_FUNCTIONS="['_wasm_synth_init','_wasm_render_audio','_wasm_midi_receive','_wasm_sysex_receive','_wasm_get_left_buffer','_wasm_get_right_buffer','_wasm_get_sysex_input_buffer','_wasm_get_eeprom_pointer','_wasm_clear_audio_buffer']" ^
+    -s EXPORTED_FUNCTIONS="['_wasm_synth_init','_wasm_render_audio','_wasm_midi_receive','_wasm_sysex_receive','_wasm_get_left_buffer','_wasm_get_right_buffer','_wasm_get_sysex_input_buffer','_wasm_get_eeprom_pointer','_wasm_clear_audio_buffer','_wasm_get_seq_step','_wasm_get_gater_step']" ^
     -s EXPORTED_RUNTIME_METHODS="['cwrap','getValue','setValue','HEAPF32','HEAPU8']" ^
     -o epic_synth.js
 

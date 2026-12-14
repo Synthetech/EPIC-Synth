@@ -32,6 +32,7 @@ void bpsynth_ui_encoder(unsigned encoder_idx, int delta);
 bool bpsynth_ui_is_save_open(void);
 bool bpsynth_ui_needs_redraw(uint32_t now);
 void bpsynth_ui_mark_dirty(void);
+void bpsynth_ui_show_toast(const char *msg);
 void bpsynth_get_paint_clip(unsigned *rendering, unsigned *top_row, unsigned *bot_row);
 void bpsynth_ui_render(void (*fill_fn)(unsigned x, unsigned y, unsigned w, unsigned h, uint16_t col),
                        void (*text_fn)(unsigned x, unsigned y, const char *s, unsigned scale, uint16_t col, uint16_t bg));

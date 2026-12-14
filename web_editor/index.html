@@ -5,7 +5,7 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>EPIC Synth 2.0 - Web Editor & Studio Emulator</title>
-    <link rel="stylesheet" href="style.css?v=211">
+    <link rel="stylesheet" href="style.css?v=235">
     <!-- Google Fonts -->
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -61,7 +61,8 @@
         <div class="header-preset-bezel" id="header-preset-bezel">
             <button id="btn-bank-toggle" class="bank-toggle-btn"
                 title="Toggle Bank (P: Factory / U: User)">BANK</button>
-            <button id="btn-preset-prev" class="preset-nav-btn" title="Previous Preset (Down) [Hotkey: ◀ Left Arrow]">&#9664;</button>
+            <button id="btn-preset-prev" class="preset-nav-btn"
+                title="Previous Preset (Down) [Hotkey: ◀ Left Arrow]">&#9664;</button>
             <div class="preset-badge-group" id="btn-open-preset-manager"
                 title="Click to Open 256-Preset Librarian & Table">
                 <span id="header-preset-num" class="preset-num-badge bank-p" title="Click to Switch Bank (P / U)">P:
@@ -70,9 +71,15 @@
                 <span id="header-preset-name" class="preset-name-display">SUPER SAW</span>
                 <span class="preset-dropdown-arrow">&#9662;</span>
             </div>
-            <button id="btn-preset-next" class="preset-nav-btn" title="Next Preset (Up) [Hotkey: ▶ Right Arrow]">&#9654;</button>
+            <button id="btn-preset-next" class="preset-nav-btn"
+                title="Next Preset (Up) [Hotkey: ▶ Right Arrow]">&#9654;</button>
             <button id="btn-toggle-arrow-nav" class="btn-preset-action arrow-nav-btn active"
-                title="Toggle Laptop Left/Right Arrow Keys for Preset Auditioning">◀▶ KEYS</button>
+                title="Toggle Laptop Arrow Keys (Up/Down/Left/Right or < >) for Preset Auditioning">▲▼ / ◀▶
+                KEYS</button>
+            <button id="btn-pull-active-preset" class="btn-preset-action"
+                title="Pull active preset sound parameters directly from physical synth into Web Editor">PULL</button>
+            <button id="btn-push-active-preset" class="btn-preset-action"
+                title="Push active Web Editor preset directly to physical synth EEPROM">PUSH</button>
             <button id="btn-quick-save" class="btn-preset-action"
                 title="Quick Save Patch to Active User Slot">SAVE</button>
         </div>
@@ -114,11 +121,11 @@
                 </select>
             </div>
 
-            <!-- OLED Studio Link -->
-            <a href="../OLED_Studio/index.html" target="_blank" class="oled-studio-btn"
-                title="Open OLED Display Studio & Screenshot Rig">
-                📺 OLED STUDIO
-            </a>
+            <!-- Live Device Sync Toggle -->
+            <button id="btn-toggle-device-sync" class="device-sync-btn active"
+                title="Toggle Live Device Sync (ON: Selecting presets loads from hardware. OFF: Selecting presets loads from Web/Emulator library)">
+                &#8646; DEVICE SYNC: ON
+            </button>
         </div>
 
         <div class="header-controls">
@@ -190,14 +197,27 @@
                             <div id="osc-rack-panel" class="glass-panel panel-card osc-rack-panel">
                                 <div class="panel-header">
                                     <span class="panel-title cyan">Oscillator Rack</span>
-                                    <div class="switch-container cyan inline-header-switch" id="osc-sync-header-group"
-                                        style="display: none;">
-                                        <div class="switch-label">HARD SYNC</div>
-                                        <div class="switch-disc-area">
-                                            <label class="toggle-switch">
-                                                <input type="checkbox" id="poly-sync-switch">
-                                                <span class="toggle-slider round"></span>
-                                            </label>
+                                    <div class="osc-header-switches"
+                                        style="display: flex; gap: 8px; align-items: center;">
+                                        <div class="switch-container cyan inline-header-switch"
+                                            id="osc-sync-header-group" style="display: none;">
+                                            <div class="switch-label">HARD SYNC</div>
+                                            <div class="switch-disc-area">
+                                                <label class="toggle-switch">
+                                                    <input type="checkbox" id="poly-sync-switch">
+                                                    <span class="toggle-slider round"></span>
+                                                </label>
+                                            </div>
+                                        </div>
+                                        <div class="switch-container cyan inline-header-switch"
+                                            id="osc-para-header-group">
+                                            <div class="switch-label">PARAPHONIC</div>
+                                            <div class="switch-disc-area">
+                                                <label class="toggle-switch">
+                                                    <input type="checkbox" id="paraphonic-switch">
+                                                    <span class="toggle-slider round"></span>
+                                                </label>
+                                            </div>
                                         </div>
                                     </div>
                                 </div>
@@ -239,7 +259,8 @@
                                         <div class="knob-container" data-cc="70" data-min="0" data-max="127"
                                             data-default="64" data-label="PWM RATE"></div>
                                         <div class="knob-container" id="super-stereo-width-knob" data-cc="95"
-                                            data-min="0" data-max="127" data-default="127" data-oscs="true" data-label="OSCS"></div>
+                                            data-min="0" data-max="127" data-default="127" data-oscs="true"
+                                            data-label="OSCS"></div>
                                     </div>
                                 </div>
 
@@ -316,7 +337,7 @@
                                                 <div class="knob-container" id="fm-depth-knob" data-cc="97" data-min="0"
                                                     data-max="127" data-default="0" data-label="FM DEPTH"></div>
                                                 <div class="knob-container" id="fm-env-mod-knob" data-cc="98"
-                                                    data-bipolar="true" data-min="0" data-max="127" data-default="64"
+                                                    data-bipolar="true" data-min="0" data-max="126" data-default="63"
                                                     data-label="FM ENV"></div>
                                                 <div class="knob-container" id="analog-drift-knob" data-cc="100"
                                                     data-min="0" data-max="127" data-default="0" data-label="DRIFT">
@@ -426,11 +447,11 @@
                                         <div class="knob-container" data-cc="53" data-min="0" data-max="127"
                                             data-default="40" data-label="FM INDEX"></div>
                                         <div class="knob-container" data-cc="54" data-bipolar="true" data-min="0"
-                                            data-max="127" data-default="64" data-label="ENV DEPTH"></div>
+                                            data-max="126" data-default="63" data-label="ENV DEPTH"></div>
                                         <div class="knob-container" data-cc="55" data-min="0" data-max="127"
                                             data-default="0" data-label="FEEDBACK"></div>
                                         <div class="knob-container" data-cc="56" data-bipolar="true" data-min="0"
-                                            data-max="127" data-default="64" data-label="RATIO"></div>
+                                            data-max="126" data-default="63" data-label="RATIO"></div>
                                     </div>
                                 </div>
                             </div>
@@ -575,6 +596,7 @@
                                                 <option value="2">SAW UP</option>
                                                 <option value="3">SAW DOWN</option>
                                                 <option value="4">SQUARE</option>
+                                                <option value="5">RANDOM</option>
                                             </select>
                                         </div>
                                         <div class="filter-select-group">
@@ -1230,6 +1252,85 @@
                     </div>
                 </div>
 
+                <!-- AUTO-PAN / PANNING -->
+                <div id="panel-pan" class="glass-panel panel-card" style="width: fit-content; min-width: 240px;">
+                    <div class="panel-header">
+                        <span class="panel-title cyan" id="title-pan">PANNING</span>
+                        <div class="switch-container cyan inline-header-switch" id="pan-switch-container">
+                            <div class="switch-disc-area">
+                                <label class="toggle-switch">
+                                    <input type="checkbox" id="pan-switch">
+                                    <span class="toggle-slider round"></span>
+                                </label>
+                            </div>
+                            <div class="switch-label">ON</div>
+                        </div>
+                    </div>
+
+                    <div id="pan-body" class="pan-body-layout"
+                        style="display: flex; flex-direction: column; gap: 10px;">
+                        <!-- Mode Selector Dropdown -->
+                        <div class="pan-mode-wrap">
+                            <select id="pan-mode-select" class="custom-select cyan-select" style="width: 100%;">
+                                <option value="0" selected>0: OFF (Bypass)</option>
+                                <option value="1">1: STATIC</option>
+                                <option value="2">2: FLT CROSS</option>
+                                <option value="3">3: FLT BOUNCE</option>
+                                <option value="4">4: AMP CROSS</option>
+                                <option value="5">5: AMP BOUNCE</option>
+                                <option value="6">6: FLT LFO</option>
+                                <option value="7">7: AMP LFO</option>
+                                <option value="8">8: LFO TRI</option>
+                                <option value="9">9: LFO SINE</option>
+                                <option value="10">10: LFO RAMP</option>
+                                <option value="11">11: PING-PONG</option>
+                                <option value="12">12: RAND NOTE</option>
+                                <option value="13">13: ALT VOICE</option>
+                                <option value="14">14: KEYTRACK</option>
+                                <option value="15">15: PITCH CROSS</option>
+                            </select>
+                        </div>
+
+                        <!-- Knobs: DEPTH, RATE, CENTER -->
+                        <div class="knob-matrix" style="flex-wrap: nowrap; justify-content: center; gap: 14px;">
+                            <div class="knob-container cyan" id="pan-depth-knob" data-pan-param="depth" data-min="0"
+                                data-max="127" data-default="64" data-val="64" data-label="DEPTH"></div>
+                            <div class="knob-container cyan" id="pan-rate-knob" data-pan-param="rate" data-min="0"
+                                data-max="127" data-default="64" data-val="64" data-label="RATE / SLEW"></div>
+                            <div class="knob-container cyan" id="pan-center-knob" data-pan-param="center"
+                                data-bipolar="true" data-min="0" data-max="127" data-default="64" data-val="64"
+                                data-label="CENTER"></div>
+                        </div>
+
+                        <!-- Selectors: ENV MOD & POLARITY -->
+                        <div class="pan-selectors-row"
+                            style="display: flex; gap: 10px; align-items: center; justify-content: space-between;">
+                            <div style="display: flex; flex-direction: column; gap: 2px; flex: 1;">
+                                <span
+                                    style="font-size: 9.5px; color: var(--accent-cyan); font-weight: 600; letter-spacing: 0.5px;">ENV
+                                    MOD</span>
+                                <select id="pan-env-select" class="custom-select cyan-select"
+                                    style="width: 100%; font-size: 11px; padding: 3px 6px;">
+                                    <option value="0" selected>NONE</option>
+                                    <option value="1">FLT EG</option>
+                                    <option value="2">AMP EG</option>
+                                    <option value="3">VELOCITY</option>
+                                </select>
+                            </div>
+                            <div style="display: flex; flex-direction: column; gap: 2px; flex: 1;">
+                                <span
+                                    style="font-size: 9.5px; color: var(--accent-cyan); font-weight: 600; letter-spacing: 0.5px;">POLARITY</span>
+                                <select id="pan-pol-select" class="custom-select cyan-select"
+                                    style="width: 100%; font-size: 11px; padding: 3px 6px;">
+                                    <option value="0" selected>NORMAL</option>
+                                    <option value="1">INVERT</option>
+                                    <option value="2">ALTERNATE</option>
+                                </select>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
                 <!-- MOD WHEELS -->
                 <div id="panel-modwheels" class="glass-panel panel-card lime-card"
                     style="width: fit-content; min-width: 220px;">
@@ -1308,11 +1409,6 @@
                 <div class="panel-header">
                     <div style="display: flex; gap: 14px; align-items: center;">
                         <span class="panel-title amber">EPIC Trance Gater (32-Step)</span>
-                        <div class="gater-page-tabs">
-                            <button id="gater-tab-p1" class="gater-page-tab-btn active" type="button">Steps
-                                1–16</button>
-                            <button id="gater-tab-p2" class="gater-page-tab-btn" type="button">Steps 17–32</button>
-                        </div>
                     </div>
                     <div style="display: flex; gap: 14px; align-items: center;">
                         <div class="switch-container amber inline-header-switch">
@@ -1391,10 +1487,6 @@
                 <div class="panel-header seq-panel-header">
                     <div class="seq-header-title-group">
                         <span class="panel-title cyan">EPIC Sequencer (32-Step)</span>
-                        <div class="seq-page-tabs gater-page-tabs" style="margin-left: 10px;">
-                            <button id="seq-tab-p1" class="gater-page-tab-btn active" type="button">Steps 1–16</button>
-                            <button id="seq-tab-p2" class="gater-page-tab-btn" type="button">Steps 17–32</button>
-                        </div>
                         <span id="seq-super-osc-badge" class="seq-blocked-badge" style="display: none;"><span>Super Osc
                                 Active.</span><span>Sequencer Disabled</span></span>
                     </div>
@@ -1468,7 +1560,7 @@
                     <div class="seq-beatloop-header">
                         <div class="seq-beatloop-title">
                             <span class="beatloop-label">BEAT LOOP:</span>
-                            <span class="beatloop-badge" id="seq-beatloop-badge">ALL (1-16)</span>
+                            <span class="beatloop-badge" id="seq-beatloop-badge">ALL (1-32)</span>
                         </div>
                         <div class="seq-beatloop-actions">
                             <button id="seq-beatloop-mode-btn" class="seq-bl-mode-btn single-mode" type="button"
@@ -1477,7 +1569,7 @@
                                 <span id="seq-bl-mode-text" class="bl-mode-val">SINGLE</span>
                             </button>
                             <button id="seq-beatloop-all-btn" class="seq-beat-all-btn active" type="button"
-                                title="Toggle all beats (Full 16 steps)">ALL BEATS</button>
+                                title="Toggle all beats (Full 32 steps)">ALL BEATS</button>
                         </div>
                     </div>
                     <div class="seq-beatloop-grid">
@@ -1500,6 +1592,26 @@
                             title="Toggle Beat 4 (Steps 13-16)">
                             <span class="beat-bar-title">BEAT 4</span>
                             <span class="beat-bar-range">STEPS 13–16</span>
+                        </button>
+                        <button class="seq-beat-bar active" data-beat="5" type="button"
+                            title="Toggle Beat 5 (Steps 17-20)">
+                            <span class="beat-bar-title">BEAT 5</span>
+                            <span class="beat-bar-range">STEPS 17–20</span>
+                        </button>
+                        <button class="seq-beat-bar active" data-beat="6" type="button"
+                            title="Toggle Beat 6 (Steps 21-24)">
+                            <span class="beat-bar-title">BEAT 6</span>
+                            <span class="beat-bar-range">STEPS 21–24</span>
+                        </button>
+                        <button class="seq-beat-bar active" data-beat="7" type="button"
+                            title="Toggle Beat 7 (Steps 25-28)">
+                            <span class="beat-bar-title">BEAT 7</span>
+                            <span class="beat-bar-range">STEPS 25–28</span>
+                        </button>
+                        <button class="seq-beat-bar active" data-beat="8" type="button"
+                            title="Toggle Beat 8 (Steps 29-32)">
+                            <span class="beat-bar-title">BEAT 8</span>
+                            <span class="beat-bar-range">STEPS 29–32</span>
                         </button>
                     </div>
                 </div>
@@ -1841,7 +1953,17 @@
                 <!-- Librarian Toolbar Buttons -->
                 <div class="preset-modal-toolbar">
                     <button id="btn-modal-arrow-nav" class="btn-lib active"
-                        title="Toggle Laptop Left/Right Arrow Keys for Auditioning Presets">◀▶ ARROW AUDITION: ON</button>
+                        title="Toggle Laptop Left/Right Arrow Keys for Auditioning Presets">◀▶ ARROW AUDITION:
+                        ON</button>
+                    <button id="btn-modal-device-sync" class="btn-lib active"
+                        title="Toggle Live Device Sync (ON: Selecting presets loads from hardware. OFF: Selecting presets loads from Web/Emulator library)">&#8646;
+                        DEVICE SYNC: ON</button>
+                    <button id="btn-pull-active-preset-modal" class="btn-lib"
+                        title="Pull active preset sound parameters directly from physical synth into Web Editor">&#8681;
+                        PULL ACTIVE</button>
+                    <button id="btn-push-active-preset-modal" class="btn-lib"
+                        title="Push active preset sound parameters directly to physical synth EEPROM">&#8679; PUSH
+                        ACTIVE</button>
                     <button id="btn-sync-all-presets" class="btn-lib"
                         title="Pull all 128 sound presets & names from physical H5">&#8635; SYNC ALL FROM H5</button>
                     <button id="btn-upload-all-presets" class="btn-lib primary"
@@ -2053,23 +2175,23 @@
     <div id="preset-toast" class="preset-toast hidden"></div>
 
     <!-- WebAssembly C DSP Audio Engine -->
-    <script src="epic_synth.js?v=208"></script>
-    <script src="js/wasm_audio_engine.js?v=208"></script>
+    <script src="epic_synth.js?v=239"></script>
+    <script src="js/wasm_audio_engine.js?v=239"></script>
 
     <!-- App Scripts -->
-    <script src="js/factory_presets_data.js?v=208"></script>
-    <script src="js/epic_user_presets.js?v=208"></script>
-    <script src="js/default_user_presets.js?v=208"></script>
-    <script src="js/default_eeprom_data.js?v=208"></script>
-    <script src="js/midi.js?v=208"></script>
-    <script src="js/presets.js?v=211"></script>
-    <script src="js/controls.js?v=208"></script>
-    <script src="js/visualizers.js?v=209"></script>
-    <script src="js/gater.js?v=208"></script>
-    <script src="js/seq.js?v=212"></script>
-    <script src="js/keyboard.js?v=212"></script>
-    <script src="js/app.js?v=211"></script>
-    <script src="js/dropdowns.js?v=208"></script>
+    <script src="js/factory_presets_data.js?v=239"></script>
+    <script src="js/epic_user_presets.js?v=239"></script>
+    <script src="js/default_user_presets.js?v=239"></script>
+    <script src="js/default_eeprom_data.js?v=239"></script>
+    <script src="js/midi.js?v=239"></script>
+    <script src="js/presets.js?v=240"></script>
+    <script src="js/controls.js?v=239"></script>
+    <script src="js/visualizers.js?v=239"></script>
+    <script src="js/gater.js?v=239"></script>
+    <script src="js/seq.js?v=239"></script>
+    <script src="js/keyboard.js?v=239"></script>
+    <script src="js/app.js?v=239"></script>
+    <script src="js/dropdowns.js?v=239"></script>
     <script src="Test Pics/manifest.js"></script>
     <script src="js/backgrounds.js"></script>
     <script>

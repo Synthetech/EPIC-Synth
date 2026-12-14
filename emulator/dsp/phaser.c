@@ -19,10 +19,12 @@ float phaser_dmin = 0.0f;
 float phaser_dmax = 0.0f;
 float phaser_lfoPhase = 0.0f;
 float phaser_lfoInc = 0.0f;
-float phaser_zm1 = 0.0f;
+float phaser_zm1_L = 0.0f;
+float phaser_zm1_R = 0.0f;
 
-// History buffer placed in SRAM2
-__attribute__((aligned(4))) float phaser_old[PH_MAX_STAGES];
+// History buffers placed in SRAM2
+__attribute__((aligned(4))) float phaser_old_L[PH_MAX_STAGES];
+__attribute__((aligned(4))) float phaser_old_R[PH_MAX_STAGES];
 
 static uint8_t last_PhaserSw = 255;
 static uint8_t last_PhaserRate = 255;
@@ -38,13 +40,14 @@ void PhaserInit(void) {
     phaser_fb = 0.5f;
     phaser_wet = 0.6f;
     phaser_depth = 1.0f;
-    phaser_stages = 8;
+    phaser_stages = 6;
 
     phaser_dmin = 2.0f * f_min / PHASER_SAMPLERATE;
     phaser_dmax = 2.0f * f_max / PHASER_SAMPLERATE;
     phaser_lfoInc = _2PI * phaser_swrate / PHASER_SAMPLERATE;
     phaser_lfoPhase = 0.0f;
-    phaser_zm1 = 0.0f;
+    phaser_zm1_L = 0.0f;
+    phaser_zm1_R = 0.0f;
 
     Phaser_clean();
 
@@ -58,9 +61,11 @@ void PhaserInit(void) {
 
 void Phaser_clean(void) {
     for (int i = 0; i < PH_MAX_STAGES; i++) {
-        phaser_old[i] = 0.0f;
+        phaser_old_L[i] = 0.0f;
+        phaser_old_R[i] = 0.0f;
     }
-    phaser_zm1 = 0.0f;
+    phaser_zm1_L = 0.0f;
+    phaser_zm1_R = 0.0f;
     phaser_lfoPhase = 0.0f;
 }
 
@@ -93,10 +98,13 @@ void Phaser_Feedback_set(uint8_t val) {
 }
 
 void Phaser_Stages_set(uint8_t val) {
-    // 0: 4 STAGE, 1: 8 STAGE, 2: 12 STAGE
+    // Discrete stereo allpass paths (per-channel stages):
+    // 0: 4 STAGE (4 L + 4 R = 8 total)
+    // 1: 6 STAGE (6 L + 6 R = 12 total)
+    // 2: 8 STAGE (8 L + 8 R = 16 total)
     if (val == 0) phaser_stages = 4;
-    else if (val == 1) phaser_stages = 8;
-    else phaser_stages = 12;
+    else if (val == 1) phaser_stages = 6;
+    else phaser_stages = 8;
 }
 
 void Phaser_sync_params(void) {
