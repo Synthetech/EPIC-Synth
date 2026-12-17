@@ -419,7 +419,7 @@ void Process_Incoming_MIDI_Byte_Stream(uint8_t *midi_buffer, uint16_t length) {
                 if (payload_len >= 2) {
                     uint8_t byte_val = (uint8_t)(((payload_ptr[0] & 0x0F) << 4) | (payload_ptr[1] & 0x0F));
                     switch (sub_cmd) {
-                        case 0x50: PanMode_LCD = (byte_val <= 15) ? byte_val : 0; break;
+                        case 0x50: PanMode_LCD = (byte_val <= 16) ? byte_val : 0; break;
                         case 0x51: PanDepth_LCD = (byte_val <= 127) ? byte_val : 0; break;
                         case 0x52: PanRate_LCD = (byte_val <= 127) ? byte_val : 0; break;
                         case 0x53: PanCenter_LCD = (byte_val <= 127) ? byte_val : 64; break;

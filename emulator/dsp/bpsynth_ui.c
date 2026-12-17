@@ -80,9 +80,9 @@ static const char *arp_scale_names[9] = {
 static const char *delay_mode_names[6] = {"SINGLE", "PING PONG", "DUAL TAP", "SPACE 1", "SPACE 2", "SPACE 3"};
 static const char *reverb_mode_names[6] = {"ROOM", "HALL", "PLATE", "SPRING", "SHIMMER", "SPACE"};
 static const char *phaser_stage_names[3] = {"4 STAGE", "8 STAGE", "12 STAGE"};
-static const char *pan_mode_names[16] = {
+static const char *pan_mode_names[17] = {
     "OFF", "STATIC", "FLT CROSS", "FLT BOUNC", "AMP CROSS", "AMP BOUNC",
-    "FLT LFO", "AMP LFO", "LFO TRI", "LFO SINE", "LFO RAMP", "PING-PONG",
+    "FLT LFO", "AMP LFO", "VIBR LFO", "LFO TRI", "LFO SINE", "LFO RAMP", "PING-PONG",
     "RAND NOTE", "ALT VOICE", "KEYTRACK", "PITCH CRS"
 };
 static const char *pan_env_names[4] = {"NONE", "FLT EG", "AMP EG", "VELOCITY"};
@@ -1527,8 +1527,8 @@ void bpsynth_ui_encoder(unsigned encoder_idx, int delta) {
         } else if (fx_tab == 5) { /* 6.PANNER */
             switch (encoder_idx) {
                 case 2: /* Knob 1 -> Mode (0..15) */
-                    PanMode_LCD = (uint8_t)clamp_val((int)PanMode_LCD + delta, 0, 15);
-                    trigger_popup(POPUP_SLIDER, "PAN MODE", pan_mode_names[PanMode_LCD % 16], PanMode_LCD * 8);
+                    PanMode_LCD = (uint8_t)clamp_val((int)PanMode_LCD + delta, 0, 16);
+                    trigger_popup(POPUP_SLIDER, "PAN MODE", pan_mode_names[PanMode_LCD % 17], PanMode_LCD * 8);
                     break;
                 case 3: /* Knob 2 -> Rate (0..127) */
                     PanRate_LCD = clamp_val((int)PanRate_LCD + delta * 2, 0, 127);
@@ -3401,7 +3401,7 @@ static void render_panner_graphic(unsigned cx, unsigned cy, unsigned w, unsigned
     /* Header */
     draw_text(cx + 6, cy + 4, "PANNER", 1, COL_AMBER, COL_BG);
 
-    const char *pm_str = pan_mode_names[PanMode_LCD % 16];
+    const char *pm_str = pan_mode_names[PanMode_LCD % 17];
     draw_fill(cx + 48, cy + 3, (unsigned)strlen(pm_str) * 6 + 8, 11, COL_PANEL_HI);
     draw_text(cx + 52, cy + 4, pm_str, 1, COL_ACCENT, COL_PANEL_HI);
 
@@ -3461,7 +3461,7 @@ static void render_panner_graphic(unsigned cx, unsigned cy, unsigned w, unsigned
             draw_fill(ax + 1, stage_y - 9, 1, 3, COL_AMBER);
         }
         draw_text(mid_x - 32, floor_y - 8, (PanMode_LCD == 2 || PanMode_LCD == 4) ? "DUAL-PATH CROSS" : "DYNAMIC BOUNCE", 1, COL_AMBER, COL_BG);
-    } else if (PanMode_LCD >= 6 && PanMode_LCD <= 10) {
+    } else if (PanMode_LCD >= 6 && PanMode_LCD <= 11) {
         int prev_wy = -1;
         for (int wx = span_l; wx <= span_r; wx++) {
             float phase = ((float)(wx - span_l) / (float)(span_r - span_l + 1)) * 6.28318f;
@@ -3476,25 +3476,25 @@ static void render_panner_graphic(unsigned cx, unsigned cy, unsigned w, unsigned
             prev_wy = wy;
         }
         draw_text(mid_x - 30, floor_y - 8, "LFO OSCILLATION", 1, COL_GREEN, COL_BG);
-    } else if (PanMode_LCD == 11) {
+    } else if (PanMode_LCD == 12) {
         draw_fill(span_l, stage_y - 6, 6, 14, COL_ACCENT);
         draw_fill(span_r - 6, stage_y - 6, 6, 14, COL_ACCENT);
         draw_text(mid_x - 24, floor_y - 8, "PING-PONG FLIP", 1, COL_ACCENT, COL_BG);
-    } else if (PanMode_LCD == 12) {
+    } else if (PanMode_LCD == 13) {
         draw_fill(span_l + 6, stage_y - 5, 3, 3, COL_CYAN);
         draw_fill(span_l + 16, stage_y + 4, 3, 3, COL_CYAN);
         draw_fill(span_r - 18, stage_y - 6, 3, 3, COL_CYAN);
         draw_fill(span_r - 8, stage_y + 3, 3, 3, COL_CYAN);
         draw_text(mid_x - 28, floor_y - 8, "RAND NOTE SCATTER", 1, COL_CYAN, COL_BG);
-    } else if (PanMode_LCD == 13) {
+    } else if (PanMode_LCD == 14) {
         draw_text(span_l, stage_y - 12, "V1,3", 1, COL_AMBER, COL_BG);
         draw_text(span_r - 20, stage_y - 12, "V2,4", 1, COL_AMBER, COL_BG);
         draw_text(mid_x - 30, floor_y - 8, "ALT VOICE SPLIT", 1, COL_AMBER, COL_BG);
-    } else if (PanMode_LCD == 14) {
+    } else if (PanMode_LCD == 15) {
         draw_text(span_l, stage_y - 12, "LOW", 1, COL_CYAN, COL_BG);
         draw_text(span_r - 22, stage_y - 12, "HIGH", 1, COL_CYAN, COL_BG);
         draw_text(mid_x - 30, floor_y - 8, "PITCH KEYTRACK", 1, COL_CYAN, COL_BG);
-    } else if (PanMode_LCD == 15) {
+    } else if (PanMode_LCD == 16) {
         draw_text(span_l, stage_y - 12, "<-BEND", 1, COL_ACCENT, COL_BG);
         draw_text(span_r - 28, stage_y - 12, "BEND->", 1, COL_ACCENT, COL_BG);
         draw_text(mid_x - 32, floor_y - 8, "PITCH EG / WHEEL", 1, COL_ACCENT, COL_BG);
@@ -4689,7 +4689,7 @@ void bpsynth_ui_render(void (*fill_fn)(unsigned x, unsigned y, unsigned w, unsig
             draw_text(8, 215, "K1:FREQ K2:P-EG K3:LFO K4:KEY TRK", 1, COL_DIM, COL_BG);
         } else if (fx_tab == 5) {
             render_panner_graphic(12, 50, 216, 75);
-            draw_slider(6,   135, 54, 40, "MODE",   PanMode_LCD, 0, 15, false, pan_mode_names[PanMode_LCD % 16]);
+            draw_slider(6,   135, 54, 40, "MODE",   PanMode_LCD, 0, 16, false, pan_mode_names[PanMode_LCD % 17]);
             draw_slider(65,  135, 54, 40, "RATE",   PanRate_LCD, 0, 127, false, 0);
             char pan_ctr_tag[12];
             int cval = (int)PanCenter_LCD - 64;

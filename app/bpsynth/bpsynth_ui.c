@@ -83,7 +83,9 @@ static bool sync_preset_tab_memory(void) {
     }
     last_ui_preset_bank = activePresetBank;
     last_ui_preset_slot = activePresetSlot;
-    home_tab = 0;
+    if (!(current_page == BPSYNTH_PAGE_HOME && home_tab == 1)) {
+        home_tab = 0;
+    }
     engine_tab = 0;
     filter_tab = 0;
     env_tab = 0;
@@ -110,9 +112,9 @@ static const char *arp_scale_names[9] = {
 static const char *delay_mode_names[6] = {"SINGLE", "P-Pong", "2-Tap", "SPACE 1", "SPACE 2", "SPACE 3"};
 static const char *reverb_mode_names[6] = {"ROOM", "HALL", "PLATE", "SPRING", "SHIMMER", "SPACE"};
 static const char *phaser_stage_names[3] = {"4 STAGE", "8 STAGE", "12 STAGE"};
-static const char *pan_mode_names[16] = {
+static const char *pan_mode_names[17] = {
     "OFF", "STATIC", "FLT CROSS", "FLT BOUNC", "AMP CROSS", "AMP BOUNC",
-    "FLT LFO", "AMP LFO", "LFO TRI", "LFO SINE", "LFO RAMP", "PING-PONG",
+    "FLT LFO", "AMP LFO", "VIBR LFO", "LFO TRI", "LFO SINE", "LFO RAMP", "PING-PONG",
     "RAND NOTE", "ALT VOICE", "KEYTRACK", "PITCH CRS"
 };
 static const char *pan_env_names[4] = {"NONE", "FLT EG", "AMP EG", "VELOCITY"};
@@ -192,6 +194,15 @@ extern volatile int ui_live_glide_dir;
 static uint32_t last_env_anim_ms = 0;
 static int last_env_pos_drawn = -1;
 extern volatile float ui_live_amp_pos;
+extern volatile float ui_live_pan_pos;
+extern volatile int ui_live_pan_dir;
+extern volatile float ui_live_pan_lfo_phase;
+extern volatile float ui_live_flt_lfo_phase;
+extern volatile float ui_live_vibr_lfo_phase;
+extern volatile float ui_live_trem_lfo_phase;
+extern volatile float pitch_wheel_val;
+extern volatile uint32_t ui_live_note_roll_cnt;
+extern volatile float phaser_lfoPhase;
 extern volatile float ui_live_flt_pos;
 extern volatile float ui_live_pitch_pos;
 extern volatile float ui_live_vibr_asr_pos;
@@ -217,6 +228,25 @@ static float latched_flt_pos = -1.0f;
 static float latched_pitch_pos = -1.0f;
 static uint32_t last_dly_anim_ms = 0;
 static float latched_dly_u = 0.0f;
+static uint32_t last_phs_anim_ms = 0;
+static float latched_phs_u = 0.0f;
+static uint32_t last_pan_anim_ms = 0;
+static float latched_pan_pos = -2.0f;
+static int latched_pan_dir = 1;
+static int last_pan_pos_drawn = -999;
+static int last_pan_flt_drawn = -1;
+static float latched_pan_lfo_u = 0.0f;
+static float latched_flt_lfo_u = 0.0f;
+static float latched_vibr_lfo_u = 0.0f;
+static float latched_trem_lfo_u = 0.0f;
+static float latched_pitch_wheel = 0.0f;
+static int last_pan_wheel_drawn = -999;
+static uint32_t last_dice_roll_cnt = 0;
+static uint32_t dice_anim_until_ms = 0;
+static uint32_t last_dice_anim_ms = 0;
+static uint32_t latched_dice_seed = 0x12345678U;
+static int latched_dice_hop1 = 0;
+static int latched_dice_hop2 = 0;
 static float latched_vibr_asr_pos = -1.0f;
 static float latched_trem_asr_pos = -1.0f;
 static float latched_flt_asr_pos = -1.0f;
@@ -302,6 +332,31 @@ bool bpsynth_ui_needs_redraw(uint32_t now) {
     }
     if (current_page == BPSYNTH_PAGE_FX && fx_tab == 0 && DelaySw_LCD > 0 && (now - last_dly_anim_ms >= 40U)) {
         return true;
+    }
+    if (current_page == BPSYNTH_PAGE_FX && fx_tab == 3 && PhaserSw_LCD > 0 && (now - last_phs_anim_ms >= 40U)) {
+        return true;
+    }
+    if (current_page == BPSYNTH_PAGE_FX && fx_tab == 5 && PanMode_LCD == 13) {
+        if (ui_live_note_roll_cnt != last_dice_roll_cnt) {
+            dice_anim_until_ms = now + 300U;
+            return true;
+        }
+        if ((now < dice_anim_until_ms && (now - last_dice_anim_ms >= 50U)) ||
+            (now >= dice_anim_until_ms && (latched_dice_hop1 != 0 || latched_dice_hop2 != 0))) {
+            return true;
+        }
+    }
+    if (current_page == BPSYNTH_PAGE_FX && fx_tab == 5 && PanMode_LCD > 0 && (now - last_pan_anim_ms >= 40U)) {
+        if (PanMode_LCD == 6 && lfo_ui_speed_hz(flt_lfo_speed) <= 7.5f) return true;
+        if (PanMode_LCD == 7 && lfo_ui_speed_hz(amp_lfo_rate) <= 7.5f) return true;
+        if (PanMode_LCD == 8 && lfo_ui_speed_hz(vibr_speed) <= 7.5f) return true;
+        if (PanMode_LCD >= 9 && PanMode_LCD <= 12 && lfo_ui_speed_hz(PanRate_LCD) <= 7.5f) return true;
+        int pp = (ui_live_pan_pos >= -1.0f) ? (int)roundf(ui_live_pan_pos * 100.0f) : -999;
+        float env_src = (PanMode_LCD == 4 || PanMode_LCD == 5) ? ui_live_amp_pos
+                      : ((PanMode_LCD == 16 && pitch_pdp != 0) ? ui_live_pitch_pos : ui_live_flt_pos);
+        int fp = (env_src >= 0.0f) ? (int)roundf(env_src * 200.0f) : -1;
+        int pw = (PanMode_LCD == 16 && pitch_pdp == 0) ? (int)roundf(pitch_wheel_val * 100.0f) : -999;
+        if (pp != last_pan_pos_drawn || fp != last_pan_flt_drawn || pw != last_pan_wheel_drawn) return true;
     }
     if ((current_page == BPSYNTH_PAGE_ENV || current_page == BPSYNTH_PAGE_ENGINE ||
          current_page == BPSYNTH_PAGE_LFO || current_page == BPSYNTH_PAGE_FILTER ||
@@ -1119,27 +1174,9 @@ void bpsynth_ui_encoder(unsigned encoder_idx, int delta) {
                 RingModSw_LCD = (delta > 0) ? 1 : 0;
                 trigger_popup(POPUP_NONE, RingModSw_LCD ? "RINGMOD: ON" : "RINGMOD: OFF", "", RingModSw_LCD);
             } else if (fx_tab == 5) {
-                if (delta > 0) {
-                    if (PanMode_LCD == 0) {
-                        PanMode_LCD = (last_pan_mode > 0) ? last_pan_mode : 1;
-                        PanPol_LCD = 0;
-                        trigger_popup(POPUP_NONE, "PANNER: ON (NORM)", "", 1);
-                    } else {
-                        PanPol_LCD = (uint8_t)clamp_val((int)PanPol_LCD + 1, 0, 2);
-                        const char* pol_p[] = {"PAN POL: NORMAL", "PAN POL: INVERT", "PAN POL: ALTERNATE"};
-                        trigger_popup(POPUP_NONE, pol_p[PanPol_LCD % 3], "", PanPol_LCD + 1);
-                    }
-                } else if (delta < 0) {
-                    if (PanPol_LCD > 0) {
-                        PanPol_LCD = (uint8_t)clamp_val((int)PanPol_LCD - 1, 0, 2);
-                        const char* pol_p[] = {"PAN POL: NORMAL", "PAN POL: INVERT", "PAN POL: ALTERNATE"};
-                        trigger_popup(POPUP_NONE, pol_p[PanPol_LCD % 3], "", PanPol_LCD + 1);
-                    } else {
-                        if (PanMode_LCD > 0) last_pan_mode = PanMode_LCD;
-                        PanMode_LCD = 0;
-                        trigger_popup(POPUP_NONE, "PANNER: OFF", "", 0);
-                    }
-                }
+                PanPol_LCD = (uint8_t)clamp_val((int)PanPol_LCD + delta, 0, 2);
+                static const char *pol_p[3] = {"PAN POL: NORMAL", "PAN POL: INVERT", "PAN POL: ALTERNATE"};
+                trigger_popup(POPUP_NONE, pol_p[PanPol_LCD % 3], "", PanPol_LCD + 1);
             }
         }
         return;
@@ -1825,7 +1862,7 @@ void bpsynth_ui_encoder(unsigned encoder_idx, int delta) {
             }
         } else if (fx_tab == 5) { /* 6.PANNER */
             switch (encoder_idx) {
-                case 2: PanMode_LCD   = (uint8_t)clamp_val((int)PanMode_LCD + delta, 0, 15); break;
+                case 2: PanMode_LCD   = (uint8_t)clamp_val((int)PanMode_LCD + delta, 0, 16); break;
                 case 3: PanRate_LCD   = clamp_val((int)PanRate_LCD + accel_delta, 0, 127); break;
                 case 4: PanCenter_LCD = clamp_val((int)PanCenter_LCD + accel_delta, 0, 127); break;
                 case 5: PanEnv_LCD    = (uint8_t)clamp_val((int)PanEnv_LCD + delta, 0, 3); break;
@@ -4322,7 +4359,7 @@ static void render_panner_graphic(unsigned cx, unsigned cy, unsigned w, unsigned
     /* Header */
     draw_text(cx + 6, cy + 4, "PANNER", 1, COL_AMBER, COL_BG);
 
-    const char *pm_str = pan_mode_names[PanMode_LCD % 16];
+    const char *pm_str = pan_mode_names[PanMode_LCD % 17];
     draw_fill(cx + 48, cy + 3, (unsigned)strlen(pm_str) * 6 + 8, 11, COL_PANEL_HI);
     draw_text(cx + 52, cy + 4, pm_str, 1, COL_ACCENT, COL_PANEL_HI);
 
@@ -4382,7 +4419,7 @@ static void render_panner_graphic(unsigned cx, unsigned cy, unsigned w, unsigned
             draw_fill(ax + 1, stage_y - 9, 1, 3, COL_AMBER);
         }
         draw_text(mid_x - 32, floor_y - 8, (PanMode_LCD == 2 || PanMode_LCD == 4) ? "DUAL-PATH CROSS" : "DYNAMIC BOUNCE", 1, COL_AMBER, COL_BG);
-    } else if (PanMode_LCD >= 6 && PanMode_LCD <= 10) {
+    } else if (PanMode_LCD >= 6 && PanMode_LCD <= 11) {
         int prev_wy = -1;
         for (int wx = span_l; wx <= span_r; wx++) {
             float phase = ((float)(wx - span_l) / (float)(span_r - span_l + 1)) * 6.28318f;
@@ -4397,25 +4434,25 @@ static void render_panner_graphic(unsigned cx, unsigned cy, unsigned w, unsigned
             prev_wy = wy;
         }
         draw_text(mid_x - 30, floor_y - 8, "LFO OSCILLATION", 1, COL_GREEN, COL_BG);
-    } else if (PanMode_LCD == 11) {
+    } else if (PanMode_LCD == 12) {
         draw_fill(span_l, stage_y - 6, 6, 14, COL_ACCENT);
         draw_fill(span_r - 6, stage_y - 6, 6, 14, COL_ACCENT);
         draw_text(mid_x - 24, floor_y - 8, "PING-PONG FLIP", 1, COL_ACCENT, COL_BG);
-    } else if (PanMode_LCD == 12) {
+    } else if (PanMode_LCD == 13) {
         draw_fill(span_l + 6, stage_y - 5, 3, 3, COL_CYAN);
         draw_fill(span_l + 16, stage_y + 4, 3, 3, COL_CYAN);
         draw_fill(span_r - 18, stage_y - 6, 3, 3, COL_CYAN);
         draw_fill(span_r - 8, stage_y + 3, 3, 3, COL_CYAN);
         draw_text(mid_x - 28, floor_y - 8, "RAND NOTE SCATTER", 1, COL_CYAN, COL_BG);
-    } else if (PanMode_LCD == 13) {
+    } else if (PanMode_LCD == 14) {
         draw_text(span_l, stage_y - 12, "V1,3", 1, COL_AMBER, COL_BG);
         draw_text(span_r - 20, stage_y - 12, "V2,4", 1, COL_AMBER, COL_BG);
         draw_text(mid_x - 30, floor_y - 8, "ALT VOICE SPLIT", 1, COL_AMBER, COL_BG);
-    } else if (PanMode_LCD == 14) {
+    } else if (PanMode_LCD == 15) {
         draw_text(span_l, stage_y - 12, "LOW", 1, COL_CYAN, COL_BG);
         draw_text(span_r - 22, stage_y - 12, "HIGH", 1, COL_CYAN, COL_BG);
         draw_text(mid_x - 30, floor_y - 8, "PITCH KEYTRACK", 1, COL_CYAN, COL_BG);
-    } else if (PanMode_LCD == 15) {
+    } else if (PanMode_LCD == 16) {
         draw_text(span_l, stage_y - 12, "<-BEND", 1, COL_ACCENT, COL_BG);
         draw_text(span_r - 28, stage_y - 12, "BEND->", 1, COL_ACCENT, COL_BG);
         draw_text(mid_x - 32, floor_y - 8, "PITCH EG / WHEEL", 1, COL_ACCENT, COL_BG);
@@ -5271,7 +5308,7 @@ static void render_delay_va(unsigned cx, unsigned cy, unsigned w, unsigned h) {
 
     static const char *delay_mode_full[6] = {"SINGLE", "PING PONG", "DUAL TAP", "SPACE 1", "SPACE 2", "SPACE 3"};
     char b2[16];
-    draw_text_aa(cx + 8U, cy + 4U, delay_mode_full[DelayMode_LCD % 6], &font_jb_11, DelaySw_LCD ? va_cyan : 0x7BEF, va_bg);
+    draw_text_aa(cx + 8U, cy + 4U, DelaySw_LCD ? delay_mode_full[DelayMode_LCD % 6] : "OFF", &font_jb_11, DelaySw_LCD ? va_cyan : 0x7BEF, va_bg);
     snprintf(b2, sizeof(b2), "MIX:%d", DelayMix_LCD);
     unsigned bw2 = aa_text_width(&font_jb_11, b2);
     draw_text_aa(cx + w - 8U - bw2, cy + 4U, b2, &font_jb_11, 0x9CF3, va_bg);
@@ -5378,7 +5415,7 @@ static void render_reverb_va(unsigned cx, unsigned cy, unsigned w, unsigned h) {
     for (unsigned gx = cx + 44U; gx < cx + w - 10U; gx += 44U) draw_fill(gx, cy + 20U, 1, h - 24U, va_grid);
 
     char b2[16];
-    draw_text_aa(cx + 8U, cy + 4U, "REVERB", &font_jb_11, ReverbSw_LCD ? va_purple : 0x7BEF, va_bg);
+    draw_text_aa(cx + 8U, cy + 4U, ReverbSw_LCD ? reverb_mode_names[ReverbMode_LCD % 6] : "OFF", &font_jb_11, ReverbSw_LCD ? va_purple : 0x7BEF, va_bg);
     snprintf(b2, sizeof(b2), "MIX:%d", ReverbMix_LCD);
     unsigned bw2 = aa_text_width(&font_jb_11, b2);
     draw_text_aa(cx + w - 8U - bw2, cy + 4U, b2, &font_jb_11, 0x9CF3, va_bg);
@@ -5428,7 +5465,7 @@ static void render_chorus_va(unsigned cx, unsigned cy, unsigned w, unsigned h) {
     for (unsigned gx = cx + 44U; gx < cx + w - 10U; gx += 44U) draw_fill(gx, cy + 20U, 1, h - 24U, va_grid);
 
     char b2[16];
-    draw_text_aa(cx + 8U, cy + 4U, "CHORUS", &font_jb_11, ChorusSw_LCD ? va_green : 0x7BEF, va_bg);
+    draw_text_aa(cx + 8U, cy + 4U, ChorusSw_LCD ? "ON" : "OFF", &font_jb_11, ChorusSw_LCD ? va_green : 0x7BEF, va_bg);
     snprintf(b2, sizeof(b2), "MIX:%d", ChorusMix_LCD);
     unsigned bw2 = aa_text_width(&font_jb_11, b2);
     draw_text_aa(cx + w - 8U - bw2, cy + 4U, b2, &font_jb_11, 0x9CF3, va_bg);
@@ -5461,7 +5498,7 @@ static void render_phaser_va(unsigned cx, unsigned cy, unsigned w, unsigned h) {
     for (unsigned gx = cx + 44U; gx < cx + w - 10U; gx += 44U) draw_fill(gx, cy + 20U, 1, h - 24U, va_grid);
 
     char b2[16];
-    draw_text_aa(cx + 8U, cy + 4U, "PHASER", &font_jb_11, PhaserSw_LCD ? va_amber : 0x7BEF, va_bg);
+    draw_text_aa(cx + 8U, cy + 4U, PhaserSw_LCD ? phaser_stage_names[PhaserStages_LCD % 3] : "OFF", &font_jb_11, PhaserSw_LCD ? va_amber : 0x7BEF, va_bg);
     snprintf(b2, sizeof(b2), "MIX:%d", PhaserMix_LCD);
     unsigned bw2 = aa_text_width(&font_jb_11, b2);
     draw_text_aa(cx + w - 8U - bw2, cy + 4U, b2, &font_jb_11, 0x9CF3, va_bg);
@@ -5486,18 +5523,28 @@ static void render_phaser_va(unsigned cx, unsigned cy, unsigned w, unsigned h) {
         }
     }
 
-    int notches = 2 + (int)(PhaserStages_LCD % 3); /* 2, 3, or 4 notches */
-    float dep = 0.25f + ((float)PhaserDepth_LCD / 127.0f) * 0.65f;
-    float fb = ((float)PhaserFb_LCD / 127.0f) * 0.28f;
-    float prev_y = (float)top_y + span * 0.35f;
+    int notches = 2 * (1 + (int)(PhaserStages_LCD % 3)); /* 2, 4, or 6 sharp comb notches (4/8/12 stages) */
+    float dep = 0.12f + ((float)PhaserDepth_LCD / 127.0f) * 0.62f;
+    float fb = (float)PhaserFb_LCD / 127.0f;
+    uint16_t line_col = PhaserSw_LCD ? blend565(va_amber, 0xF6D7, fb) : 0x4A49;
+    float sharpness = 14.0f + fb * 18.0f;
+    float sweep = PhaserSw_LCD
+        ? (sinf(latched_phs_u * 6.2831853f) * (0.25f + 0.45f * ((float)PhaserDepth_LCD / 127.0f)))
+        : 0.0f;
+
+    float prev_y = (float)floor_y - 0.74f * span;
     for (int px = 0; px < plot_w; px++) {
         float u = (float)(px + 1) / (float)plot_w;
-        float s = sinf(u * (float)notches * 3.14159265f);
-        float notch_val = 0.65f + fb - dep * (s * s);
-        if (notch_val < 0.05f) notch_val = 0.05f;
-        if (notch_val > 0.96f) notch_val = 0.96f;
+        float ph = u * (float)notches - sweep;
+        float frac = ph - floorf(ph);
+        float d = fabsf(frac - 0.5f) * 2.0f;
+        float notch_dip = 1.0f / (1.0f + sharpness * d * d);
+        float notch_val = 0.74f + fb * 0.16f * (1.0f - notch_dip) - dep * notch_dip;
+        if (notch_val < 0.06f) notch_val = 0.06f;
+        if (notch_val > 0.94f) notch_val = 0.94f;
         float cur_y = (float)floor_y - notch_val * span;
-        draw_aa_line_seg(x0 + px, prev_y, x0 + px + 1, cur_y, 2.0f, col, va_bg, va_grid,
+        if (px == 0) prev_y = cur_y;
+        draw_aa_line_seg(x0 + px, prev_y, x0 + px + 1, cur_y, 2.0f, line_col, va_bg, va_grid,
                          cx, cy, w, h, floor_y, false, fill_lut, grid_lut);
         prev_y = cur_y;
     }
@@ -5514,7 +5561,7 @@ static void render_ringmod_va(unsigned cx, unsigned cy, unsigned w, unsigned h) 
     for (unsigned gx = cx + 44U; gx < cx + w - 10U; gx += 44U) draw_fill(gx, cy + 20U, 1, h - 24U, va_grid);
 
     char b2[16];
-    draw_text_aa(cx + 8U, cy + 4U, "RING MOD", &font_jb_11, RingModSw_LCD ? va_red : 0x7BEF, va_bg);
+    draw_text_aa(cx + 8U, cy + 4U, RingModSw_LCD ? "ON" : "OFF", &font_jb_11, RingModSw_LCD ? va_red : 0x7BEF, va_bg);
     snprintf(b2, sizeof(b2), "MIX:%d", RingModMix_LCD);
     unsigned bw2 = aa_text_width(&font_jb_11, b2);
     draw_text_aa(cx + w - 8U - bw2, cy + 4U, b2, &font_jb_11, 0x9CF3, va_bg);
@@ -5533,17 +5580,220 @@ static void render_ringmod_va(unsigned cx, unsigned cy, unsigned w, unsigned h) 
     }
 }
 
+static void render_pan_ad_va(unsigned cx, unsigned cy, unsigned w, unsigned h,
+                             int x0, int bar_w, int atk, int dec, float env_pos,
+                             bool invert_v, uint16_t line_col, uint16_t fill_col, uint16_t va_bg, uint16_t va_grid) {
+    int top_y = (int)cy + 58;
+    int floor_y = (int)cy + (int)h - 8;
+    int act_h = floor_y - top_y;
+    if (act_h <= 4) return;
+    bool flip_h = (PanPol_LCD == 1) || (PanPol_LCD == 2 && latched_pan_dir < 0);
+    int a_raw = 4 + atk;
+    int d_raw = 4 + dec;
+    int a_w = (atk == 0) ? 0 : ((a_raw * bar_w) / (a_raw + d_raw));
+    int d_w = bar_w - a_w;
+    if (dec == 0 && a_w > bar_w - 2) { a_w = bar_w - 2; d_w = 2; }
+
+    int base_y = invert_v ? top_y : floor_y;
+    float peak_y = invert_v ? (float)floor_y : (float)top_y;
+    float atk_span = invert_v ? (float)act_h : -(float)act_h;
+
+    uint16_t fill_lut[116], grid_lut[116];
+    int lut_y0 = ((int)ui_clip_top > (int)cy) ? (int)ui_clip_top : (int)cy;
+    int lut_y1 = ((int)ui_clip_bot < (int)(cy + h)) ? (int)ui_clip_bot : (int)(cy + h);
+    if (h <= 116U) {
+        for (int py = lut_y0; py < lut_y1; py++) {
+            float dist = invert_v ? (float)(py - top_y) : (float)(floor_y - py);
+            float frac = dist / (float)act_h;
+            if (frac < 0.0f) frac = 0.0f;
+            if (frac > 1.0f) frac = 1.0f;
+            float alpha = 0.04f + 0.30f * sqrtf(frac);
+            fill_lut[py - (int)cy] = blend565(va_bg, fill_col, alpha);
+            grid_lut[py - (int)cy] = blend565(va_grid, fill_col, alpha);
+        }
+    }
+
+    for (int px = 0; px < bar_w; px++) {
+        int x_l = flip_h ? (x0 + bar_w - px - 1) : (x0 + px);
+        int x_r = flip_h ? (x0 + bar_w - px)     : (x0 + px + 1);
+        float y_a, y_b;
+        if (px < a_w) {
+            float t0 = (float)px / (float)a_w;
+            float t1 = (float)(px + 1) / (float)a_w;
+            y_a = (float)base_y + (t0 * (2.0f - t0)) * atk_span;
+            y_b = (float)base_y + (t1 * (2.0f - t1)) * atk_span;
+        } else {
+            float t0 = (d_w > 0) ? ((float)(px - a_w) / (float)d_w) : 1.0f;
+            float t1 = (d_w > 0) ? ((float)(px - a_w + 1) / (float)d_w) : 1.0f;
+            y_a = peak_y + (t0 * (2.0f - t0)) * ((float)base_y - peak_y);
+            y_b = peak_y + (t1 * (2.0f - t1)) * ((float)base_y - peak_y);
+        }
+        if (flip_h) { float tmp = y_a; y_a = y_b; y_b = tmp; }
+        draw_aa_line_seg(x_l, y_a, x_r, y_b, 2.0f, line_col, va_bg, va_grid,
+                         cx, cy, w, h, base_y, invert_v, fill_lut, grid_lut);
+    }
+    if (a_w == 0) {
+        int ax = flip_h ? (x0 + bar_w) : x0;
+        draw_aa_line_seg(ax, (float)base_y, ax, peak_y, 2.0f, line_col, va_bg, va_grid,
+                         cx, cy, w, h, base_y, invert_v, fill_lut, grid_lut);
+    }
+    if (env_pos >= 0.0f) {
+        float p = env_pos;
+        float u_off, ny;
+        if (p < 1.0f) {
+            u_off = p * (float)a_w;
+            ny = (float)base_y + (p * (2.0f - p)) * atk_span;
+        } else {
+            float t = p - 1.0f;
+            if (t > 1.0f) t = 1.0f;
+            u_off = (float)a_w + t * (float)d_w;
+            ny = peak_y + (t * (2.0f - t)) * ((float)base_y - peak_y);
+        }
+        int nx = flip_h ? (x0 + bar_w - (int)roundf(u_off)) : (x0 + (int)roundf(u_off));
+        draw_fill((unsigned)nx, (unsigned)top_y, 1, (unsigned)act_h, 0x4A49);
+        draw_aa_dot(nx, (int)roundf(ny), 3.0f, 0xFFFF, line_col);
+    }
+}
+
+static void render_pan_lfo_va(unsigned cx, unsigned cy, unsigned w, unsigned h,
+                              int x0, int bar_w, int wave, int speed, float lfo_u,
+                              uint16_t col, uint16_t va_bg, uint16_t va_grid) {
+    int mid_y = (int)cy + 84;
+    int floor_y = (int)cy + (int)h - 8;
+    float amp = 6.0f + ((float)PanDepth_LCD / 127.0f) * 16.0f;
+    float top_y = (float)mid_y - amp;
+    float span = (float)floor_y - top_y;
+    bool flip_dir = (PanPol_LCD == 1) || (PanPol_LCD == 2 && latched_pan_dir < 0);
+    draw_fill((unsigned)x0, (unsigned)mid_y, (unsigned)bar_w, 1, va_grid);
+
+    uint16_t fill_lut[116], grid_lut[116];
+    int lut_y0 = ((int)ui_clip_top > (int)cy) ? (int)ui_clip_top : (int)cy;
+    int lut_y1 = ((int)ui_clip_bot < (int)(cy + h)) ? (int)ui_clip_bot : (int)(cy + h);
+    if (h <= 116U) {
+        for (int py = lut_y0; py < lut_y1; py++) {
+            float frac = (span > 1.0f) ? ((float)(floor_y - py) / span) : 0.5f;
+            if (frac < 0.0f) frac = 0.0f;
+            if (frac > 1.0f) frac = 1.0f;
+            float alpha = 0.04f + 0.30f * sqrtf(frac);
+            fill_lut[py - (int)cy] = blend565(va_bg, col, alpha);
+            grid_lut[py - (int)cy] = blend565(va_grid, col, alpha);
+        }
+    }
+
+    float u0_eval = flip_dir ? 1.0f : 0.0f;
+    float prev_y = (float)mid_y - lfo_wave_eval(wave, u0_eval, flip_dir ? 5 : 0) * amp;
+    for (int px = 0; px < bar_w; px++) {
+        float u1 = (float)(px + 1) / (float)bar_w;
+        float u_eval = flip_dir ? (1.0f - u1) : u1;
+        int seg = (int)(u_eval * 6.0f);
+        if (seg >= 6) seg = 5;
+        float cur_y = (float)mid_y - lfo_wave_eval(wave, u_eval, seg) * amp;
+        draw_aa_line_seg(x0 + px, prev_y, x0 + px + 1, cur_y, 2.0f, col, va_bg, va_grid,
+                         cx, cy, w, h, floor_y, false, fill_lut, grid_lut);
+        prev_y = cur_y;
+    }
+
+    if (lfo_ui_speed_hz(speed) <= 7.5f) {
+        float u = lfo_u;
+        if (u < 0.0f) u = 0.0f;
+        if (u > 1.0f) u = 1.0f;
+        float u_pos = flip_dir ? (1.0f - u) : u;
+        int seg = (int)(u * 6.0f);
+        if (seg >= 6) seg = 5;
+        int nx = x0 + (int)roundf(u_pos * (float)bar_w);
+        int ny = mid_y - (int)roundf(lfo_wave_eval(wave, u, seg) * amp);
+        int trk_y0 = mid_y - (int)ceilf(amp) - 2;
+        int trk_h  = (int)ceilf(amp) * 2 + 5;
+        draw_fill((unsigned)nx, (unsigned)trk_y0, 1, (unsigned)trk_h, 0x4A49);
+        draw_aa_dot(nx, ny, 3.0f, 0xFFFF, col);
+    }
+}
+
+static void draw_iso_die_pips(int cx_d, int cy_d, float ux, float uy, float vx, float vy, int val, uint16_t pip_col) {
+    /* Draws 1..6 pips on an isometric parallelogram face with basis vectors (ux,uy) and (vx,vy) */
+    static const int8_t pip_uv[6][6][2] = {
+        {{ 0,  0}, {0,0}, {0,0}, {0,0}, {0,0}, {0,0}},                                     /* 1 */
+        {{-1, -1}, { 1,  1}, {0,0}, {0,0}, {0,0}, {0,0}},                                  /* 2 */
+        {{-1, -1}, { 0,  0}, { 1,  1}, {0,0}, {0,0}, {0,0}},                               /* 3 */
+        {{-1, -1}, { 1, -1}, {-1,  1}, { 1,  1}, {0,0}, {0,0}},                            /* 4 */
+        {{-1, -1}, { 1, -1}, { 0,  0}, {-1,  1}, { 1,  1}, {0,0}},                         /* 5 */
+        {{-1, -1}, { 1, -1}, {-1,  0}, { 1,  0}, {-1,  1}, { 1,  1}}                       /* 6 */
+    };
+    if (val < 1 || val > 6) return;
+    for (int i = 0; i < val; i++) {
+        float fu = (float)pip_uv[val - 1][i][0] * 0.52f;
+        float fv = (float)pip_uv[val - 1][i][1] * 0.52f;
+        int px = cx_d + (int)roundf(fu * ux + fv * vx);
+        int py = cy_d + (int)roundf(fu * uy + fv * vy);
+        draw_fill((unsigned)(px - 1), (unsigned)(py - 1), 2U, 2U, pip_col);
+    }
+}
+
+static void draw_iso_die(int cx_d, int cy_d, int f_top, int f_left, int f_right,
+                         uint16_t top_col, uint16_t left_col, uint16_t right_col, uint16_t pip_col) {
+    /* Isometric 3-face rolling die (half-width=11, diamond half-h=6, side_h=12) */
+    const int hw = 11, hh = 6, sh = 12;
+    /* Top face: (cx_d, cy_d - 2*hh) .. (cx_d +/- hw, cy_d - hh) .. (cx_d, cy_d) */
+    for (int dy = -hh; dy <= hh; dy++) {
+        int span = hw - ((dy < 0 ? -dy : dy) * hw) / hh;
+        if (span > 0) draw_fill((unsigned)(cx_d - span), (unsigned)(cy_d - hh + dy), (unsigned)(span * 2), 1U, top_col);
+    }
+    /* Left & Right vertical-ish faces */
+    for (int dx = 0; dx < hw; dx++) {
+        int y_top = cy_d - hh + (dx * hh) / hw;
+        draw_fill((unsigned)(cx_d - hw + dx), (unsigned)y_top, 1U, (unsigned)sh, left_col);
+        int y_top_r = cy_d - (dx * hh) / hw;
+        draw_fill((unsigned)(cx_d + dx), (unsigned)y_top_r, 1U, (unsigned)sh, right_col);
+    }
+    /* Pips on all 3 visible faces */
+    draw_iso_die_pips(cx_d, cy_d - hh,      5.0f,  2.8f, -5.0f,  2.8f, f_top,   pip_col);
+    draw_iso_die_pips(cx_d - hw / 2, cy_d + sh / 2 - hh / 2, 4.8f,  2.6f,  0.0f,  5.0f, f_left,  pip_col);
+    draw_iso_die_pips(cx_d + hw / 2, cy_d + sh / 2 - hh / 2, 4.8f, -2.6f,  0.0f,  5.0f, f_right, pip_col);
+}
+
+static void render_pan_keyboard_va(int x0, int bar_w, int floor_y, int num_w, int kw, bool ramp_height, bool flip_h,
+                                   uint16_t col_a, uint16_t col_b, uint16_t va_bg) {
+    static const uint8_t has_sharp[7] = {1, 1, 0, 1, 1, 1, 0};
+    int kx0 = x0 + (bar_w - num_w * kw) / 2;
+    for (int k = 0; k < num_w; k++) {
+        float t = (float)k / (float)(num_w - 1);
+        float ht_frac = ramp_height ? (flip_h ? (1.0f - t) : t) : 1.0f;
+        int kh = ramp_height ? (8 + (int)roundf(ht_frac * 26.0f)) : 28;
+        int ky = floor_y - kh;
+        uint16_t kcol = ramp_height ? blend565(col_b, col_a, ht_frac) : col_a;
+        draw_fill((unsigned)(kx0 + k * kw), (unsigned)ky, (unsigned)(kw - 1), (unsigned)kh, kcol);
+    }
+    for (int k = 0; k < num_w - 1; k++) {
+        if (!has_sharp[k % 7]) continue;
+        float t = ((float)k + 0.5f) / (float)(num_w - 1);
+        float ht_frac = ramp_height ? (flip_h ? (1.0f - t) : t) : 1.0f;
+        int wh = ramp_height ? (8 + (int)roundf(ht_frac * 26.0f)) : 28;
+        int bh = (wh * 60) / 100;
+        if (bh < 5) bh = 5;
+        int bx = kx0 + k * kw + kw - 4;
+        int by = floor_y - wh;
+        draw_fill((unsigned)bx, (unsigned)by, 7U, (unsigned)bh, va_bg);
+        draw_fill((unsigned)(bx + 1), (unsigned)(by + 1), 5U, (unsigned)(bh - 2), 0x18E3);
+    }
+}
+
 static void render_panner_va(unsigned cx, unsigned cy, unsigned w, unsigned h) {
     if (!ui_band_overlaps(cy, h)) return;
-    const uint16_t va_bg = 0x0841, va_grid = 0x18E3, va_blue = 0x539B, va_cyan = 0x079F;
+    const uint16_t va_bg = 0x0841, va_grid = 0x18E3, va_blue = 0x539B, va_cyan = 0x079F, va_red = 0xF228, va_green = 0x3687, va_amber = 0xFBE0, va_purple = 0xAABE;
     draw_fill(cx, cy, w, h, va_bg);
     draw_fill(cx, cy, w, 1, 0x3186);
 
     char b2[16];
-    draw_text_aa(cx + 8U, cy + 4U, "AUTO PAN", &font_jb_11, (PanMode_LCD > 0) ? va_blue : 0x7BEF, va_bg);
+    draw_text_aa(cx + 8U, cy + 4U, (PanMode_LCD > 0) ? pan_mode_names[PanMode_LCD % 17] : "OFF", &font_jb_11, (PanMode_LCD > 0) ? va_blue : 0x7BEF, va_bg);
     snprintf(b2, sizeof(b2), "DEP:%d", PanDepth_LCD);
     unsigned bw2 = aa_text_width(&font_jb_11, b2);
     draw_text_aa(cx + w - 8U - bw2, cy + 4U, b2, &font_jb_11, 0x9CF3, va_bg);
+    if (PanPol_LCD == 1 || PanPol_LCD == 2) {
+        const char *ptag = (PanPol_LCD == 1) ? "INV" : "ALT";
+        uint16_t pcol = (PanMode_LCD > 0) ? ((PanPol_LCD == 1) ? va_red : va_cyan) : 0x7BEF;
+        unsigned iw = aa_text_width(&font_jb_11, ptag);
+        draw_text_aa(cx + w - 14U - bw2 - iw, cy + 4U, ptag, &font_jb_11, pcol, va_bg);
+    }
 
     int x0 = (int)cx + 16, bar_w = (int)w - 32;
     int bar_y = (int)cy + 42;
@@ -5560,19 +5810,169 @@ static void render_panner_va(unsigned cx, unsigned cy, unsigned w, unsigned h) {
     if (PanMode_LCD > 0 && sw_r > sw_l) {
         draw_fill((unsigned)sw_l, (unsigned)bar_y, (unsigned)(sw_r - sw_l), 6, va_blue);
     }
-    draw_aa_dot(ctr_x, bar_y + 3, 3.0f, 0xFFFF, va_blue);
+    draw_aa_dot(ctr_x, bar_y + 3, 2.5f, 0xFFFF, va_blue);
+    if (PanMode_LCD > 0 && latched_pan_pos >= -1.0f) {
+        int pan_x = x0 + (int)roundf(((latched_pan_pos + 1.0f) * 0.5f) * (float)bar_w);
+        if (pan_x < x0) pan_x = x0;
+        if (pan_x > x0 + bar_w) pan_x = x0 + bar_w;
+        draw_fill((unsigned)pan_x, (unsigned)(bar_y - 4), 1, 14, 0xFFFF);
+        draw_aa_dot(pan_x, bar_y + 3, 3.0f, 0xFFFF, va_cyan);
+    }
 
-    /* Pan LFO wave preview below the stereo bar */
-    int mid_y = (int)cy + 84;
-    float amp = 6.0f + ((float)PanDepth_LCD / 127.0f) * 16.0f;
-    float cyc = 1.0f + ((float)PanRate_LCD / 127.0f) * 5.0f;
-    uint16_t wcol = (PanMode_LCD > 0) ? va_cyan : 0x4A49;
-    float prev_y = (float)mid_y;
-    for (int px = 0; px < bar_w; px++) {
-        float u = (float)(px + 1) / (float)bar_w;
-        float cur_y = (float)mid_y - sinf(u * cyc * 6.2831853f) * amp;
-        draw_aa_line_seg(x0 + px, prev_y, x0 + px + 1, cur_y, 1.8f, wcol, va_bg, va_grid, cx, cy, w, h, mid_y, false, NULL, NULL);
-        prev_y = cur_y;
+    if (PanMode_LCD == 2 || PanMode_LCD == 3) {
+        render_pan_ad_va(cx, cy, w, h, x0, bar_w, flt_atk, flt_dec, latched_flt_pos, false, va_red, va_purple, va_bg, va_grid);
+    } else if (PanMode_LCD == 4 || PanMode_LCD == 5) {
+        render_pan_ad_va(cx, cy, w, h, x0, bar_w, amp_atk, amp_dec, latched_amp_pos, false, 0xF624, va_cyan, va_bg, va_grid);
+    } else if (PanMode_LCD == 6) {
+        render_pan_lfo_va(cx, cy, w, h, x0, bar_w, flt_lfo_wave, flt_lfo_speed, latched_flt_lfo_u, va_red, va_bg, va_grid);
+    } else if (PanMode_LCD == 7) {
+        render_pan_lfo_va(cx, cy, w, h, x0, bar_w, amp_lfo_wave, amp_lfo_rate, latched_trem_lfo_u, va_amber, va_bg, va_grid);
+    } else if (PanMode_LCD == 8) {
+        render_pan_lfo_va(cx, cy, w, h, x0, bar_w, vibr_wave, vibr_speed, latched_vibr_lfo_u, va_green, va_bg, va_grid);
+    } else if (PanMode_LCD == 9) {
+        render_pan_lfo_va(cx, cy, w, h, x0, bar_w, 0, PanRate_LCD, latched_pan_lfo_u, va_green, va_bg, va_grid);
+    } else if (PanMode_LCD == 10) {
+        render_pan_lfo_va(cx, cy, w, h, x0, bar_w, 1, PanRate_LCD, latched_pan_lfo_u, va_cyan, va_bg, va_grid);
+    } else if (PanMode_LCD == 11) {
+        render_pan_lfo_va(cx, cy, w, h, x0, bar_w, 2, PanRate_LCD, latched_pan_lfo_u, va_blue, va_bg, va_grid);
+    } else if (PanMode_LCD == 12) {
+        render_pan_lfo_va(cx, cy, w, h, x0, bar_w, 4, PanRate_LCD, latched_pan_lfo_u, va_amber, va_bg, va_grid);
+    } else if (PanMode_LCD == 13) {
+        /* RAND NOTE: mini keyboard flanked by two shaded white 3D dice that tumble on each note */
+        int floor_y = (int)cy + (int)h - 10;
+        render_pan_keyboard_va(x0, bar_w, floor_y, 12, 10, false, false, 0x9CF3, 0x9CF3, va_bg);
+        uint32_t seed = latched_dice_seed;
+        int f1_t = 1 + (int)((seed >> 0) % 6U);
+        int f1_l = 1 + (int)((seed >> 4) % 6U);
+        int f1_r = 1 + (int)((seed >> 8) % 6U);
+        int f2_t = 1 + (int)((seed >> 12) % 6U);
+        int f2_l = 1 + (int)((seed >> 16) % 6U);
+        int f2_r = 1 + (int)((seed >> 20) % 6U);
+        draw_iso_die((int)cx + 22, floor_y - 16 + latched_dice_hop1, f1_t, f1_l, f1_r, 0xFFFF, 0xBDF7, 0x7BEF, 0x0841);
+        draw_iso_die((int)cx + (int)w - 22, floor_y - 16 + latched_dice_hop2, f2_t, f2_l, f2_r, 0xFFFF, 0xBDF7, 0x7BEF, 0x0841);
+    } else if (PanMode_LCD == 14) {
+        /* ALT VOICE: large centered voice-tracking pips matching header tracker (green -> yellow -> red) */
+        int n_voices = (int)latched_max_voices;
+        if (n_voices < 1) n_voices = 1;
+        if (n_voices > 6) n_voices = 6;
+        int n_act = (int)latched_active_voices;
+        if (n_act > n_voices) n_act = n_voices;
+        int spacing = 26;
+        int total_w = (n_voices - 1) * spacing;
+        int px0 = x0 + bar_w / 2 - total_w / 2;
+        int py_c = (int)cy + 84;
+        uint16_t lit_col = (n_act >= n_voices) ? va_red : ((n_act == n_voices - 1 && n_voices > 1) ? 0xFFE0 : 0x2FE6);
+        for (int i = 0; i < n_voices; i++) {
+            int px = px0 + i * spacing;
+            uint16_t pcol = (i < n_act) ? lit_col : 0x4A49;
+            draw_aa_dot(px, py_c, 7.5f, pcol, va_bg);
+        }
+    } else if (PanMode_LCD == 15) {
+        /* KEYTRACK: ramped mini keyboard (short left -> tall right, flipped on INV / ALT-neg) */
+        int floor_y = (int)cy + (int)h - 10;
+        bool flip_dir = (PanPol_LCD == 1) || (PanPol_LCD == 2 && latched_pan_dir < 0);
+        render_pan_keyboard_va(x0, bar_w, floor_y, 14, 12, true, flip_dir, va_cyan, va_blue, va_bg);
+    } else if (PanMode_LCD == 16) {
+        /* PITCH CROSS: Pitch EG AD curve (flipped vertically when pitch_pdp < 0), or Minimoog-style ribbed pitch wheel with center dent */
+        if (pitch_pdp != 0) {
+            render_pan_ad_va(cx, cy, w, h, x0, bar_w, pitch_atk, pitch_dec, latched_pitch_pos, (pitch_pdp < 0), va_amber, va_amber, va_bg, va_grid);
+        } else {
+            /* Side-view solid Minimoog pitch wheel sunk 25% below bezel so pivot is hidden, enlarged to same height & wider */
+            int mid_x = (int)(cx + w / 2U);
+            int base_y = (int)cy + (int)h - 10;
+            bool flip_dir = (PanPol_LCD == 1) || (PanPol_LCD == 2 && latched_pan_dir < 0);
+            float wv = latched_pitch_wheel * (flip_dir ? -1.0f : 1.0f);
+            if (wv < -1.0f) wv = -1.0f;
+            if (wv > 1.0f) wv = 1.0f;
+            float ang = wv * 0.94f; /* wheel rotation +/- 54 deg (+30% travel) */
+
+            const int r_wheel = 51;
+            const int sink = 13; /* ~25% below panel plane -> 38px exposed height, ~98px wide */
+            int wheel_cy = base_y + sink;
+            const int r_max = r_wheel + 2;
+            int clip_lo = ((int)ui_clip_top > (int)cy + 18) ? (int)ui_clip_top : ((int)cy + 18);
+            int clip_hi = ((int)ui_clip_bot < base_y) ? (int)ui_clip_bot : base_y;
+            float dent_cx = (float)mid_x + sinf(ang) * ((float)r_wheel + 4.5f);
+            float dent_cy = (float)wheel_cy - sinf(1.5707963f - ang) * ((float)r_wheel + 4.5f);
+            const float dent_r = 9.0f;
+
+            /* Solid dark wheel body with ~6 scalloped concave dents + sharp fins, half-depth thumb indent, and split-hoof recess */
+            for (int py = wheel_cy - r_max; py < base_y; py++) {
+                if (py < clip_lo || py >= clip_hi) continue;
+                int dy = wheel_cy - py;
+                int max_dx = (int)sqrtf((float)(r_max * r_max - dy * dy));
+                for (int px = mid_x - max_dx; px <= mid_x + max_dx; px++) {
+                    float d_dent = sqrtf((float)((px - (int)dent_cx) * (px - (int)dent_cx) + (py - (int)dent_cy) * (py - (int)dent_cy)));
+                    if (d_dent < dent_r - 1.2f) continue; /* carved half-depth thumb indent */
+                    float d_cen = sqrtf((float)((px - mid_x) * (px - mid_x) + dy * dy));
+                    float theta = ui_atan2f((float)(px - mid_x), (float)dy);
+                    float rel_ang = theta - ang;
+                    float abs_ra = fabsf(rel_ang);
+                    float r_edge = (float)r_wheel;
+                    if (abs_ra > 0.19f) {
+                        float tp = (abs_ra - 0.19f) * 5.8f; /* ~6 concave dents per side */
+                        float tf = tp - floorf(tp);
+                        float u = (tf - 0.5f) * 2.0f;
+                        r_edge = (float)r_wheel - 1.5f + 2.0f * (u * u); /* shallow concave scoop with sharp fins */
+                    }
+                    if (d_cen > r_edge) continue;
+
+                    /* Split-hoof recess around hidden pivot (split width = 8px) */
+                    float abs_xp = d_cen * fabsf(sinf(rel_ang));
+                    bool in_hoof = (d_cen > 16.0f && d_cen < 40.0f && abs_xp > 4.0f && abs_ra < 1.15f);
+                    bool hoof_rim = (!in_hoof && d_cen >= 15.0f && d_cen <= 41.0f && abs_xp >= 3.0f && abs_ra < 1.19f &&
+                                     (d_cen < 16.1f || d_cen > 39.9f || abs_xp < 4.1f));
+
+                    uint16_t col;
+                    if (d_dent < dent_r + 0.8f) {
+                        col = 0xD229; /* warm bronze/amber highlight inside thumb dent */
+                    } else if (d_cen > r_edge - 1.6f) {
+                        col = 0xDEDB; /* bright scalloped edge */
+                    } else if (in_hoof) {
+                        col = 0x0841; /* recessed split-hoof lobe */
+                    } else if (hoof_rim) {
+                        col = 0x5AEB; /* beveled hoof outline */
+                    } else {
+                        col = (py < base_y - 18) ? 0x2945 : 0x18E3; /* shaded solid black/charcoal body */
+                    }
+                    draw_fill((unsigned)px, (unsigned)py, 1U, 1U, col);
+                }
+            }
+
+            /* Panel bezel slot at bottom & 12-o'clock center reference mark */
+            draw_fill((unsigned)(mid_x - 56), (unsigned)base_y, 112U, 4U, 0x0000);
+            draw_fill((unsigned)(mid_x - 58), (unsigned)base_y, 116U, 1U, 0x7BEF);
+            draw_fill((unsigned)mid_x, (unsigned)(wheel_cy - r_wheel - 5), 1U, 3U, 0x9CF3);
+        }
+    } else {
+        int mid_y = (int)cy + 84;
+        float amp = 6.0f + ((float)PanDepth_LCD / 127.0f) * 16.0f;
+        float cyc = 1.0f + ((float)PanRate_LCD / 127.0f) * 5.0f;
+        if (PanPol_LCD == 2) {
+        uint16_t c_norm = (PanMode_LCD > 0) ? va_cyan : 0x4A49;
+        uint16_t c_inv  = (PanMode_LCD > 0) ? va_red  : 0x3186;
+        float prev_y1 = (float)mid_y, prev_y2 = (float)mid_y;
+        for (int px = 0; px < bar_w; px++) {
+            float u = (float)(px + 1) / (float)bar_w;
+            float s = sinf(u * cyc * 6.2831853f) * amp;
+            float cur_y1 = (float)mid_y - s;
+            float cur_y2 = (float)mid_y + s;
+            draw_aa_line_seg(x0 + px, prev_y2, x0 + px + 1, cur_y2, 1.6f, c_inv,  va_bg, va_grid, cx, cy, w, h, mid_y, false, NULL, NULL);
+            draw_aa_line_seg(x0 + px, prev_y1, x0 + px + 1, cur_y1, 1.8f, c_norm, va_bg, va_grid, cx, cy, w, h, mid_y, false, NULL, NULL);
+            prev_y1 = cur_y1;
+            prev_y2 = cur_y2;
+        }
+    } else {
+        float pol_sign = (PanPol_LCD == 1) ? -1.0f : 1.0f;
+        uint16_t wcol = (PanMode_LCD > 0) ? ((PanPol_LCD == 1) ? va_red : va_cyan) : 0x4A49;
+        float prev_y = (float)mid_y;
+        for (int px = 0; px < bar_w; px++) {
+            float u = (float)(px + 1) / (float)bar_w;
+            float cur_y = (float)mid_y - sinf(u * cyc * 6.2831853f) * amp * pol_sign;
+            draw_aa_line_seg(x0 + px, prev_y, x0 + px + 1, cur_y, 1.8f, wcol, va_bg, va_grid, cx, cy, w, h, mid_y, false, NULL, NULL);
+            prev_y = cur_y;
+        }
+        }
     }
 }
 
@@ -5732,6 +6132,38 @@ void bpsynth_ui_render(void (*fill_fn)(unsigned x, unsigned y, unsigned w, unsig
             if (sweep_s < 0.25f) sweep_s = 0.25f;
             latched_dly_u += ((float)dt_dly * 0.001f) / sweep_s;
             latched_dly_u -= floorf(latched_dly_u);
+        }
+        {
+            last_phs_anim_ms = now;
+            float u = phaser_lfoPhase * (1.0f / 6.2831853f);
+            if (u < 0.0f) u = 0.0f;
+            if (u >= 1.0f) u -= floorf(u);
+            latched_phs_u = u;
+        }
+        {
+            last_pan_anim_ms = now;
+            latched_pan_pos = ui_live_pan_pos;
+            latched_pan_dir = ui_live_pan_dir;
+            latched_pan_lfo_u = ui_live_pan_lfo_phase;
+            latched_flt_lfo_u = ui_live_flt_lfo_phase;
+            latched_vibr_lfo_u = ui_live_vibr_lfo_phase;
+            latched_trem_lfo_u = ui_live_trem_lfo_phase;
+            latched_pitch_wheel = pitch_wheel_val;
+            last_pan_pos_drawn = (latched_pan_pos >= -1.0f) ? (int)roundf(latched_pan_pos * 100.0f) : -999;
+            float env_src = (PanMode_LCD == 4 || PanMode_LCD == 5) ? latched_amp_pos
+                          : ((PanMode_LCD == 16 && pitch_pdp != 0) ? latched_pitch_pos : latched_flt_pos);
+            last_pan_flt_drawn = (env_src >= 0.0f) ? (int)roundf(env_src * 200.0f) : -1;
+            last_pan_wheel_drawn = (PanMode_LCD == 16 && pitch_pdp == 0) ? (int)roundf(latched_pitch_wheel * 100.0f) : -999;
+            if (ui_live_note_roll_cnt != last_dice_roll_cnt) {
+                last_dice_roll_cnt = ui_live_note_roll_cnt;
+                dice_anim_until_ms = now + 300U;
+            }
+            last_dice_anim_ms = now;
+            bool dice_rolling = (now < dice_anim_until_ms);
+            uint32_t step_idx = now / 50U;
+            latched_dice_seed = last_dice_roll_cnt * 2654435761U + (dice_rolling ? (step_idx * 1013904223U) : 0U);
+            latched_dice_hop1 = dice_rolling ? ((step_idx & 1U) ? -6 : -2) : 0;
+            latched_dice_hop2 = dice_rolling ? ((step_idx & 1U) ? -2 : -6) : 0;
         }
         draw_fill(0, 0, 240, 240, COL_BG);
         return;
@@ -6644,20 +7076,23 @@ void bpsynth_ui_render(void (*fill_fn)(unsigned x, unsigned y, unsigned w, unsig
         const uint16_t va_red    = 0xF228;
         const uint16_t va_blue   = 0x539B;
 
-        const char *fxtabs[6] = {"DLY", "REV", "CHO", "PHS", "RNG", "PAN"};
+        const char *fxtabs[6] = {"DELAY", "REVERB", "CHORUS", "PHASER", "RINGmod", "PAN"};
         const uint16_t fxtabs_col[6] = {va_cyan, va_purple, va_green, va_amber, va_red, va_blue};
         uint8_t fx_switches[6] = {DelaySw_LCD, ReverbSw_LCD, ChorusSw_LCD, PhaserSw_LCD, RingModSw_LCD, (PanMode_LCD > 0) ? 1 : 0};
+        const unsigned fxtabs_x[6] = {8U, 82U, 160U, 8U, 86U, 176U};
+        const unsigned fxtabs_w[6] = {70U, 74U, 72U, 74U, 86U, 56U};
 
-        for (int t = 0; t < 6; t++) {
-            unsigned tx = 8U + (unsigned)t * 38U;
+        int bank_start = (fx_tab < 3) ? 0 : 3;
+        for (int i = 0; i < 3; i++) {
+            int t = bank_start + i;
             bool active = (fx_tab == t);
-            draw_pill_tab_ex(tx, 20U, 34U, 22U, fxtabs[t], active, fx_switches[t] != 0, fxtabs_col[t]);
+            draw_pill_tab_ex(fxtabs_x[t], 20U, fxtabs_w[t], 22U, fxtabs[t], active, fx_switches[t] != 0, fxtabs_col[t]);
         }
 
         if (fx_tab == 0) {
             render_delay_va(8, 44, 224, 115);
             draw_fill(0, 159, 240, 81, 0x2945);
-            draw_staggered_knob(0, "MODE",   DelayMode_LCD, 0, 5, delay_mode_names[DelayMode_LCD % 6], va_cyan);
+            draw_staggered_knob(0, "MODE",   DelayMode_LCD + 1, 1, 6, 0, va_cyan);
             draw_staggered_knob(1, "TIME",   DelayTime_LCD, 0, 127, 0, va_cyan);
             draw_staggered_knob(2, "FEEDBK", DelayFb_LCD,   0, 127, 0, va_cyan);
             if (DelayMode_LCD < 3) draw_staggered_knob(3, "XPAND", DelayXpand_LCD, 0, 127, 0, va_cyan);
@@ -6665,7 +7100,7 @@ void bpsynth_ui_render(void (*fill_fn)(unsigned x, unsigned y, unsigned w, unsig
         } else if (fx_tab == 1) {
             render_reverb_va(8, 44, 224, 115);
             draw_fill(0, 159, 240, 81, 0x2945);
-            draw_staggered_knob(0, "MODE",  ReverbMode_LCD,  0, 5, reverb_mode_names[ReverbMode_LCD % 6], va_purple);
+            draw_staggered_knob(0, "MODE",  ReverbMode_LCD + 1, 1, 6, 0, va_purple);
             draw_staggered_knob(1, "DECAY", ReverbDecay_LCD, 0, 127, 0, va_purple);
             draw_staggered_knob(2, "DAMP",  ReverbDamp_LCD,  0, 127, 0, va_purple);
             draw_staggered_knob(3, "MIX",   ReverbMix_LCD,   0, 127, 0, va_purple);
@@ -6678,7 +7113,8 @@ void bpsynth_ui_render(void (*fill_fn)(unsigned x, unsigned y, unsigned w, unsig
         } else if (fx_tab == 3) {
             render_phaser_va(8, 44, 224, 115);
             draw_fill(0, 159, 240, 81, 0x2945);
-            draw_staggered_knob(0, "STAGES", PhaserStages_LCD, 0, 2, phaser_stage_names[PhaserStages_LCD % 3], va_amber);
+            static const char *phaser_stage_short[3] = {"4", "8", "12"};
+            draw_staggered_knob(0, "STAGES", PhaserStages_LCD, 0, 2, phaser_stage_short[PhaserStages_LCD % 3], va_amber);
             draw_staggered_knob(1, "RATE",   PhaserRate_LCD,   0, 127, 0, va_amber);
             draw_staggered_knob(2, "DEPTH",  PhaserDepth_LCD,  0, 127, 0, va_amber);
             draw_staggered_knob(3, "FEEDBK", PhaserFb_LCD,     0, 127, 0, va_amber);
@@ -6701,7 +7137,7 @@ void bpsynth_ui_render(void (*fill_fn)(unsigned x, unsigned y, unsigned w, unsig
             if (cval > 0) snprintf(pan_ctr_tag, sizeof(pan_ctr_tag), "R%d", cval);
             else if (cval < 0) snprintf(pan_ctr_tag, sizeof(pan_ctr_tag), "L%d", -cval);
             else snprintf(pan_ctr_tag, sizeof(pan_ctr_tag), "CTR");
-            draw_staggered_knob(0, "MODE",    PanMode_LCD,   0, 15,  pan_mode_names[PanMode_LCD % 16], va_blue);
+            draw_staggered_knob(0, "MODE",    PanMode_LCD,   0, 16,  0, va_blue);
             draw_staggered_knob(1, "RATE",    PanRate_LCD,   0, 127, 0, va_blue);
             draw_staggered_knob(2, "CENTER",  PanCenter_LCD, 0, 127, pan_ctr_tag, va_blue);
             draw_staggered_knob(3, "ENV MOD", PanEnv_LCD,    0, 3,   pan_env_names[PanEnv_LCD % 4], va_blue);

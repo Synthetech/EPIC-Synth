@@ -892,6 +892,10 @@ FM1_AUDIO_CODE void bpsynth_fm1_note_off(uint8_t note) {
     midi_queue_push(0x80, note & 0x7F, 0);
 }
 
+FM1_AUDIO_CODE void bpsynth_fm1_pitch_bend(uint8_t lsb, uint8_t msb) {
+    midi_queue_push(0xE0, lsb & 0x7F, msb & 0x7F);
+}
+
 void bpsynth_fm1_button(unsigned button_idx, int is_down) {
     bpsynth_ui_button(button_idx, is_down);
 }

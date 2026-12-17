@@ -428,6 +428,8 @@ EXPORT("sim_midi") int sim_midi(unsigned bytes)
             bpsynth_fm1_note_off(d1);
         } else if ((st & 0xF0) == 0xB0) {
             bpsynth_fm1_cc(d1, d2);
+        } else if ((st & 0xF0) == 0xE0) {
+            bpsynth_fm1_pitch_bend(d1, d2);
         }
         return fm1_midi_post(file_buffer, bytes);
     }

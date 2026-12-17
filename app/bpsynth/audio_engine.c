@@ -37,6 +37,13 @@ volatile int ui_live_glide_dir = 1;
 static int ui_env_voice = -1;
 volatile float ui_live_amp_pos = -1.0f;
 volatile float ui_live_flt_pos = -1.0f;
+volatile float ui_live_pan_pos = -2.0f;
+volatile int ui_live_pan_dir = 1;
+volatile float ui_live_pan_lfo_phase = 0.0f;
+volatile float ui_live_flt_lfo_phase = 0.0f;
+volatile float ui_live_vibr_lfo_phase = 0.0f;
+volatile float ui_live_trem_lfo_phase = 0.0f;
+volatile uint32_t ui_live_note_roll_cnt = 0;
 volatile float ui_live_pitch_pos = -1.0f;
 volatile float ui_live_vibr_asr_pos = -1.0f;
 volatile float ui_live_trem_asr_pos = -1.0f;
@@ -1585,8 +1592,9 @@ static void audio_note_on_internal(uint8_t note, uint8_t velocity, bool is_seq) 
     } else {
         v->pan_pol_mult = (PanPol_LCD == 1) ? -1.0f : 1.0f;
     }
+    ui_live_note_roll_cnt++;
     if (!was_playing) {
-        if (PanMode_LCD == 12) {
+        if (PanMode_LCD == 13) {
             float center = ((float)PanCenter_LCD - 64.0f) / 64.0f;
             float depth = (float)PanDepth_LCD / 127.0f;
             v->pan_pos = center + v->pan_rand_val * depth * v->pan_pol_mult;
@@ -2216,22 +2224,23 @@ static inline void compute_voice_pan_gains(
             break;
         case 6: // FLT LFO: tracks existing filter LFO
         case 7: // AMP LFO: tracks existing tremolo LFO
-        case 8: // LFO TRI: dedicated triangle auto-pan
-        case 9: // LFO SINE: dedicated sine auto-pan
-        case 10: // LFO RAMP: continuous unidirectional sweep
-        case 11: // PING-PONG: square hop L <-> R (smoothed)
+        case 8: // VIBR LFO: tracks existing vibrato LFO
+        case 9: // LFO TRI: dedicated triangle auto-pan
+        case 10: // LFO SINE: dedicated sine auto-pan
+        case 11: // LFO RAMP: continuous unidirectional sweep
+        case 12: // PING-PONG: square hop L <-> R (smoothed)
             offset = pan_lfo_val;
             break;
-        case 12: // RAND NOTE: 7 discrete positions per note-on (keyboard, arp, seq)
+        case 13: // RAND NOTE: 7 discrete positions per note-on (keyboard, arp, seq)
             offset = voices[v].pan_rand_val;
             break;
-        case 13: // ALT VOICE: alternating L/R per voice index
+        case 14: // ALT VOICE: alternating L/R per voice index
             offset = (v & 1) ? 1.0f : -1.0f;
             break;
-        case 14: // KEYTRACK: low notes Left -> high notes Right
+        case 15: // KEYTRACK: low notes Left -> high notes Right
             offset = ((float)note - 60.0f) * 0.04166667f;
             break;
-        case 15: // PITCH CROSS: Pitch EG & Wheel Stereo Crossing
+        case 16: // PITCH CROSS: Pitch EG & Wheel Stereo Crossing
             {
                 float p_sig = 0.0f;
                 if (pitch_pdp != 0) {
@@ -2262,7 +2271,7 @@ static inline void compute_voice_pan_gains(
     else if (target_pos > 1.0f) target_pos = 1.0f;
 
     // Slew smoothing for stepped modes (STATIC, RAND NOTE, ALT VOICE, KEYTRACK)
-    if (PanMode_LCD == 1 || PanMode_LCD == 12 || PanMode_LCD == 13 || PanMode_LCD == 14) {
+    if (PanMode_LCD == 1 || PanMode_LCD == 13 || PanMode_LCD == 14 || PanMode_LCD == 15) {
         voices[v].pan_pos += (target_pos - voices[v].pan_pos) * slew;
     } else {
         voices[v].pan_pos = target_pos;
@@ -2744,6 +2753,8 @@ EPIC2_DSP_CODE void fill_audio_half(uint16_t* ptr, uint16_t samples) {
                 ui_live_vibr_asr_pos = voices[v].active ? ui_calc_asr_pos(&voices[v].vibr_asr, vibr_inv == 1) : -1.0f;
                 ui_live_trem_asr_pos = voices[v].active ? ui_calc_asr_pos(&voices[v].trem_asr, trem_inv == 1) : -1.0f;
                 ui_live_flt_asr_pos  = voices[v].active ? ui_calc_asr_pos(&voices[v].flt_lfo_asr, flt_lfo_inv == 1) : -1.0f;
+                ui_live_pan_pos = (voices[v].active && PanMode_LCD > 0) ? voices[v].pan_pos : -2.0f;
+                ui_live_pan_dir = (PanPol_LCD == 2) ? ((voices[v].pan_pol_mult < 0.0f) ? -1 : 1) : ((PanPol_LCD == 1) ? -1 : 1);
             }
 
             if (pwm_wav > 0 || pwm_depth > 0) {
@@ -3019,10 +3030,12 @@ EPIC2_DSP_CODE void fill_audio_half(uint16_t* ptr, uint16_t samples) {
         float vibr_raw = compute_lfo_sample(vibr_wave, vibr_lfo_phase, &vibr_snh_state, &vibr_snh_val, &vibr_rng_seed);
         vibr_lfo_phase += vibr_phase_inc;
         if (vibr_lfo_phase >= 1.0f) vibr_lfo_phase -= 1.0f;
+        ui_live_vibr_lfo_phase = vibr_lfo_phase;
 
         float trem_raw = compute_lfo_sample(amp_lfo_wave, trem_lfo_phase, &trem_snh_state, &trem_snh_val, &trem_rng_seed);
         trem_lfo_phase += trem_phase_inc;
         if (trem_lfo_phase >= 1.0f) trem_lfo_phase -= 1.0f;
+        ui_live_trem_lfo_phase = trem_lfo_phase;
 
         // Advance Filter LFO at audio sample rate (44.1 kHz, zero aliasing)
         float flt_raw = 0.0f;
@@ -3031,10 +3044,12 @@ EPIC2_DSP_CODE void fill_audio_half(uint16_t* ptr, uint16_t samples) {
             flt_raw = compute_lfo_sample(mapped_flt_wave, flt_lfo_phase, &flt_snh_state, &flt_snh_val, &flt_rng_seed);
             flt_lfo_phase += flt_lfo_phase_inc;
             if (flt_lfo_phase >= 1.0f) flt_lfo_phase -= 1.0f;
+            ui_live_flt_lfo_phase = flt_lfo_phase;
             flt_mod = fast_exp2_lfo(flt_raw * flt_depth_oct);
         } else {
             flt_lfo_phase += flt_lfo_phase_inc;
             if (flt_lfo_phase >= 1.0f) flt_lfo_phase -= 1.0f;
+            ui_live_flt_lfo_phase = flt_lfo_phase;
         }
 
         // Smooth tremolo LFO transitions to eliminate click/pop noise from sharp jumps (Saw Up, Square, Saw Down, S&H)
@@ -3044,29 +3059,32 @@ EPIC2_DSP_CODE void fill_audio_half(uint16_t* ptr, uint16_t samples) {
         if (PanMode_LCD == 6) {
             pan_lfo_val = flt_raw;
         } else if (PanMode_LCD == 7) {
-            pan_lfo_val = (trem_lfo_smoothed * 2.0f - 1.0f);
+            pan_lfo_val = trem_lfo_smoothed;
         } else if (PanMode_LCD == 8) {
-            pan_lfo_val = (pan_lfo_phase < 0.5f) ? (pan_lfo_phase * 4.0f - 1.0f) : (3.0f - pan_lfo_phase * 4.0f);
+            pan_lfo_val = vibr_raw;
         } else if (PanMode_LCD == 9) {
-            pan_lfo_val = sinetable[(int)(pan_lfo_phase * 1024.0f) & 1023];
+            pan_lfo_val = (pan_lfo_phase < 0.5f) ? (pan_lfo_phase * 4.0f - 1.0f) : (3.0f - pan_lfo_phase * 4.0f);
         } else if (PanMode_LCD == 10) {
+            pan_lfo_val = sinetable[(int)(pan_lfo_phase * 1024.0f) & 1023];
+        } else if (PanMode_LCD == 11) {
             // LFO RAMP: continuous unidirectional sweep with 4% click-free flyback
             if (pan_lfo_phase < 0.96f) {
                 pan_lfo_val = -1.0f + (pan_lfo_phase * (2.0f / 0.96f));
             } else {
                 pan_lfo_val = 1.0f - ((pan_lfo_phase - 0.96f) * (2.0f / 0.04f));
             }
-        } else if (PanMode_LCD == 11) {
+        } else if (PanMode_LCD == 12) {
             float target_sq = (pan_lfo_phase < 0.5f) ? -1.0f : 1.0f;
             pan_pingpong_val += (target_sq - pan_pingpong_val) * 0.008f;
             pan_lfo_val = pan_pingpong_val;
         }
 
-        if (PanMode_LCD >= 8 && PanMode_LCD <= 11) {
+        if (PanMode_LCD >= 9 && PanMode_LCD <= 12) {
             pan_lfo_phase += pan_lfo_phase_inc;
             if (pan_lfo_phase >= 1.0f) {
                 pan_lfo_phase -= 1.0f;
             }
+            ui_live_pan_lfo_phase = pan_lfo_phase;
         }
 
         // Smooth pitch bend continuously at audio sample rate (eliminates all zipper noise & clicks)

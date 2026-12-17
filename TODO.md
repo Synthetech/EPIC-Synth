@@ -33,9 +33,13 @@
 - **Status:** Done (`v2.450` — `GLIDE`/`DETUNE` in `SUPER OSC` and `OSC 1`/`OSC 2`/`GLIDE` in `CLASSIC` switch focal view on first detent without modifying value)
 
 ## OLED UI Legibility Overhaul
-- **Status:** In Progress (`ENV` and `EDIT` complete; `FILTER`, `LFO`, `FX`, `ARP`, `SEQ`, etc. remaining)
+- **Status:** In Progress (`ENV`, `EDIT`, `LFO`, and `FILTER` complete; `FX` (`DLY` polish + `REV`, `CHO`, `PHS`, `RNG`, `PAN` review), `ARP`, `SEQ`, and `GATER` remaining)
 - **Goal:** Overhaul all OLED pages in `app/bpsynth/bpsynth_ui.c` with larger, more legible typography and layouts, removing redundant bottom hint text to reclaim screen space, and include the **top-right Voice Tracker pips** on every updated page (and trigger `bpsynth_ui_needs_redraw` for them across all pages).
 
 ## Polyphonic Glide Mode (Global Settings)
 - **Status:** Planned (Future)
 - **Goal:** Add a Global setting (in `HOME` / Global Settings) for Polyphonic Glide behavior in `app/bpsynth/audio_engine.c` (`last_played_note` vs Per-Voice previous pitch vs Fingered/Legato-only glide) so chord playing doesn't jump unpredictably from the last struck note across octaves.
+
+## Old `.fwsc` Build Cleanup
+- **Status:** Planned (Maintenance)
+- **Goal:** Remove older untracked `.fwsc` firmware binaries in `c:\SYNTH_CODE\EPIC2\` and `c:\SYNTH_CODE\EPIC2\tools\` (keeping `FM-1_015.fwsc` for the V15 Flash Reset Protocol).

@@ -1673,7 +1673,7 @@ class PresetManager {
             }
 
             // Panning FX (offsets 334..339)
-            const panMode = (is512 && d[334] !== undefined && d[334] <= 15) ? d[334] : 0;
+            const panMode = (is512 && d[334] !== undefined && d[334] <= 16) ? d[334] : 0;
             let panDepth = (is512 && d[335] !== undefined && d[335] <= 127) ? d[335] : 64;
             let panRate = (is512 && d[336] !== undefined && d[336] <= 127) ? d[336] : 64;
             let panCenter = (is512 && d[337] !== undefined && d[337] <= 127) ? d[337] : 64;

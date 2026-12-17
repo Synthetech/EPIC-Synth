@@ -750,7 +750,7 @@ void preset_apply_to_engine(const SynthPreset* p) {
     RingModLfo_LCD = p->RingModLfo_LCD;
     RingModTrk_LCD = p->RingModTrk_LCD;
 
-    PanMode_LCD   = (p->pan_mode <= 15) ? p->pan_mode : 0;
+    PanMode_LCD   = (p->pan_mode <= 16) ? p->pan_mode : 0;
     if (p->pan_depth == 0 && p->pan_rate == 0 && p->pan_center == 0) {
         PanDepth_LCD  = 64;
         PanRate_LCD   = 64;
