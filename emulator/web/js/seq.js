@@ -694,6 +694,11 @@ class StepSequencerModule {
     }
 
     syncToPatch() {
+        // Disabled auto-mutating active preset in RAM; presets.js serializes stepSequencer on explicit Save.
+        return;
+    }
+
+    _unusedSyncToPatchDisabled() {
         if (!window.presetManager) return;
         const patch = window.presetManager.getActivePreset();
         if (!patch || !patch.data || patch.data.length < 512) return;

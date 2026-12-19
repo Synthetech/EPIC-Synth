@@ -554,6 +554,7 @@ void preset_serialize_from_engine(SynthPreset* p, const char* name, uint8_t cate
     memcpy(p->gater_step_vol, gater_step_vol, 32);
     memcpy(p->gater_step_len, gater_step_len, 32);
     p->gater_active_steps = gater_active_steps;
+    gater_snapshot_preset();
 
     // Sequencer (Saved directly with each patch)
     for (int s = 0; s < 16; s++) {
@@ -816,10 +817,11 @@ void preset_apply_to_engine(const SynthPreset* p) {
                     gater_step_len[i + 16] = gater_step_len[i];
                 }
             } else {
-                load_gater_template(0);
+                load_gater_template(1);
             }
             gater_active_steps = (p->gater_active_steps >= 1 && p->gater_active_steps <= 32) ? p->gater_active_steps : 16;
         }
+        gater_snapshot_preset();
     }
     static const uint16_t seq_sizes_ms[6] = {1000, 500, 250, 125, 62, 31};
     gater_noteLength = seq_sizes_ms[gater_noteSize];
@@ -836,14 +838,10 @@ void preset_apply_to_engine(const SynthPreset* p) {
         customSeqPatterns[0].noteSize = 3; // 8th note
         customSeqPatterns[0].range    = 16;
         seq_active_steps = 16;
-        seq_play_mode = 0; // OFF
+        seq_set_play_mode(0); // OFF (clears notes & phase cleanly)
         seq_loop_mode = 0; // Fwd
         seq_scale_idx = 0; // Chromatic (OFF)
         seq_beat_loop = 0; // ALL
-        if (last_seq_midi_note > 0) {
-            audio_seq_note_off(last_seq_midi_note);
-            last_seq_midi_note = 0;
-        }
     } else {
         uint8_t effective_range = (p->seq_active_steps >= 1 && p->seq_active_steps <= 32)
                                     ? p->seq_active_steps
@@ -851,11 +849,7 @@ void preset_apply_to_engine(const SynthPreset* p) {
         customSeqPatterns[0].range = effective_range;
         seq_active_steps = effective_range;
         customSeqPatterns[0].noteSize = p->seq_noteSize;
-        seq_play_mode = (p->seq_playMode <= 3) ? p->seq_playMode : 0;
-        if (seq_play_mode == 0 && last_seq_midi_note > 0) {
-            audio_seq_note_off(last_seq_midi_note);
-            last_seq_midi_note = 0;
-        }
+        seq_set_play_mode((p->seq_playMode <= 3) ? p->seq_playMode : 0);
         seq_loop_mode = (p->seq_loopMode <= 3) ? p->seq_loopMode : 0;
         seq_scale_idx = (p->seq_scaleIdx <= 8) ? p->seq_scaleIdx : 0;
         seq_beat_loop = (p->seq_beatLoop == 255) ? 0 : p->seq_beatLoop;

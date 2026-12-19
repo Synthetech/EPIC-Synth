@@ -215,8 +215,8 @@ void seq_set_beat_loop(uint8_t bl_mode) {
     if (bl_mode == 255) bl_mode = 0;
     
     // Check if sequencer is currently actively playing
-    bool is_playing = (seq_play_mode > 0 && 
-                      (seq_play_mode != 1 || seq_keys_held > 0));
+    bool is_playing = (seq_play_mode == 2 || seq_play_mode == 3) ||
+                      (seq_play_mode == 1 && seq_keys_held > 0);
 
     if (is_playing) {
         // Quantized: Arm for next beat boundary
@@ -431,7 +431,7 @@ void seq_tick_playback(void) {
 
     static uint8_t last_played_step = 255;
     static uint8_t last_virtual_step = 255;
-    if (seq_keys_held == 0 && seq_play_mode == 1) {
+    if (seq_play_mode == 1 && seq_keys_held == 0) {
         last_played_step = 255;
         last_virtual_step = 255;
     }
@@ -597,6 +597,27 @@ void seq_clear_key_stack(void) {
     pending_kb_vel = 0;
 }
 
+void seq_set_play_mode(uint8_t mode) {
+    uint32_t primask = __get_PRIMASK();
+    __disable_irq();
+    seq_play_mode = (mode <= 3) ? mode : 0;
+    if (last_seq_midi_note > 0) {
+        audio_seq_note_off(last_seq_midi_note);
+        last_seq_midi_note = 0;
+    }
+    audio_seq_all_notes_off();
+    seq_step_was_tied = false;
+    seq_keys_held = 0;
+    last_kb_note = 0;
+    seq_clear_key_stack();
+    seq_reset_flag = 1;
+    seq_one_shot_finished = 0;
+    seq_dir = 1;
+    seq_step = 0;
+    seq_reset_clock_phase();
+    __set_PRIMASK(primask);
+}
+
 bool handle_seq_midi_note(uint8_t status, uint8_t note, uint8_t vel) {
     uint32_t primask = __get_PRIMASK();
     __disable_irq();
@@ -650,8 +671,8 @@ bool handle_seq_midi_note(uint8_t status, uint8_t note, uint8_t vel) {
 
             // Determine if sequence is already actively playing:
             // In KEY mode (1): running if at least one key was previously held.
-            // In HOLD mode (2): running if last_kb_note > 0 (latched playback).
-            bool is_running = (seq_play_mode == 2) ? (last_kb_note > 0) : (prev_keys_held > 0);
+            // In HOLD mode (2): always running immediately (like Web GUI), key press latches transpose.
+            bool is_running = (seq_play_mode == 2) || (prev_keys_held > 0);
 
             if (!is_running) {
                 // Cold Start from silence: start immediately on Step 0 and align clock
@@ -807,20 +828,7 @@ void handle_sequencer_sysex_stream(uint8_t seq_cmd, uint8_t *payload, uint16_t p
             if (payload_len >= 2) {
                 uint8_t val1 = (uint8_t)(((payload[0] & 0x0F) << 4) | (payload[1] & 0x0F));
                 if (val1 <= 3) {
-                    seq_play_mode = val1;
-                    if (last_seq_midi_note > 0) {
-                        audio_seq_note_off(last_seq_midi_note);
-                        last_seq_midi_note = 0;
-                    }
-                    audio_seq_all_notes_off();
-                    seq_step_was_tied = false;
-                    seq_keys_held = 0;
-                    last_kb_note = 0;
-                    seq_reset_flag = 1;
-                    seq_one_shot_finished = 0;
-                    seq_dir = 1;
-                    seq_step = 0;
-                    seq_reset_clock_phase();
+                    seq_set_play_mode(val1);
                 }
             }
             break;

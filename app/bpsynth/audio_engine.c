@@ -323,6 +323,10 @@ void seq_reset_clock_phase(void) {
     seq_phase = 0.0f;
 }
 
+void seq_trigger_clock_now(void) {
+    seq_phase = 1.0f;
+}
+
 // Fast XorShift 32-bit PRNG for S&H Random waveform
 static inline float lfo_random_val(uint32_t *seed) {
     *seed ^= *seed << 13;
@@ -2331,11 +2335,12 @@ EPIC2_DSP_CODE void fill_audio_half(uint16_t* ptr, uint16_t samples) {
     float gater_slew_coef = 0.1f;
     static float gater_phase = 0.0f;
 
+    /* Watchdog: If no external MIDI clock received for > 800ms, fall back to internal clock */
+    if (midiClock && (HAL_GetTick() - last_clock_tick_time > 800)) {
+        midiClock = false;
+    }
+
     if (gaterSw_LCD > 0) {
-        /* Watchdog: If no external MIDI clock received for > 800ms, fall back to internal clock */
-        if (midiClock && (HAL_GetTick() - last_clock_tick_time > 800)) {
-            midiClock = false;
-        }
 
         if (midiClock) {
             static const uint8_t gater_midi_divs[6] = {96, 48, 24, 12, 6, 3};

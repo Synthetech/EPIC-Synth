@@ -43,3 +43,7 @@
 ## Old `.fwsc` Build Cleanup
 - **Status:** Planned (Maintenance)
 - **Goal:** Remove older untracked `.fwsc` firmware binaries in `c:\SYNTH_CODE\EPIC2\` and `c:\SYNTH_CODE\EPIC2\tools\` (keeping `FM-1_015.fwsc` for the V15 Flash Reset Protocol).
+
+## Filter Velocity (`flt_vel`) UI Control
+- **Status:** Planned (UI)
+- **Goal:** Expose `flt_vel` (`0–127`, currently only in engine/MIDI/Web GUI) on an encoder/page in `app/bpsynth/bpsynth_ui.c` (similar to `amp_velocity` on `ENV -> AMP` `SELECT`).
