@@ -47,3 +47,12 @@
 ## Filter Velocity (`flt_vel`) UI Control
 - **Status:** Planned (UI)
 - **Goal:** Expose `flt_vel` (`0–127`, currently only in engine/MIDI/Web GUI) on an encoder/page in `app/bpsynth/bpsynth_ui.c` (similar to `amp_velocity` on `ENV -> AMP` `SELECT`).
+
+## Dual Preset "Performance" Mode (Layer & Split)
+- **Status:** Low Priority / Stretch Goal (May Not Implement)
+- **Goal:** Play two presets simultaneously (Layered or Keyboard Split) with shared Master FX (`Delay`, `Chorus`, `Phaser`, `Reverb`, `RingMod`) on the summed stereo bus.
+- **Constraints & Tradeoffs:**
+  - **DSP/CPU Budget:** In `app/bpsynth/audio_engine.c`, the 25-unit DMA budget caps total voices; Layer mode doubles voice cost per key, typically reducing polyphony to ~2–3 notes per layer on heavy patches (Split mode keeps normal shared polyphony).
+  - **Engine Refactor:** Move global synth parameters (`synth_params.h`) into `layers[2]` and tag each `PolyVoice_t` with its owning layer.
+  - **Storage Options:** Pointer-based (`P:`/`U:` bank+slot references + Master FX, ~32–64 bytes/Perf) vs. self-contained snapshot (two stripped voice-only layers + Master FX, ~320 bytes, fits in 512-byte `SynthPreset` slot or dedicated bank).
+  - **UI Effort:** Requires significant UI additions for Layer/Split routing, split point, Layer A/B balance/octave, and Performance save/load.
