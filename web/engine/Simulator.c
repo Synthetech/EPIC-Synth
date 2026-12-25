@@ -206,9 +206,13 @@ EXPORT("sim_control") void sim_control(unsigned kind, unsigned index, int value)
         bpsynth_fm1_button(index, value);
     } else if (kind == 1 && index < 27) {
         if (value) controls.keys |= 1U << index; else controls.keys &= ~(1U << index);
-        unsigned note = groove_key_note(0, index, bpsynth_octave);
-        if (value) bpsynth_fm1_note_on((uint8_t)note, 100);
-        else bpsynth_fm1_note_off((uint8_t)note);
+        if (bpsynth_ui_is_beat_shift_active()) {
+            if (value) bpsynth_ui_beat_shift_key(index);
+        } else {
+            unsigned note = groove_key_note(0, index, bpsynth_octave);
+            if (value) bpsynth_fm1_note_on((uint8_t)note, 100);
+            else bpsynth_fm1_note_off((uint8_t)note);
+        }
     } else if (kind == 2 && index < 7 && value >= -127 && value <= 127) {
         controls.encoders[index] = (int16_t)value;
         if (!bpsynth_is_ble_page()) bpsynth_fm1_encoder(index, value);

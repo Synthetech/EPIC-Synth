@@ -45,8 +45,6 @@ static void broadcast_preset_change(uint8_t bank, uint8_t slot) {
 
 /* State */
 static enum bpsynth_page current_page = BPSYNTH_PAGE_HOME;
-static int home_tab = 0;
-static int home_group = 0;
 static int browser_cat_filter = 0;
 
 #define BROWSER_CAT_COUNT 11
@@ -55,9 +53,6 @@ static const char *browser_cat_names[BROWSER_CAT_COUNT] = {
 };
 static const uint8_t browser_cat_map[BROWSER_CAT_COUNT] = {
     255, 8, 1, 7, 2, 3, 4, 5, 6, 9, 0
-};
-static const char *home_group_names[4] = {
-    "1.CORE & MOD", "2.AMP ENVELOPE", "3.FX & SPACE", "4.FILTER & TONE"
 };
 
 static int engine_tab = 0;
@@ -83,9 +78,6 @@ static bool sync_preset_tab_memory(void) {
     }
     last_ui_preset_bank = activePresetBank;
     last_ui_preset_slot = activePresetSlot;
-    if (!(current_page == BPSYNTH_PAGE_HOME && home_tab == 1)) {
-        home_tab = 0;
-    }
     engine_tab = 0;
     filter_tab = 0;
     env_tab = 0;
@@ -366,7 +358,8 @@ bool bpsynth_ui_needs_redraw(uint32_t now) {
     if ((current_page == BPSYNTH_PAGE_ENV || current_page == BPSYNTH_PAGE_ENGINE ||
          current_page == BPSYNTH_PAGE_LFO || current_page == BPSYNTH_PAGE_FILTER ||
          current_page == BPSYNTH_PAGE_FX || current_page == BPSYNTH_PAGE_SEQ ||
-         current_page == BPSYNTH_PAGE_GATER || current_page == BPSYNTH_PAGE_ARP) &&
+         current_page == BPSYNTH_PAGE_GATER || current_page == BPSYNTH_PAGE_ARP ||
+         current_page == BPSYNTH_PAGE_HOME) &&
         (ui_live_max_voices != last_max_voices_drawn || ui_live_active_voices != last_active_voices_drawn)) {
         return true;
     }
@@ -411,7 +404,7 @@ static void int_to_str(char *dest, int val) {
 }
 
 static const char *cat_abbreviations[CAT_COUNT] = {
-    "INIT", "LEAD", "BASS", "PAD ", "STRG", "PLUK", "ARP ", "GATE", "KEYS", "FX  "
+    "INIT", "LEAD", "BASS", "PAD", "STRG", "PLUK", "ARP", "GATE", "KEYS", "FX"
 };
 
 static uint16_t get_category_color(uint8_t cat) {
@@ -734,8 +727,6 @@ void bpsynth_ui_get_led_state(int octave, uint16_t *btn_bits, uint32_t *key_bits
 
 void bpsynth_ui_init(void) {
     current_page = BPSYNTH_PAGE_HOME;
-    home_tab = 0;
-    home_group = 0;
     browser_cat_filter = 0;
     engine_tab = 0;
     filter_tab = 0;
@@ -753,9 +744,11 @@ void bpsynth_ui_button(unsigned button_idx, int is_down) {
                 if (!seq_beat_shift_used && current_page == BPSYNTH_PAGE_SEQ) {
                     seq_tab++;
                     if (seq_tab >= 3) {
+                        seq_tab = 0;
                         current_page = BPSYNTH_PAGE_GATER;
                         gater_tab = 0;
                     }
+                    seq_last_page = current_page;
                     ui_dirty = true;
                 }
             }
@@ -804,8 +797,6 @@ void bpsynth_ui_button(unsigned button_idx, int is_down) {
         if (save_dialog_open) {
             save_dialog_open = false;
             save_confirm_prompt = false;
-        } else if (current_page == BPSYNTH_PAGE_HOME) {
-            home_tab = (home_tab + 1) % 2;
         } else {
             current_page = BPSYNTH_PAGE_HOME;
         }
@@ -905,17 +896,21 @@ void bpsynth_ui_button(unsigned button_idx, int is_down) {
         if (current_page == BPSYNTH_PAGE_SEQ) {
             seq_tab++;
             if (seq_tab >= 3) {
+                seq_tab = 0;
                 current_page = BPSYNTH_PAGE_GATER;
                 gater_tab = 0;
             }
         } else if (current_page == BPSYNTH_PAGE_GATER) {
             gater_tab++;
             if (gater_tab >= 2) {
+                gater_tab = 0;
                 current_page = BPSYNTH_PAGE_SEQ;
                 seq_tab = 0;
             }
         } else {
             current_page = seq_last_page;
+            if (current_page == BPSYNTH_PAGE_SEQ && seq_tab >= 3) seq_tab = 0;
+            if (current_page == BPSYNTH_PAGE_GATER && gater_tab >= 2) gater_tab = 0;
         }
         seq_last_page = current_page;
         return;
@@ -1004,6 +999,9 @@ void bpsynth_ui_encoder(unsigned encoder_idx, int delta) {
             return;
         }
         switch (encoder_idx) {
+            case 0: /* SELECT Knob -> Move Cursor (same as Knob 2) */
+                save_cursor = clamp_val(save_cursor + delta, 0, 11);
+                break;
             case 1: /* ALGORITHM Knob -> Target Slot Jump +/-10 */
                 save_target_slot = clamp_val(save_target_slot + delta * 10, 1, 128);
                 break;
@@ -1034,7 +1032,7 @@ void bpsynth_ui_encoder(unsigned encoder_idx, int delta) {
 
     /* PRESETS Encoder (6) -> Next / Prev Preset */
     if (encoder_idx == 6) {
-        if (current_page == BPSYNTH_PAGE_HOME && home_tab == 1 && browser_cat_filter > 0) {
+        if (current_page == BPSYNTH_PAGE_HOME && browser_cat_filter > 0) {
             /* Category-filtered stepping */
             uint8_t target_cat = browser_cat_map[browser_cat_filter];
             int next_slot = activePresetSlot;
@@ -1137,8 +1135,8 @@ void bpsynth_ui_encoder(unsigned encoder_idx, int delta) {
             if (env_tab == 0) {
                 amp_velocity = clamp_val(amp_velocity + accel_delta, 0, 127);
             } else if (env_tab == 1) {
-                /* SELECT Knob: EG DEPTH (-63..+63) */
-                flt_eg_depth = step_signed_bipolar(flt_eg_depth, accel_delta, -63, 63);
+                /* SELECT Knob: Filter Velocity (0..127) */
+                flt_vel = clamp_val(flt_vel + accel_delta, 0, 127);
             } else if (env_tab == 2) {
                 pitch_bend_range = clamp_val(pitch_bend_range + delta, 1, 24);
             }
@@ -1192,21 +1190,17 @@ void bpsynth_ui_encoder(unsigned encoder_idx, int delta) {
     /* ALGORITHM Encoder (1) */
     if (encoder_idx == 1) {
         if (current_page == BPSYNTH_PAGE_HOME) {
-            if (home_tab == 0) {
-                home_group = clamp_val(home_group + delta, 0, 3);
-            } else {
-                /* Decade Page Jump (+/- 10), preserving units digit */
-                int cur_unit = activePresetSlot % 10;
-                int cur_dec = activePresetSlot / 10;
-                int new_dec = clamp_val(cur_dec + delta, 0, 12);
-                int new_slot = new_dec * 10 + cur_unit;
-                if (new_slot > 127) new_slot = 127;
-                activePresetSlot = new_slot;
-                presetNum = activePresetSlot + 1;
-                SynthPreset p;
-                preset_load(activePresetBank, activePresetSlot, &p);
-                broadcast_preset_change(activePresetBank, activePresetSlot);
-            }
+            /* Decade Page Jump (+/- 10), preserving units digit */
+            int cur_unit = activePresetSlot % 10;
+            int cur_dec = activePresetSlot / 10;
+            int new_dec = clamp_val(cur_dec + delta, 0, 12);
+            int new_slot = new_dec * 10 + cur_unit;
+            if (new_slot > 127) new_slot = 127;
+            activePresetSlot = new_slot;
+            presetNum = activePresetSlot + 1;
+            SynthPreset p;
+            preset_load(activePresetBank, activePresetSlot, &p);
+            broadcast_preset_change(activePresetBank, activePresetSlot);
         } else if (current_page == BPSYNTH_PAGE_ENGINE) {
             if (engineMode == 2) {
                 fm_template = clamp_val(fm_template + delta, 0, 5);
@@ -1219,7 +1213,13 @@ void bpsynth_ui_encoder(unsigned encoder_idx, int delta) {
         } else if (current_page == BPSYNTH_PAGE_FILTER) {
             filter_tab = clamp_val(filter_tab + delta, 0, 3);
         } else if (current_page == BPSYNTH_PAGE_ENV) {
-            env_tab = clamp_val(env_tab + delta, 0, 2);
+            if (env_tab == 0) {
+                legato = (delta > 0) ? 1 : 0;
+            } else if (env_tab == 1) {
+                flt_eg_depth = step_signed_bipolar(flt_eg_depth, accel_delta, -63, 63);
+            } else if (env_tab == 2) {
+                pitch_pdp = step_signed_bipolar(pitch_pdp, accel_delta, -63, 63);
+            }
         } else if (current_page == BPSYNTH_PAGE_LFO) {
             lfo_subtab = clamp_val(lfo_subtab + delta, 0, 1);
         } else if (current_page == BPSYNTH_PAGE_SEQ || current_page == BPSYNTH_PAGE_GATER) {
@@ -1266,81 +1266,41 @@ void bpsynth_ui_encoder(unsigned encoder_idx, int delta) {
 
     /* Top Right Parameter Knobs (KNOB 1..4: index 2..5) */
     if (current_page == BPSYNTH_PAGE_HOME) {
-        if (home_tab == 0) {
-            if (home_group == 0) { /* 1.CORE & MOD */
-                switch (encoder_idx) {
-                    case 2: flt_cutoff = clamp_val((int)flt_cutoff + accel_delta, 0, 127); break;
-                    case 3: flt_reso   = clamp_val((int)flt_reso + accel_delta, 0, 127); break;
-                    case 4: mw1_val = (uint8_t)clamp_val((int)mw1_val + accel_delta, 0, 127); WheelMod_setup(ModWhlSel1_LCD, mw1_val); break;
-                    case 5: mw2_val = (uint8_t)clamp_val((int)mw2_val + accel_delta, 0, 127); WheelMod_setup(ModWhlSel2_LCD, mw2_val); break;
-                }
-            } else if (home_group == 1) { /* 2.AMP ENVELOPE */
-                switch (encoder_idx) {
-                    case 2: amp_atk = clamp_val((int)amp_atk + accel_delta, 0, 127); break;
-                    case 3: amp_dec = clamp_val((int)amp_dec + accel_delta, 0, 127); break;
-                    case 4: amp_sus = clamp_val((int)amp_sus + accel_delta, 0, 127); break;
-                    case 5: amp_rel = clamp_val((int)amp_rel + accel_delta, 0, 127); break;
-                }
-            } else if (home_group == 2) { /* 3.FX & SPACE */
-                switch (encoder_idx) {
-                    case 2:
-                        ReverbMix_LCD = clamp_val((int)ReverbMix_LCD + accel_delta, 0, 127);
+        switch (encoder_idx) {
+            case 2:
+                flt_cutoff = clamp_val((int)flt_cutoff + accel_delta, 0, 127);
+                trigger_popup(POPUP_SLIDER, "CUTOFF", "", flt_cutoff);
+                break;
+            case 3:
+                flt_reso = clamp_val((int)flt_reso + accel_delta, 0, 127);
+                trigger_popup(POPUP_SLIDER, "RESONANCE", "", flt_reso);
+                break;
+            case 4:
+                mw1_val = (uint8_t)clamp_val((int)mw1_val + accel_delta, 0, 127);
+                WheelMod_setup(ModWhlSel1_LCD, mw1_val);
+                trigger_popup(POPUP_SLIDER, "MOD WHEEL 1", get_mw_name(ModWhlSel1_LCD), mw1_val);
+                break;
+            case 5: {
+                browser_cat_filter = clamp_val(browser_cat_filter + delta, 0, BROWSER_CAT_COUNT - 1);
+                trigger_popup(POPUP_SLIDER, "CAT FILTER", browser_cat_names[browser_cat_filter], browser_cat_filter * (127 / (BROWSER_CAT_COUNT - 1)));
+                if (browser_cat_filter > 0) {
+                    uint8_t target_cat = browser_cat_map[browser_cat_filter];
+                    uint8_t cur_cat = (activePresetBank == 1) ? user_preset_categories[activePresetSlot] : factory_presets[activePresetSlot].category;
+                    if (cur_cat != target_cat) {
+                        for (int s = 0; s < 128; s++) {
+                            uint8_t c = (activePresetBank == 1) ? user_preset_categories[s] : factory_presets[s].category;
+                            if (c == target_cat) {
+                                activePresetSlot = s;
+                                presetNum = s + 1;
+                                SynthPreset p;
+                                preset_load(activePresetBank, activePresetSlot, &p);
+                                broadcast_preset_change(activePresetBank, activePresetSlot);
                                 break;
-                    case 3:
-                        ReverbDecay_LCD = clamp_val((int)ReverbDecay_LCD + accel_delta, 0, 127);
-                        break;
-                    case 4:
-                        DelayMix_LCD = clamp_val((int)DelayMix_LCD + accel_delta, 0, 127);
-                                break;
-                    case 5:
-                        DelayTime_LCD = clamp_val((int)DelayTime_LCD + accel_delta, 0, 127);
-                        break;
-                }
-            } else if (home_group == 3) { /* 4.FILTER & TONE */
-                switch (encoder_idx) {
-                    case 2: flt_cutoff   = clamp_val((int)flt_cutoff + accel_delta, 0, 127); break;
-                    case 3: flt_reso     = clamp_val((int)flt_reso + accel_delta, 0, 127); break;
-                    case 4: flt_eg_depth = step_signed_bipolar(flt_eg_depth, accel_delta, -63, 63); break;
-                    case 5: key_trk_dep  = clamp_val((int)key_trk_dep + accel_delta, 0, 127); break;
-                }
-            }
-        } else { /* 2.BROWSER */
-            switch (encoder_idx) {
-                case 2:
-                    flt_cutoff = clamp_val((int)flt_cutoff + accel_delta, 0, 127);
-                    trigger_popup(POPUP_SLIDER, "CUTOFF", "", flt_cutoff);
-                    break;
-                case 3:
-                    flt_reso = clamp_val((int)flt_reso + accel_delta, 0, 127);
-                    trigger_popup(POPUP_SLIDER, "RESONANCE", "", flt_reso);
-                    break;
-                case 4:
-                    mw1_val = (uint8_t)clamp_val((int)mw1_val + accel_delta, 0, 127);
-                    WheelMod_setup(ModWhlSel1_LCD, mw1_val);
-                    trigger_popup(POPUP_SLIDER, "MOD WHEEL 1", get_mw_name(ModWhlSel1_LCD), mw1_val);
-                    break;
-                case 5: {
-                    browser_cat_filter = clamp_val(browser_cat_filter + delta, 0, BROWSER_CAT_COUNT - 1);
-                    trigger_popup(POPUP_SLIDER, "CAT FILTER", browser_cat_names[browser_cat_filter], browser_cat_filter * (127 / (BROWSER_CAT_COUNT - 1)));
-                    if (browser_cat_filter > 0) {
-                        uint8_t target_cat = browser_cat_map[browser_cat_filter];
-                        uint8_t cur_cat = (activePresetBank == 1) ? user_preset_categories[activePresetSlot] : factory_presets[activePresetSlot].category;
-                        if (cur_cat != target_cat) {
-                            for (int s = 0; s < 128; s++) {
-                                uint8_t c = (activePresetBank == 1) ? user_preset_categories[s] : factory_presets[s].category;
-                                if (c == target_cat) {
-                                    activePresetSlot = s;
-                                    presetNum = s + 1;
-                                    SynthPreset p;
-                                    preset_load(activePresetBank, activePresetSlot, &p);
-                                    broadcast_preset_change(activePresetBank, activePresetSlot);
-                                    break;
-                                }
                             }
                         }
                     }
-                    break;
                 }
+                break;
             }
         }
         return;
@@ -2238,7 +2198,9 @@ static void draw_pill_tab_ex(unsigned x, unsigned y, unsigned w, unsigned h,
         }
     }
 
-    const AAFont *pf = (w < 54U) ? &font_sg_14 : &font_sg_16;
+    const AAFont *pf = (w < 54U || h < 20U)
+                         ? ((aa_text_width(&font_sg_14, label) + 8U <= w) ? &font_sg_14 : &font_jb_11)
+                         : &font_sg_16;
     unsigned tw = aa_text_width(pf, label);
     unsigned tx = (w > tw) ? (x + (w - tw) / 2U) : (x + 2U);
     unsigned ty = (h > pf->height) ? (y + (h - pf->height) / 2U) : y;
@@ -6208,131 +6170,117 @@ void bpsynth_ui_render(void (*fill_fn)(unsigned x, unsigned y, unsigned w, unsig
     /* 1. Clear Screen */
     draw_fill(0, 0, 240, 240, COL_BG);
 
-    /* SAVE / RENAME OVERLAY */
+    /* SAVE / RENAME OVERLAY (Full-Screen VA Theme) */
     if (save_dialog_open) {
-        draw_fill(8, 16, 224, 208, COL_PANEL);
-        draw_fill(8, 16, 224, 2, COL_ACCENT);
-        draw_fill(8, 222, 224, 2, COL_ACCENT);
-        draw_fill(8, 16, 2, 208, COL_ACCENT);
-        draw_fill(230, 16, 2, 208, COL_ACCENT);
+        const uint16_t va_bg    = 0x0841;
+        const uint16_t va_card  = 0x1082;
+        const uint16_t va_cyan  = 0x079F;
+        const uint16_t va_amber = 0xFBE0;
+        const uint16_t va_red   = 0xF228;
+        const uint16_t va_green = 0x2FE6;
 
-        /* 1. Header Title */
-        draw_text(52, 20, ">>> PRESET MANAGER <<<", 1, COL_ACCENT, COL_PANEL);
+        /* 1. Top Header (y = 0..24 so top-right pill matches 22px ENV/LFO pills) */
+        draw_fill(0U, 0U, 240U, 24U, va_bg);
+        draw_fill(0U, 24U, 240U, 1U, 0x2104);
 
-        /* 2. SOURCE & DYNAMIC ACTION BADGE */
         char src_str[24];
-        strcpy(src_str, "SOURCE: ");
-        strcat(src_str, (activePresetBank == 1) ? "U:" : "P:");
-        char snum[8];
-        int_to_str(snum, activePresetSlot + 1);
-        if (activePresetSlot + 1 < 10) strcat(src_str, "00");
-        else if (activePresetSlot + 1 < 100) strcat(src_str, "0");
-        strcat(src_str, snum);
-        draw_text(16, 38, src_str, 1, COL_TEXT, COL_PANEL);
+        snprintf(src_str, sizeof(src_str), "SOURCE %c:%03d", (activePresetBank == 1) ? 'U' : 'P', activePresetSlot + 1);
+        const AAFont *sf = (aa_text_width(&font_sg_14, src_str) + 6U <= 118U) ? &font_sg_14 : &font_jb_11;
+        draw_text_aa(4U, (24U - sf->height) / 2U, src_str, sf, 0x6E5D, va_bg);
 
         bool is_overwrite = (activePresetBank == 1 && save_target_slot == activePresetSlot + 1);
-        if (is_overwrite) {
-            draw_fill(144, 34, 80, 14, COL_RED);
-            draw_text(152, 38, "OVERWRITE", 1, COL_TEXT, COL_RED);
-        } else {
-            draw_fill(134, 34, 90, 14, COL_ACCENT);
-            draw_text(138, 38, "SAVE AS COPY", 1, COL_BG, COL_ACCENT);
+        draw_pill_tab(118U, 1U, 118U, 22U, is_overwrite ? "OVERWRITE" : "SAVE AS COPY", true, is_overwrite ? va_red : va_cyan);
+
+        /* 2. Focal Area (full screen below header: y = 25..239) */
+        draw_fill(0U, 25U, 240U, 215U, va_bg);
+
+        /* Name Input Card + Category Pill */
+        const char *pn_lbl = "PRESET NAME";
+        unsigned pnw = aa_text_width(&font_jb_11, pn_lbl);
+        draw_text_aa(10U + (166U - pnw) / 2U, 30U, pn_lbl, &font_jb_11, 0x9CF3, va_bg);
+        draw_round_box(10U, 46U, 166U, 40U, va_card, va_cyan, true);
+        draw_text_11x18(16U, 55U, save_name, 0xFFFF, va_card);
+
+        if ((now / 350U) % 2U == 0U) {
+            unsigned cursor_x = 16U + (unsigned)save_cursor * 12U;
+            draw_fill(cursor_x, 77U, 11U, 2U, va_amber);
         }
 
-        draw_fill(14, 52, 212, 1, COL_BORDER);
-
-        /* 3. NAME INPUT BOX & CATEGORY PILL ON THE RIGHT */
-        /* Name Input Box */
-        draw_fill(16, 60, 136, 28, COL_PANEL_HI);
-        draw_fill(16, 60, 136, 1, COL_BORDER);
-        draw_fill(16, 87, 136, 1, COL_BORDER);
-        draw_fill(16, 60, 1, 28, COL_BORDER);
-        draw_fill(151, 60, 1, 28, COL_BORDER);
-
-        /* Render save_name in Font11x18 */
-        draw_text_11x18(22, 65, save_name, COL_TEXT, COL_PANEL_HI);
-
-        /* Blinking Cursor under active character */
-        if ((now / 350) % 2 == 0) {
-            unsigned cursor_x = 22 + save_cursor * 12;
-            draw_fill(cursor_x, 84, 11, 2, COL_AMBER);
-        }
-
-        /* Category Pill on Right - Matches Preset Browser format */
         uint16_t cat_col = get_category_color(save_category);
-        draw_fill(166, 66, 52, 16, cat_col);
-        draw_text(174, 71, cat_abbreviations[save_category], 1, COL_BG, cat_col);
+        draw_pill_tab(182U, 55U, 48U, 22U, cat_abbreviations[save_category], true, cat_col);
 
-        /* 4. TARGET SLOT & OVERWRITE INSPECTION */
-        char target_str[24];
-        if (is_overwrite) {
-            strcpy(target_str, "SAVE TO  U:");
-        } else {
-            strcpy(target_str, "COPY TO  U:");
-        }
-        char tnum[8];
-        int_to_str(tnum, save_target_slot);
-        if (save_target_slot < 10) strcat(target_str, "00");
-        else if (save_target_slot < 100) strcat(target_str, "0");
-        strcat(target_str, tnum);
-        draw_text_11x18(20, 96, target_str, COL_LAVENDER, COL_PANEL);
+        /* Target Slot Card */
+        const char *slot_lbl = is_overwrite ? "SAVE TO SLOT" : "COPY TO SLOT";
+        unsigned slw = aa_text_width(&font_jb_11, slot_lbl);
+        draw_text_aa(10U + (220U - slw) / 2U, 94U, slot_lbl, &font_jb_11, 0x9CF3, va_bg);
+        draw_round_box(10U, 110U, 220U, 36U, va_card, is_overwrite ? va_red : 0x3186, true);
+
+        char target_str[20];
+        snprintf(target_str, sizeof(target_str), "U:%03d", save_target_slot);
+        draw_text_aa(18U, 119U, target_str, &font_sg_16, va_amber, va_card);
 
         const char *existing_name = user_preset_names[save_target_slot - 1];
-        char clean_exist[13];
-        strncpy(clean_exist, existing_name, 9);
-        clean_exist[9] = '\0';
+        const char *estart = existing_name;
+        while (*estart == ' ') estart++;
+        char clean_exist[14];
+        strncpy(clean_exist, estart, 12);
+        clean_exist[12] = '\0';
         int elen = (int)strlen(clean_exist);
         while (elen > 0 && clean_exist[elen - 1] == ' ') clean_exist[--elen] = '\0';
 
-        char warn_str[48];
         bool has_exist = (elen > 0);
+        const char *slot_preview = has_exist ? clean_exist : "<EMPTY>";
+        const AAFont *spf = (aa_text_width(&font_sg_16, slot_preview) <= 144U) ? &font_sg_16 : &font_sg_14;
+        unsigned spy = 110U + (36U - spf->height) / 2U;
+        if (spy > 110U) spy -= 1U;
+        draw_text_aa(78U, spy, slot_preview, spf, has_exist ? 0xFFFF : 0x7BEF, va_card);
+
+        /* Red Overwrite Warning Pill (FILTER-pill style: U:### in White, Rest in Black) / Empty Slot Pill */
         if (has_exist) {
-            strcpy(warn_str, "(\"");
-            strcat(warn_str, clean_exist);
-            strcat(warn_str, "\" WILL BE OVERWRITTEN!)");
+            draw_pill_tab(10U, 154U, 220U, 26U, "", true, va_red);
+            const char *suffix = " WILL BE OVERWRITTEN";
+            const AAFont *wf = ((aa_text_width(&font_sg_14, target_str) + aa_text_width(&font_sg_14, suffix)) <= 204U)
+                                 ? &font_sg_14 : &font_jb_11;
+            unsigned nw = aa_text_width(wf, target_str);
+            unsigned sw = aa_text_width(wf, suffix);
+            unsigned wx = 10U + (220U - (nw + sw)) / 2U;
+            unsigned wy = 154U + (26U - wf->height) / 2U;
+            if (wy >= 156U) wy -= 2U;
+            uint16_t top_c = blend565(va_red, 0xFFFF, 0.22f);
+            uint16_t bot_c = blend565(0x0000, va_red, 0.25f);
+            draw_text_aa_impl(wx, wy, target_str, wf, 0xFFFF, 154U, 26U, top_c, va_red, bot_c);
+            draw_text_aa_impl(wx + nw, wy, suffix, wf, 0x0000, 154U, 26U, top_c, va_red, bot_c);
         } else {
-            strcpy(warn_str, "(EMPTY SLOT - SAFE TO WRITE)");
+            draw_pill_tab(10U, 154U, 220U, 26U, "EMPTY SLOT - SAFE", false, va_green);
         }
-        unsigned w_len = (unsigned)strlen(warn_str);
-        draw_text((240 - w_len * 6) / 2, 120, warn_str, 1, has_exist ? COL_RED : COL_DIM, COL_PANEL);
 
-        draw_fill(14, 136, 212, 1, COL_BORDER);
+        /* Large Action Footer (separate centered rows) */
+        const char *save_lbl = "[SAVE] WRITE";
+        unsigned sw_act = aa_text_width(&font_sg_16, save_lbl);
+        draw_text_aa((240U - sw_act) / 2U, 190U, save_lbl, &font_sg_16, va_green, va_bg);
 
-        /* 5. NAVIGATION / KNOB LEGENDS (Clean 2-Column Grid) */
-        draw_text(18, 144, "K1:CHAR   K2:POS", 1, COL_DIM, COL_PANEL);
-        draw_text(126, 144, "K3:CAT   K4:SLOT", 1, COL_DIM, COL_PANEL);
+        const char *cancel_lbl = "[HOME] CANCEL";
+        unsigned cw = aa_text_width(&font_sg_16, cancel_lbl);
+        draw_text_aa((240U - cw) / 2U, 214U, cancel_lbl, &font_sg_16, 0x9CF3, va_bg);
 
-        draw_text(18, 160, "ALGO: JUMP +/-10", 1, COL_AMBER, COL_PANEL);
-        draw_text(126, 160, "PRESET: +/-1", 1, COL_AMBER, COL_PANEL);
-
-        draw_text(16, 176, "OCT+: UP/LOW CASE", 1, COL_ACCENT, COL_PANEL);
-        draw_text(142, 176, "OCT-: #/SYM", 1, COL_ACCENT, COL_PANEL);
-
-        draw_text(18, 194, "[SAVE]: WRITE", 1, COL_GREEN, COL_PANEL);
-        draw_text(126, 194, "[HOME]: CANCEL", 1, COL_TEXT, COL_PANEL);
-
-        /* 6. CONFIRM MODAL OVERLAY */
+        /* 4. Confirm Modal Overlay (covers action footer) */
         if (save_confirm_prompt) {
-            draw_fill(16, 68, 208, 98, COL_BG);
-            draw_fill(16, 68, 208, 2, COL_RED);
-            draw_fill(16, 164, 208, 2, COL_RED);
-            draw_fill(16, 68, 2, 98, COL_RED);
-            draw_fill(222, 68, 2, 98, COL_RED);
+            draw_round_box(8U, 60U, 224U, 174U, va_bg, va_red, true);
+            const char *q_lbl = "OVERWRITE?";
+            unsigned qw = aa_text_width(&font_sg_16, q_lbl);
+            draw_text_aa(8U + (224U - qw) / 2U, 78U, q_lbl, &font_sg_16, va_red, va_bg);
 
-            char prompt[32];
-            strcpy(prompt, "OVERWRITE USER ");
-            char snum_s[8];
-            int_to_str(snum_s, save_target_slot);
-            if (save_target_slot < 10) strcat(prompt, "00");
-            else if (save_target_slot < 100) strcat(prompt, "0");
-            strcat(prompt, snum_s);
-            strcat(prompt, " ?");
+            char slot_txt[12];
+            snprintf(slot_txt, sizeof(slot_txt), "U:%03d", save_target_slot);
+            unsigned stw = aa_text_width(&font_sg_16, slot_txt);
+            draw_text_aa(8U + (224U - stw) / 2U, 112U, slot_txt, &font_sg_16, 0xFFFF, va_bg);
 
-            unsigned p_len = (unsigned)strlen(prompt);
-            draw_text(16 + (208 - p_len * 6) / 2, 80, prompt, 1, COL_RED, COL_BG);
-
-            draw_text(16 + (208 - 23 * 6) / 2, 108, "[SAVE] : CONFIRM WRITE", 1, COL_GREEN, COL_BG);
-            draw_text(16 + (208 - 15 * 6) / 2, 128, "[HOME] : CANCEL", 1, COL_DIM, COL_BG);
+            const char *c1 = "[SAVE] CONFIRM WRITE";
+            const char *c2 = "[HOME] CANCEL";
+            unsigned c1w = aa_text_width(&font_sg_16, c1);
+            unsigned c2w = aa_text_width(&font_sg_16, c2);
+            draw_text_aa(8U + (224U - c1w) / 2U, 148U, c1, &font_sg_16, va_green, va_bg);
+            draw_text_aa(8U + (224U - c2w) / 2U, 186U, c2, &font_sg_16, 0x9CF3, va_bg);
         }
         return;
     }
@@ -6341,7 +6289,8 @@ void bpsynth_ui_render(void (*fill_fn)(unsigned x, unsigned y, unsigned w, unsig
     if (current_page == BPSYNTH_PAGE_ENV || current_page == BPSYNTH_PAGE_ENGINE ||
         current_page == BPSYNTH_PAGE_LFO || current_page == BPSYNTH_PAGE_FILTER ||
         current_page == BPSYNTH_PAGE_FX || current_page == BPSYNTH_PAGE_SEQ ||
-        current_page == BPSYNTH_PAGE_GATER || current_page == BPSYNTH_PAGE_ARP) {
+        current_page == BPSYNTH_PAGE_GATER || current_page == BPSYNTH_PAGE_ARP ||
+        current_page == BPSYNTH_PAGE_HOME) {
         const uint16_t hdr_bg = 0x0841;
         draw_fill(0, 0, 240, 17, hdr_bg);
         draw_fill(0, 17, 240, 1, 0x2104);
@@ -6423,204 +6372,86 @@ void bpsynth_ui_render(void (*fill_fn)(unsigned x, unsigned y, unsigned w, unsig
 
     /* 3. Page Content */
     if (current_page == BPSYNTH_PAGE_HOME) {
-        /* Tab Bar: 2 Tabs (1.PERFORM, 2.BROWSER) */
-        draw_fill(10, 28, 220, 16, COL_PANEL);
-        draw_fill(10, 44, 220, 1, COL_BORDER);
+        const uint16_t va_amber = 0xFBE0;
+        const uint16_t va_cyan  = 0x079F;
+        const uint16_t va_bg     = 0x0841;
+        const uint16_t act_bg    = blend565(va_bg, va_cyan, 0.22f);
+        const uint16_t inact_bdr = 0x18E3;
+        int decade = activePresetSlot / 10;
 
-        const char* htabs[] = {"1.PERFORM", "2.BROWSER"};
-        for (int t = 0; t < 2; t++) {
-            unsigned tx = 14 + t * 80;
-            bool active = (home_tab == t);
-            if (active) {
-                draw_fill(tx, 30, 74, 14, COL_ACCENT);
-                draw_text(tx + 6, 33, htabs[t], 1, COL_BG, COL_ACCENT);
-            } else {
-                draw_text(tx + 6, 33, htabs[t], 1, COL_DIM, COL_PANEL);
+        draw_fill(0U, 18U, 240U, 222U, va_bg);
+
+        for (int i = 0; i < 10; i++) {
+            unsigned bx = 4U;
+            unsigned by = 19U + (unsigned)i * 22U;
+            int slot = decade * 10 + i;
+
+            if (slot > 127) {
+                draw_round_box(bx, by, 232U, 21U, va_bg, 0x1082, true);
+                continue;
             }
+
+            bool is_active = (slot == activePresetSlot);
+            const char *s_name = (activePresetBank == 1) ? user_preset_names[slot] : factory_presets[slot].name;
+            uint8_t s_cat = (activePresetBank == 1) ? user_preset_categories[slot] : factory_presets[slot].category;
+            uint8_t cat_idx = (s_cat < CAT_COUNT) ? s_cat : CAT_INIT;
+            uint16_t cat_col = get_category_color(cat_idx);
+
+            char num_str[8];
+            snprintf(num_str, sizeof(num_str), "%c:%03d", (activePresetBank == 1) ? 'U' : 'P', slot + 1);
+
+            const char *nstart = s_name;
+            while (*nstart == ' ') nstart++;
+            char clean_name[14];
+            strncpy(clean_name, nstart, 12);
+            clean_name[12] = '\0';
+            int nlen = (int)strlen(clean_name);
+            while (nlen > 0 && clean_name[nlen - 1] == ' ') clean_name[--nlen] = '\0';
+
+            uint16_t row_bg  = is_active ? act_bg : va_bg;
+            uint16_t row_bdr = is_active ? va_cyan : inact_bdr;
+            draw_round_box(bx, by, 232U, 21U, row_bg, row_bdr, true);
+
+            /* Left: P/U:### Badge */
+            if (is_active) {
+                draw_round_box(bx + 3U, by + 3U, 42U, 15U, va_cyan, va_cyan, true);
+                draw_text_aa(bx + 6U, by + 4U, num_str, &font_jb_11, 0x0000, va_cyan);
+            } else {
+                draw_text_aa(bx + 6U, by + 4U, num_str, &font_jb_11, 0x6E5D, row_bg);
+            }
+
+            /* Middle: Largest legible AA preset name */
+            const AAFont *nf = (aa_text_width(&font_sg_16, clean_name) <= 133U)
+                                 ? &font_sg_16
+                                 : ((aa_text_width(&font_sg_14, clean_name) <= 133U) ? &font_sg_14 : &font_jb_11);
+            unsigned ny = by + (21U - nf->height) / 2U;
+            if (ny > by) ny -= 1U;
+            draw_text_aa(bx + 49U, ny, clean_name, nf, is_active ? 0xFFFF : 0xBDF7, row_bg);
+
+            /* Right: VA Stadium Category Pill (centered text) */
+            draw_pill_tab(bx + 185U, by + 2U, 44U, 17U, cat_abbreviations[cat_idx], is_active, cat_col);
         }
 
-        if (home_tab == 0) {
-            /* 1. PERFORM TAB */
-            /* Preset Name Hero */
-            draw_text(12, 48, psMemCopy, 2, COL_TEXT, COL_BG);
+        /* Floating VA HUD Popup for K1/K2/K3/K4 adjustments */
+        if (now < popup_until && active_popup == POPUP_SLIDER) {
+            draw_round_box(25U, 84U, 190U, 52U, va_bg, va_cyan, true);
+            draw_text_aa(35U, 90U, popup_title, &font_jb_11, va_amber, va_bg);
 
-            char cat_badge[24];
-            strcpy(cat_badge, "[");
-            strcat(cat_badge, category_names[activePresetCategory < CAT_COUNT ? activePresetCategory : CAT_INIT]);
-            strcat(cat_badge, "]");
-            draw_text(150, 52, cat_badge, 1, COL_AMBER, COL_BG);
-
-            /* Macro Group Ribbon Card */
-            draw_fill(10, 72, 220, 52, COL_PANEL);
-            draw_fill(10, 72, 220, 1, COL_BORDER);
-            draw_fill(10, 123, 220, 1, COL_BORDER);
-
-            draw_text(18, 77, "PERFORMANCE MACRO GROUP:", 1, COL_DIM, COL_PANEL);
-            draw_text(18, 90, home_group_names[home_group], 2, COL_AMBER, COL_PANEL);
-            draw_text(18, 110, "TURN [ALGO] TO CHANGE MACRO GROUP", 1, COL_ACCENT, COL_PANEL);
-
-            /* Dynamic 4 Sliders based on home_group */
-            if (home_group == 0) { /* 1.CORE & MOD */
-                draw_slider(6,   135, 54, 40, "CUTOFF", flt_cutoff, 0, 127, false, 0);
-                draw_slider(65,  135, 54, 40, "RESO",   flt_reso,   0, 127, false, 0);
-                draw_slider(124, 135, 54, 40, "MW 1",   mw1_val,    0, 127, false, get_mw_name(ModWhlSel1_LCD));
-                draw_slider(183, 135, 54, 40, "MW 2",   mw2_val,    0, 127, false, get_mw_name(ModWhlSel2_LCD));
-            } else if (home_group == 1) { /* 2.AMP ENVELOPE */
-                draw_slider(6,   135, 54, 40, "ATTACK",  amp_atk, 0, 127, false, 0);
-                draw_slider(65,  135, 54, 40, "DECAY",   amp_dec, 0, 127, false, 0);
-                draw_slider(124, 135, 54, 40, "SUSTAIN", amp_sus, 0, 127, false, 0);
-                draw_slider(183, 135, 54, 40, "RELEASE", amp_rel, 0, 127, false, 0);
-            } else if (home_group == 2) { /* 3.FX & SPACE */
-                draw_slider(6,   135, 54, 40, "REV MIX",  ReverbMix_LCD,   0, 127, false, 0);
-                draw_slider(65,  135, 54, 40, "REV TIME", ReverbDecay_LCD, 0, 127, false, 0);
-                draw_slider(124, 135, 54, 40, "DLY MIX",  DelayMix_LCD,    0, 127, false, 0);
-                draw_slider(183, 135, 54, 40, "DLY TIME", DelayTime_LCD,   0, 127, false, 0);
-            } else if (home_group == 3) { /* 4.FILTER & TONE */
-                draw_slider(6,   135, 54, 40, "CUTOFF",   flt_cutoff, 0, 127, false, 0);
-                draw_slider(65,  135, 54, 40, "RESO",     flt_reso,   0, 127, false, 0);
-                char feg_tag[12];
-                if (flt_eg_depth > 0) {
-                    strcpy(feg_tag, "+");
-                    char dnum[8];
-                    int_to_str(dnum, flt_eg_depth);
-                    strcat(feg_tag, dnum);
-                } else {
-                    int_to_str(feg_tag, flt_eg_depth);
-                }
-                draw_slider(124, 135, 54, 40, "EG DEP", flt_eg_depth + 63, 0, 126, false, feg_tag);
-                draw_slider(183, 135, 54, 40, "KEY TRK", key_trk_dep, 0, 127, false, 0);
+            if (popup_sub && popup_sub[0]) {
+                unsigned sw = aa_text_width(&font_jb_11, popup_sub);
+                draw_text_aa(205U - sw, 90U, popup_sub, &font_jb_11, va_cyan, va_bg);
+            } else {
+                char val_str[16];
+                snprintf(val_str, sizeof(val_str), "%d", popup_param_val);
+                unsigned vw = aa_text_width(&font_jb_11, val_str);
+                draw_text_aa(205U - vw, 90U, val_str, &font_jb_11, va_cyan, va_bg);
             }
 
-            draw_text(8, 200, "PRESETS: SELECT PATCH   SELECT: BANK (P/U)", 1, COL_DIM, COL_BG);
-            draw_text(8, 215, "ALGO: MACRO GROUP (1-4)   HOME: PRESET BROWSER", 1, COL_DIM, COL_BG);
-        } else {
-            /* 2. BROWSER TAB (Single Column of 10 Presets with 17px Row Height) */
-            int decade = activePresetSlot / 10;
-
-            /* Render 10 slots in single column (Y=48 to Y=217, 17px pitch) */
-            for (int i = 0; i < 10; i++) {
-                unsigned bx = 6;
-                unsigned by = 48 + i * 17;
-                int slot = decade * 10 + i;
-
-                if (slot > 127) {
-                    draw_fill(bx, by, 228, 16, COL_PANEL);
-                    continue;
-                }
-
-                bool is_active = (slot == activePresetSlot);
-                const char *s_name = (activePresetBank == 1) ? user_preset_names[slot] : factory_presets[slot].name;
-                uint8_t s_cat = (activePresetBank == 1) ? user_preset_categories[slot] : factory_presets[slot].category;
-                uint8_t cat_idx = (s_cat < CAT_COUNT) ? s_cat : CAT_INIT;
-                uint16_t cat_col = get_category_color(cat_idx);
-
-                /* Fixed-width preset number: "P:001".."P:128" or "U:001".."U:128" */
-                char num_str[8];
-                strcpy(num_str, (activePresetBank == 1) ? "U:" : "P:");
-                if (slot + 1 < 10) {
-                    strcat(num_str, "00");
-                } else if (slot + 1 < 100) {
-                    strcat(num_str, "0");
-                }
-                char snum_s[8];
-                int_to_str(snum_s, slot + 1);
-                strcat(num_str, snum_s);
-
-                /* Clean name (up to 12 chars trimmed) */
-                char clean_name[14];
-                strncpy(clean_name, s_name, 12);
-                clean_name[12] = '\0';
-                int nlen = (int)strlen(clean_name);
-                while (nlen > 0 && clean_name[nlen - 1] == ' ') {
-                    clean_name[nlen - 1] = '\0';
-                    nlen--;
-                }
-
-                if (is_active) {
-                    /* Active row background: subtle card fill, NO outline lines striking through characters */
-                    draw_fill(bx, by, 228, 16, COL_PANEL_HI);
-
-                    /* Highlight the P/U:# on the left with a compact accent block (ends at bx+42) */
-                    draw_fill(bx + 2, by + 1, 40, 14, COL_ACCENT);
-                    draw_text_7x10(bx + 3, by + 3, num_str, COL_BG, COL_ACCENT);
-
-                    /* Preset Name in Font11x18 starting at bx+46 (12 chars * 12px pitch = ends at bx+190) */
-                    draw_text_11x18(bx + 46, by - 1, clean_name, COL_TEXT, 0);
-
-                    /* Slim 28px Category Pill placed at X=196 (ends at bx+224, giving 6px gap from name) */
-                    draw_fill(bx + 196, by + 2, 28, 12, cat_col);
-                    draw_text(bx + 198, by + 4, cat_abbreviations[cat_idx], 1, COL_BG, cat_col);
-                } else {
-                    /* Inactive row background */
-                    draw_fill(bx, by, 228, 16, COL_PANEL);
-
-                    /* Inactive P/U:# on the left */
-                    draw_text_7x10(bx + 3, by + 3, num_str, COL_DIM, COL_PANEL);
-
-                    /* Preset Name in Font11x18 starting at bx+46 */
-                    draw_text_11x18(bx + 46, by - 1, clean_name, 0xd6ba, 0);
-
-                    /* Slim 28px Outlined Category Pill placed at X=196 */
-                    draw_fill(bx + 196, by + 2, 28, 12, COL_PANEL);
-                    draw_fill(bx + 196, by + 2, 28, 1, cat_col);
-                    draw_fill(bx + 196, by + 13, 28, 1, cat_col);
-                    draw_fill(bx + 196, by + 2, 1, 12, cat_col);
-                    draw_fill(bx + 223, by + 2, 1, 12, cat_col);
-                    draw_text(bx + 198, by + 4, cat_abbreviations[cat_idx], 1, cat_col, COL_PANEL);
-                }
-            }
-
-            /* Slim Footer Status Bar at Y=222 */
-            draw_fill(6, 221, 228, 1, COL_BORDER);
-            char footer_str[64];
-            char v_cut[8], v_res[8], v_mw[8];
-            int_to_str(v_cut, flt_cutoff);
-            int_to_str(v_res, flt_reso);
-            int_to_str(v_mw, mw1_val);
-            strcpy(footer_str, "CUT:");
-            strcat(footer_str, v_cut);
-            strcat(footer_str, " RES:");
-            strcat(footer_str, v_res);
-            strcat(footer_str, " MW1:");
-            strcat(footer_str, v_mw);
-            draw_text(8, 226, footer_str, 1, COL_DIM, COL_BG);
-
-            char fcat_str[24];
-            strcpy(fcat_str, "[K4:");
-            strcat(fcat_str, browser_cat_names[browser_cat_filter]);
-            strcat(fcat_str, "]");
-            unsigned fcat_len = strlen(fcat_str);
-            draw_text(234 - fcat_len * 6, 226, fcat_str, 1, (browser_cat_filter > 0) ? COL_AMBER : COL_DIM, COL_BG);
-
-            /* Floating HUD Popup for K1/K2/K3/K4 adjustments */
-            if (now < popup_until && active_popup == POPUP_SLIDER) {
-                draw_fill(25, 84, 190, 52, COL_BG);
-                draw_fill(25, 84, 190, 2, COL_ACCENT);
-                draw_fill(25, 134, 190, 2, COL_ACCENT);
-                draw_fill(25, 84, 2, 52, COL_ACCENT);
-                draw_fill(213, 84, 2, 52, COL_ACCENT);
-
-                draw_text(35, 90, popup_title, 1, COL_AMBER, COL_BG);
-
-                if (popup_sub && popup_sub[0]) {
-                    draw_text(130, 90, popup_sub, 1, COL_ACCENT, COL_BG);
-                } else {
-                    char val_str[16];
-                    char vnum[8];
-                    int_to_str(vnum, popup_param_val);
-                    strcpy(val_str, "[");
-                    strcat(val_str, vnum);
-                    strcat(val_str, "]");
-                    draw_text(160, 90, val_str, 1, COL_ACCENT, COL_BG);
-                }
-
-                /* Graphical Slider Bar */
-                draw_fill(35, 110, 170, 14, COL_PANEL);
-                int bar_w = (popup_param_val * 168) / 127;
-                if (bar_w > 168) bar_w = 168;
-                if (bar_w < 0) bar_w = 0;
-                draw_fill(36, 111, bar_w, 12, COL_ACCENT);
-            }
+            draw_round_box(35U, 111U, 170U, 14U, 0x18E3, 0x3186, true);
+            int bar_w = (popup_param_val * 166) / 127;
+            if (bar_w > 166) bar_w = 166;
+            if (bar_w < 0) bar_w = 0;
+            if (bar_w > 0) draw_fill(37U, 113U, (unsigned)bar_w, 10U, va_cyan);
         }
         return;
     }
@@ -7010,7 +6841,9 @@ void bpsynth_ui_render(void (*fill_fn)(unsigned x, unsigned y, unsigned w, unsig
             draw_staggered_knob(2, "SUSTAIN", amp_sus, 0, 127, 0, va_cyan);
             draw_staggered_knob(3, "RELEASE", amp_rel, 0, 127, 0, va_cyan);
         } else if (env_tab == 1) {
-            const char *feg_title = paraphonic_mode ? (legato ? "PARA LEG" : "PARA RET") : "";
+            char feg_title[28];
+            if (paraphonic_mode) snprintf(feg_title, sizeof(feg_title), "VEL:%d %s", flt_vel, legato ? "P-LEG" : "P-RET");
+            else snprintf(feg_title, sizeof(feg_title), "VEL:%d", flt_vel);
             uint16_t kcol = va_red;
             render_adsr_graphic_va(8, 44, 224, 115, feg_title, flt_atk, flt_dec, flt_sus, flt_rel, flt_eg_depth, 0, va_red, va_purple, latched_flt_pos);
             draw_fill(0, 159, 240, 81, 0x2945);
@@ -7199,7 +7032,7 @@ void bpsynth_ui_render(void (*fill_fn)(unsigned x, unsigned y, unsigned w, unsig
         }
 
         /* Single Unified Pill Header */
-        draw_pill_tab_ex(24U, 20U, 192U, 22U, "ARPEGGIATOR", true, (ArpSw_LCD != 0), va_cyan);
+        draw_pill_tab_ex(24U, 20U, 192U, 22U, "ARPEGGIATOR", true, (ArpSw_LCD != 0), va_coral);
 
         /* Hero VA Graphic Area (expanded to match SEQ/GATER 156px height) */
         render_arp_va(8U, 44U, 224U, 156U);

@@ -16,9 +16,7 @@
      - Prerequisite: Implement modulation matrix / aftertouch target routing in the synth engine, OLED UI, and Web Editor before wiring continuous key-pressure readings.
 
 ## Sequencer OLED Beat-Chop Display Sync
-- **Status:** Planned (Next Session)
-- **Symptom:** When non-contiguous beats are selected via Beat-Chop (e.g. Beats 1 & 3), the OLED Sequencer grid highlights contiguous steps `1..range` (Beats 1 & 2) instead of the active beats in `seq_step_pool[]`, while the playhead cursor scans across Beats 1 & 3.
-- **Fix:** Update the Sequencer grid renderer in `app/bpsynth/bpsynth_ui.c` to highlight steps based on `seq_beat_loop_to_mask(seq_beat_loop)` (or `seq_step_pool`) rather than a contiguous `0..range-1` check.
+- **Status:** Done (`v2.539` — `render_seq_grid()` highlights steps using `seq_beat_loop_to_mask(seq_beat_loop)`)
 
 ## Classic PARA Mode: RETRIG vs SUB OCT Conflict
 - **Status:** Done (`v2.450` — Classic `SUB` tab Knob 2 is `SQR-1`/`SQR-2`/`TRI-1`/`TRI-2` (`sub_wave` + `sub_oct`), Knob 3 is `RETRIG`, Knob 4 is `POLY`/`PARA`; `MONO` moved to `SELECT` knob)
@@ -33,7 +31,7 @@
 - **Status:** Done (`v2.450` — `GLIDE`/`DETUNE` in `SUPER OSC` and `OSC 1`/`OSC 2`/`GLIDE` in `CLASSIC` switch focal view on first detent without modifying value)
 
 ## OLED UI Legibility Overhaul
-- **Status:** In Progress (`ENV`, `EDIT`, `LFO`, and `FILTER` complete; `FX` (`DLY` polish + `REV`, `CHO`, `PHS`, `RNG`, `PAN` review), `ARP`, `SEQ`, and `GATER` remaining)
+- **Status:** In Progress (`EDIT`, `FILTER`, `ENV`, `LFO`, `FX`, `ARP`, `SEQ`, `GATER`, `HOME` Browser, and `SAVE` complete; `GLOBAL` settings page remaining)
 - **Goal:** Overhaul all OLED pages in `app/bpsynth/bpsynth_ui.c` with larger, more legible typography and layouts, removing redundant bottom hint text to reclaim screen space, and include the **top-right Voice Tracker pips** on every updated page (and trigger `bpsynth_ui_needs_redraw` for them across all pages).
 
 ## Polyphonic Glide Mode (Global Settings)
@@ -45,8 +43,7 @@
 - **Goal:** Remove older untracked `.fwsc` firmware binaries in `c:\SYNTH_CODE\EPIC2\` and `c:\SYNTH_CODE\EPIC2\tools\` (keeping `FM-1_015.fwsc` for the V15 Flash Reset Protocol).
 
 ## Filter Velocity (`flt_vel`) UI Control
-- **Status:** Planned (UI)
-- **Goal:** Expose `flt_vel` (`0–127`, currently only in engine/MIDI/Web GUI) on an encoder/page in `app/bpsynth/bpsynth_ui.c` (similar to `amp_velocity` on `ENV -> AMP` `SELECT`).
+- **Status:** Done (`v2.571` — `ENV -> FILTER` `SELECT` controls `flt_vel` (`VEL:xx` badge), and `ALGO` on `ENV` controls `LEGATO/RET` (`AMP`), `FLT EG DEPTH` (`FILTER`), and `PITCH EG DEPTH` (`PITCH`))
 
 ## Dual Preset "Performance" Mode (Layer & Split)
 - **Status:** Low Priority / Stretch Goal (May Not Implement)
