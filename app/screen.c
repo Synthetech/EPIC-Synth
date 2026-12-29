@@ -214,6 +214,7 @@ static uint8_t tone_pages[GROOVE_TRACKS][GROOVE_PADS + 1], drum_parts[GROOVE_TRA
 static uint32_t operator_time[6], operator_held, operator_long;
 static uint8_t key_note[27], key_track[27], retry_reset;
 static uint32_t previous_buttons, previous_keys, blocked_keys, frame_ms, glo_ms;
+static unsigned glo_subtab = 0; /* 0 = SYNTH, 1 = BLUETOOTH, 2 = ABOUT */
 static uint32_t encoder_time[7];
 static int8_t encoder_direction[7];
 static uint8_t encoder_speed[7];
@@ -1389,9 +1390,41 @@ static void draw_page_body(const struct fm1_ble_status *ble)
         boot_draw();
         return;
     }
-    if (page != BLE) {
+    if (page != BLE || !(glo_down && glo_used)) {
         cache->shown_page = page;
-        bpsynth_ui_render(paint_fill, text);
+        if (page == BLE) {
+            if (glo_subtab == 1U) {
+                fm1_bluetooth_get_status(&frame_radio);
+                frame_radio_flags = groove_settings_radio_flags();
+                frame_radio_role = groove_settings_role_value();
+                bpsynth_bt_ui_t bt = {0};
+                bt.on              = (uint8_t)((frame_radio_flags & GROOVE_RADIO_ON) != 0);
+                bt.audio_on        = (uint8_t)((frame_radio_flags & GROOVE_RADIO_AUDIO) != 0);
+                bt.midi_role       = (uint8_t)((frame_radio_flags & GROOVE_RADIO_MIDI) ? (1U + frame_radio_role) : 0U);
+                bt.ready           = frame_radio.ready;
+                bt.audio_connected = frame_radio.audio_connected;
+                bt.audio_playing   = frame_radio.audio_playing;
+                bt.state           = ble ? ble->state : 0;
+                bt.error           = ble ? ble->error : 0;
+                bt.pending         = ble ? ble->pending : 0;
+                bt.seconds         = (uint8_t)ble_seconds;
+                bt.ble_view        = (uint8_t)ble_view;
+                bt.ble_action      = (uint8_t)ble_action;
+                bt.ble_forget      = (uint8_t)ble_forget;
+                bt.ble_result      = (int8_t)ble_result;
+                bt.ble_device      = (uint8_t)ble_device;
+                bt.dev_count       = (ble && ble->count <= 6U) ? ble->count : (ble ? 6U : 0U);
+                for (unsigned i = 0; i < bt.dev_count; i++) {
+                    strncpy(bt.dev_names[i], frame_devices[i].name, 23);
+                    bt.dev_names[i][23] = '\0';
+                    bt.dev_rssi[i] = frame_devices[i].rssi;
+                }
+                bpsynth_ui_set_bt_state(&bt);
+            }
+            bpsynth_ui_render_glo(paint_fill, text, (int)glo_subtab);
+        } else {
+            bpsynth_ui_render(paint_fill, text);
+        }
         return;
     }
     fm1_bluetooth_get_status(&frame_radio);
@@ -2014,7 +2047,16 @@ static int apply_controls(const struct fm1_controls *controls, uint32_t now,
         unsigned tapped = !glo_used && now - glo_ms < 600U;
         glo_down = 0;
         blocked_keys |= controls->keys;
-        if (tapped) { page = page == BLE ? music_page : BLE; ble_view = ble_forget = ble_action = 0; ble_result = 0; }
+        if (tapped) {
+            if (page == BLE) {
+                glo_subtab = (glo_subtab + 1U) % 3U;
+                cache->shown_page = ~0U;
+            } else {
+                page = BLE;
+                glo_subtab = 0;
+            }
+            ble_view = ble_forget = ble_action = 0; ble_result = 0;
+        }
     }
     if ((controls->buttons & (BUTTON(EDIT) | BUTTON(REC))) == (BUTTON(EDIT) | BUTTON(REC)) &&
         (pressed & (BUTTON(EDIT) | BUTTON(REC))) && groove_source_type(track) == GROOVE_DX7) {
@@ -2259,44 +2301,54 @@ static int apply_controls(const struct fm1_controls *controls, uint32_t now,
                     edit_character((char)patch[145 + name_cursor], controls->encoders[2]));
         }
     } else if (page == BLE) {
-        if (encoder_active(controls->encoders)) ble_forget = 0;
-        ble_action = (unsigned)clamp((int)ble_action + controls->encoders[6], 0, ble_view ? 3 : 1);
-        if (!ble_view) {
-            unsigned flags = groove_settings_radio_flags(), role = groove_settings_role_value();
-            for (unsigned i = 0; i < 2; ++i) {
-                int delta = controls->encoders[2 + i];
-                if (delta > 0) flags |= 1U << i;
-                else if (delta < 0) flags &= ~(1U << i);
+        if (!ble_view && controls->encoders[1]) {
+            glo_subtab = (unsigned)clamp((int)glo_subtab + controls->encoders[1], 0, 2);
+            cache->shown_page = ~0U;
+        }
+        if (glo_subtab == 0U) {
+            for (unsigned i = 2; i <= 5; ++i) {
+                if (controls->encoders[i]) bpsynth_ui_glo_encoder(i, controls->encoders[i]);
             }
-            if (controls->encoders[4]) {
-                role = (unsigned)clamp((int)role + controls->encoders[4],
-                                       FM1_BLE_PERIPHERAL, FM1_BLE_CENTRAL);
-            }
-            if (flags != groove_settings_radio_flags() || role != groove_settings_role_value())
-                ble_result = groove_settings_radio(flags, role);
-            if (controls->encoders[5])
-                groove_settings_clock(controls->encoders[5] > 0 ? GROOVE_CLOCK_MIDI : GROOVE_CLOCK_INTERNAL);
-            if (pressed & BUTTON(SAVE)) {
-                if (ble_action) {
-                    if (ble_forget != 1) ble_forget = 1;
-                    else { ble_result = fm1_ble_forget_bonds(); ble_forget = ble_result ? 0 : 2; }
-                } else if ((flags & (GROOVE_RADIO_ON | GROOVE_RADIO_MIDI)) ==
-                    (GROOVE_RADIO_ON | GROOVE_RADIO_MIDI) && role == FM1_BLE_CENTRAL) {
-                    ble_view = 1; ble_action = ble->count ? 0 : 1; ble_forget = 0;
-                    if (ble->state == FM1_BLE_IDLE) ble_result = fm1_ble_scan();
-                } else ble_result = -1;
-            }
-        } else {
-            unsigned count = ble->count > FM1_BLE_MAX_DEVICES ? FM1_BLE_MAX_DEVICES : ble->count;
-            ble_device = (unsigned)clamp((int)ble_device + controls->encoders[0], 0,
-                                         count ? (int)count - 1 : 0);
-            if (pressed & BUTTON(SAVE)) {
-                if (!ble_action) ble_result = fm1_ble_connect(ble_device);
-                else if (ble_action == 1) {
-                    ble_result = fm1_ble_scan();
-                    if (!ble_result) ble_device = 0;
-                } else if (ble_action == 2) ble_result = fm1_ble_disconnect();
-                else { ble_view = ble_action = ble_forget = 0; ble_result = 0; }
+        } else if (glo_subtab == 1U) {
+            if (encoder_active(controls->encoders)) ble_forget = 0;
+            ble_action = (unsigned)clamp((int)ble_action + controls->encoders[6], 0, ble_view ? 3 : 1);
+            if (!ble_view) {
+                unsigned flags = groove_settings_radio_flags(), role = groove_settings_role_value();
+                for (unsigned i = 0; i < 2; ++i) {
+                    int delta = controls->encoders[2 + i];
+                    if (delta > 0) flags |= 1U << i;
+                    else if (delta < 0) flags &= ~(1U << i);
+                }
+                if (controls->encoders[4]) {
+                    role = (unsigned)clamp((int)role + controls->encoders[4],
+                                           FM1_BLE_PERIPHERAL, FM1_BLE_CENTRAL);
+                }
+                if (flags != groove_settings_radio_flags() || role != groove_settings_role_value())
+                    ble_result = groove_settings_radio(flags, role);
+                if (controls->encoders[5])
+                    groove_settings_clock(controls->encoders[5] > 0 ? GROOVE_CLOCK_MIDI : GROOVE_CLOCK_INTERNAL);
+                if (pressed & BUTTON(SAVE)) {
+                    if (ble_action) {
+                        if (ble_forget != 1) ble_forget = 1;
+                        else { ble_result = fm1_ble_forget_bonds(); ble_forget = ble_result ? 0 : 2; }
+                    } else if ((flags & (GROOVE_RADIO_ON | GROOVE_RADIO_MIDI)) ==
+                        (GROOVE_RADIO_ON | GROOVE_RADIO_MIDI) && role == FM1_BLE_CENTRAL) {
+                        ble_view = 1; ble_action = ble->count ? 0 : 1; ble_forget = 0;
+                        if (ble->state == FM1_BLE_IDLE) ble_result = fm1_ble_scan();
+                    } else ble_result = -1;
+                }
+            } else {
+                unsigned count = ble->count > FM1_BLE_MAX_DEVICES ? FM1_BLE_MAX_DEVICES : ble->count;
+                ble_device = (unsigned)clamp((int)ble_device + controls->encoders[0], 0,
+                                             count ? (int)count - 1 : 0);
+                if (pressed & BUTTON(SAVE)) {
+                    if (!ble_action) ble_result = fm1_ble_connect(ble_device);
+                    else if (ble_action == 1) {
+                        ble_result = fm1_ble_scan();
+                        if (!ble_result) ble_device = 0;
+                    } else if (ble_action == 2) ble_result = fm1_ble_disconnect();
+                    else { ble_view = ble_action = ble_forget = 0; ble_result = 0; }
+                }
             }
         }
     } else {
@@ -2695,7 +2747,7 @@ void groove_screen_control(void)
         return;
     /* Input changes do not wait for the animation timer. LCD work is bounded
      * separately and continues on later polls, even between animation frames. */
-    unsigned need_draw = (page == BLE)
+    unsigned need_draw = (page == BLE && glo_subtab == 1U)
         ? (now - frame_ms >= 33U || page != old_page || input_changed || saved_cache.shown_page == ~0U)
         : (page != old_page || saved_cache.shown_page == ~0U || bpsynth_ui_needs_redraw(now));
     if (need_draw) {

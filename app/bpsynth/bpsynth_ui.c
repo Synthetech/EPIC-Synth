@@ -9,6 +9,7 @@
 #include "arp.h"
 #include "seq.h"
 #include "midi_sysex.h"
+#include "version.h"
 #include <string.h>
 #include <stdio.h>
 #include <math.h>
@@ -68,6 +69,8 @@ static int lfo_tab = 0;
 static int lfo_subtab = 0;
 static int fx_tab = 0;
 static int arp_tab = 0;
+static int glo_tab = 0;
+static bpsynth_bt_ui_t glo_bt = {0};
 static enum bpsynth_page seq_last_page = BPSYNTH_PAGE_SEQ;
 static uint8_t last_ui_preset_bank = 0xFF;
 static uint8_t last_ui_preset_slot = 0xFF;
@@ -293,7 +296,8 @@ bool bpsynth_ui_needs_redraw(uint32_t now) {
     if (save_dialog_open && ((now / 350U) & 1U) != last_cursor_blink) return true;
     if (current_page == BPSYNTH_PAGE_SEQ && seq_play_mode > 0 &&
         (seq_step != last_seq_step_drawn ||
-         (seq_play_mode == 1 && (seq_keys_held > 0) != (last_seq_keys_held_drawn > 0)))) return true;
+         (seq_play_mode == 1 && (seq_keys_held > 0) != (last_seq_keys_held_drawn > 0)) ||
+         (seq_play_mode == 2 && (last_kb_note > 0) != (last_seq_kb_note_drawn > 0)))) return true;
     if (current_page == BPSYNTH_PAGE_GATER && gaterSw_LCD > 0 && gater_step != last_gater_step_drawn) return true;
     if (current_page == BPSYNTH_PAGE_ARP && ArpSw_LCD > 0 && (now - last_arp_anim_ms >= 150U)) return true;
     if (current_page == BPSYNTH_PAGE_ENGINE &&
@@ -359,7 +363,7 @@ bool bpsynth_ui_needs_redraw(uint32_t now) {
          current_page == BPSYNTH_PAGE_LFO || current_page == BPSYNTH_PAGE_FILTER ||
          current_page == BPSYNTH_PAGE_FX || current_page == BPSYNTH_PAGE_SEQ ||
          current_page == BPSYNTH_PAGE_GATER || current_page == BPSYNTH_PAGE_ARP ||
-         current_page == BPSYNTH_PAGE_HOME) &&
+         current_page == BPSYNTH_PAGE_HOME || current_page == BPSYNTH_PAGE_GLO) &&
         (ui_live_max_voices != last_max_voices_drawn || ui_live_active_voices != last_active_voices_drawn)) {
         return true;
     }
@@ -921,8 +925,14 @@ void bpsynth_ui_button(unsigned button_idx, int is_down) {
             gaterSw_LCD = !gaterSw_LCD;
             trigger_popup(POPUP_SLIDER, "GATER", gaterSw_LCD ? "RUNNING" : "STOPPED", gaterSw_LCD ? 127 : 0);
         } else if (current_page == BPSYNTH_PAGE_SEQ) {
-            seq_set_play_mode((uint8_t)((seq_play_mode + 1U) & 3U)); /* 0=OFF, 1=KEY, 2=HOLD, 3=FREE */
-            if (seq_play_mode == 2 || seq_play_mode == 3) seq_trigger_clock_now();
+            if (seq_play_mode > 0) {
+                seq_last_active_mode = seq_play_mode;
+                seq_set_play_mode(0);
+            } else {
+                uint8_t resume = (seq_last_active_mode >= 1U && seq_last_active_mode <= 3U) ? seq_last_active_mode : 1U;
+                seq_set_play_mode(resume);
+                if (seq_play_mode == 3) seq_trigger_clock_now();
+            }
             trigger_popup(POPUP_SLIDER, "SEQ PLAY", seq_play_mode_names[seq_play_mode], seq_play_mode * 42);
         } else if (current_page == BPSYNTH_PAGE_ARP) {
             ArpSw_LCD = !ArpSw_LCD;
@@ -942,7 +952,6 @@ void bpsynth_ui_button(unsigned button_idx, int is_down) {
         return;
     }
 }
-
 
 static void get_engine_pwm_targets(bool *out_has_pulse, bool *out_has_wave) {
     bool has_pulse = false;
@@ -1927,7 +1936,7 @@ void bpsynth_ui_encoder(unsigned encoder_idx, int delta) {
             switch (encoder_idx) {
                 case 2: { /* Knob 1 -> PLAY MODE */
                     seq_set_play_mode((uint8_t)clamp_val((int)seq_play_mode + delta, 0, 3));
-                    if (seq_play_mode == 2 || seq_play_mode == 3) seq_trigger_clock_now();
+                    if (seq_play_mode == 3) seq_trigger_clock_now();
                     trigger_popup(POPUP_SLIDER, "PLAY MODE", seq_play_mode_names[seq_play_mode], seq_play_mode * 42);
                     break;
                 }
@@ -4435,7 +4444,7 @@ static void render_seq_grid(unsigned x, unsigned y, unsigned w, unsigned h) {
     const uint16_t col_inact_bdr = 0x2945;
     const uint16_t col_amber_lt  = 0xFD68; /* light amber beat-group & playhead */
     const uint16_t col_play_bg   = 0x39E0; /* warm amber tint for playhead */
-    const bool playhead_active   = (seq_play_mode > 0) && (seq_play_mode != 1 || seq_keys_held > 0);
+    const bool playhead_active   = (seq_play_mode == 3) || (seq_play_mode == 2 && last_kb_note > 0) || (seq_play_mode == 1 && seq_keys_held > 0);
 
     /* Active 4-step beat group outlines (2 groups of 4 per row) */
     for (int beat = 0; beat < 8; beat++) {
@@ -6290,7 +6299,7 @@ void bpsynth_ui_render(void (*fill_fn)(unsigned x, unsigned y, unsigned w, unsig
         current_page == BPSYNTH_PAGE_LFO || current_page == BPSYNTH_PAGE_FILTER ||
         current_page == BPSYNTH_PAGE_FX || current_page == BPSYNTH_PAGE_SEQ ||
         current_page == BPSYNTH_PAGE_GATER || current_page == BPSYNTH_PAGE_ARP ||
-        current_page == BPSYNTH_PAGE_HOME) {
+        current_page == BPSYNTH_PAGE_HOME || current_page == BPSYNTH_PAGE_GLO) {
         const uint16_t hdr_bg = 0x0841;
         draw_fill(0, 0, 240, 17, hdr_bg);
         draw_fill(0, 17, 240, 1, 0x2104);
@@ -7155,5 +7164,205 @@ void bpsynth_ui_render(void (*fill_fn)(unsigned x, unsigned y, unsigned w, unsig
                              "K4:TEMP", gater_template_names[tidx], 0xF841);
         }
         return;
+    }
+
+    if (current_page == BPSYNTH_PAGE_GLO) {
+        const uint16_t va_bg    = 0x0841;
+        const uint16_t va_cyan  = 0x079F;
+        const uint16_t va_blue  = 0x539B;
+        const uint16_t va_amber = 0xFBE0;
+        const uint16_t va_green = 0x2FE6;
+        const uint16_t va_red   = 0xF228;
+
+        /* 3 Equal Pill Tabs (SYNTH, BT, ABOUT) */
+        const char *gtabs[3] = {"SYNTH", "BT", "ABOUT"};
+        const uint16_t gcols[3] = {va_cyan, va_blue, va_amber};
+        const unsigned gx[3] = {8U, 84U, 160U};
+        for (int t = 0; t < 3; t++) {
+            draw_pill_tab(gx[t], 20U, 72U, 22U, gtabs[t], (glo_tab == t), gcols[t]);
+        }
+
+        if (glo_tab == 0) {
+            /* 1. SYNTH TAB (156px focal card + K-strip) */
+            static const char *const glide_full[3]  = {"LAST NOTE", "PER VOICE", "LEGATO"};
+            static const char *const glide_short[3] = {"LAST", "VOICE", "LEGATO"};
+
+            draw_round_box(8U, 44U, 224U, 156U, va_bg, 0x3186, true);
+
+            char r1_ch[16];
+            if (MidiRxCh_LCD == 0) strcpy(r1_ch, "OMNI");
+            else snprintf(r1_ch, sizeof(r1_ch), "CH %d", MidiRxCh_LCD);
+
+            const char *lbls[3] = {"MIDI RX", "CLK SYNC", "POLY GLIDE"};
+            const char *vals[3] = {
+                r1_ch,
+                MidiSync_LCD ? "INT" : "AUTO",
+                glide_full[poly_glide_mode % 3]
+            };
+            uint16_t vcols[3] = {
+                0xFFFF,
+                va_amber,
+                va_cyan
+            };
+
+            for (int r = 0; r < 3; r++) {
+                unsigned ry = 63U + (unsigned)r * 48U;
+                if (r > 0) draw_fill(16U, ry - 15U, 208U, 1U, 0x18E3);
+                draw_text_aa(18U, ry + 1U, lbls[r], &font_jb_11, 0x9CF3, va_bg);
+                unsigned vw = aa_text_width(&font_sg_14, vals[r]);
+                draw_text_aa(222U - vw, ry, vals[r], &font_sg_14, vcols[r], va_bg);
+            }
+
+            char ch_tag[8];
+            if (MidiRxCh_LCD == 0) strcpy(ch_tag, "OMNI");
+            else snprintf(ch_tag, sizeof(ch_tag), "%d", MidiRxCh_LCD);
+            draw_seq_k_strip("K1:CH",   ch_tag, va_cyan,
+                             "K2:CLK",  MidiSync_LCD ? "INT" : "AUTO", va_cyan,
+                             "K3:GLD",  glide_short[poly_glide_mode % 3], va_cyan,
+                             "", "", 0x0000);
+        } else if (glo_tab == 1) {
+            /* 2. BT TAB (VA Theme + Persistent 3 Pills) */
+            static const char *const bt_states[9] = {
+                "OFF", "IDLE", "WAITING FOR DEVICE", "SCANNING", "CONNECTING",
+                "FINDING MIDI", "CONNECTED", "MIDI READY", "DISCONNECTING"
+            };
+            static const char *const bt_errors[6] = {
+                "", "STACK BUSY", "TIMED OUT", "NOT BLE MIDI", "GATT FAILED", "LINK LOST"
+            };
+
+            draw_round_box(8U, 44U, 224U, 156U, va_bg, glo_bt.on ? va_blue : 0x3186, true);
+
+            if (!glo_bt.ble_view) {
+                const char *st_str = !glo_bt.on ? "BLUETOOTH OFF"
+                    : !glo_bt.ready ? "RADIO AVAILABLE ON DEVICE"
+                    : glo_bt.pending ? "APPLYING SETTINGS"
+                    : !glo_bt.midi_role ? "MIDI OFF"
+                    : (glo_bt.state == 0) ? "STARTING MIDI"
+                    : (glo_bt.state <= 8) ? bt_states[glo_bt.state] : "UNKNOWN";
+                char prog[40];
+                if (glo_bt.on && glo_bt.ready && (glo_bt.pending || glo_bt.state == 3 || glo_bt.state == 4 || glo_bt.state == 5)) {
+                    snprintf(prog, sizeof(prog), "%s %uS", st_str, (unsigned)glo_bt.seconds);
+                    st_str = prog;
+                }
+                unsigned stw = aa_text_width(&font_jb_11, st_str);
+                draw_text_aa(8U + (224U - stw) / 2U, 50U, st_str, &font_jb_11, glo_bt.on ? va_green : 0x7BEF, va_bg);
+                draw_fill(16U, 66U, 208U, 1U, 0x18E3);
+
+                const char *role_str = (glo_bt.midi_role == 2) ? "HOST" : ((glo_bt.midi_role == 1) ? "DEVICE" : "OFF");
+                const char *aud_str  = !glo_bt.on || !glo_bt.audio_on ? "OFF"
+                    : glo_bt.audio_playing ? "PLAYING"
+                    : glo_bt.audio_connected ? "CONNECTED" : "WAITING";
+
+                draw_text_aa(18U, 74U, "BLUETOOTH", &font_jb_11, 0x9CF3, va_bg);
+                const char *v0 = glo_bt.on ? "ON" : "OFF";
+                draw_text_aa(222U - aa_text_width(&font_sg_14, v0), 73U, v0, &font_sg_14, glo_bt.on ? va_blue : 0x7BEF, va_bg);
+
+                draw_text_aa(18U, 98U, "BT AUDIO", &font_jb_11, 0x9CF3, va_bg);
+                draw_text_aa(222U - aa_text_width(&font_sg_14, aud_str), 97U, aud_str, &font_sg_14,
+                             (glo_bt.on && glo_bt.audio_on) ? (glo_bt.audio_playing ? va_green : va_blue) : 0x7BEF, va_bg);
+
+                draw_text_aa(18U, 122U, "BLE ROLE", &font_jb_11, 0x9CF3, va_bg);
+                draw_text_aa(222U - aa_text_width(&font_sg_14, role_str), 121U, role_str, &font_sg_14,
+                             glo_bt.on ? va_blue : 0x7BEF, va_bg);
+
+                draw_fill(16U, 144U, 208U, 1U, 0x18E3);
+
+                const char *act_lbl = glo_bt.ble_action ? "> FORGET MIDI PAIRS" : "> MIDI DEVICE LIST";
+                draw_text_aa(18U, 152U, act_lbl, &font_jb_11, va_cyan, va_bg);
+
+                const char *err_lbl = (glo_bt.ble_forget == 1) ? "CONFIRM? [SAVE] YES / [HOME] NO"
+                    : (glo_bt.ble_forget == 2 && !glo_bt.pending && !glo_bt.error) ? "FORGOT - RE-PAIR ON PEER"
+                    : (glo_bt.ble_result == -2) ? "BUSY - RETRY"
+                    : (glo_bt.ble_result == -3) ? "RADIO ON DEVICE ONLY"
+                    : (glo_bt.ble_result != 0) ? "COMMAND UNAVAILABLE"
+                    : (glo_bt.error <= 5) ? bt_errors[glo_bt.error] : "";
+                if (err_lbl[0]) {
+                    draw_text_aa(18U, 174U, err_lbl, &font_jb_11, va_amber, va_bg);
+                }
+
+                draw_seq_k_strip("K1:BT",   glo_bt.on ? "ON" : "OFF", va_blue,
+                                 "K2:AUD",  glo_bt.audio_on ? "ON" : "OFF", va_blue,
+                                 "K3:ROLE", (glo_bt.midi_role == 2) ? "HOST" : ((glo_bt.midi_role == 1) ? "DEV" : "OFF"), va_blue,
+                                 "PRS:ACT", glo_bt.ble_action ? "FORGET" : "LIST", va_cyan);
+            } else {
+                draw_text_aa(16U, 50U, "BLE MIDI HOST", &font_jb_11, va_blue, va_bg);
+                draw_fill(16U, 66U, 208U, 1U, 0x18E3);
+                for (unsigned i = 0; i < 5U; i++) {
+                    unsigned ry = 70U + i * 20U;
+                    if (i < glo_bt.dev_count) {
+                        bool sel = (i == glo_bt.ble_device);
+                        draw_round_box(14U, ry, 212U, 18U, sel ? blend565(va_bg, va_blue, 0.25f) : va_bg,
+                                       sel ? va_blue : 0x18E3, true);
+                        draw_text_aa(20U, ry + 2U, glo_bt.dev_names[i][0] ? glo_bt.dev_names[i] : "MIDI DEVICE",
+                                     &font_jb_11, sel ? 0xFFFF : 0x9CF3, sel ? blend565(va_bg, va_blue, 0.25f) : va_bg);
+                    } else if (i == 0U) {
+                        const char *empty_m = (glo_bt.state == 3) ? "SCANNING..." : "NO DEVICES - SELECT SCAN";
+                        draw_text_aa(20U, ry + 2U, empty_m, &font_jb_11, 0x7BEF, va_bg);
+                    }
+                }
+                static const char *const h_acts[4] = {"CONNECT", "SCAN", "DISCONN", "BACK"};
+                draw_seq_k_strip("SEL:DEV", "", va_blue,
+                                 "PRS:ACT", h_acts[glo_bt.ble_action & 3U], va_cyan,
+                                 "SAVE",    "OK", va_green,
+                                 "HOME",    "EXIT", 0x9CF3);
+            }
+        } else {
+            /* 3. ABOUT TAB */
+            draw_round_box(8U, 48U, 224U, 180U, va_bg, va_amber, true);
+
+            const char *s_title = "EPIC SYNTH";
+            unsigned stw = aa_text_width(&font_sg_16, s_title);
+            draw_text_aa(8U + (224U - stw) / 2U, 72U, s_title, &font_sg_16, va_cyan, va_bg);
+
+            draw_fill(36U, 102U, 168U, 1U, 0x3186);
+
+            const char *v_str = "FIRMWARE " FM1_RELEASE_VERSION;
+            unsigned vw = aa_text_width(&font_sg_16, v_str);
+            draw_text_aa(8U + (224U - vw) / 2U, 120U, v_str, &font_sg_16, va_amber, va_bg);
+
+            const char *c_lbl = "CREATED BY";
+            unsigned clw = aa_text_width(&font_jb_11, c_lbl);
+            draw_text_aa(8U + (224U - clw) / 2U, 158U, c_lbl, &font_jb_11, 0x9CF3, va_bg);
+
+            const char *a_str = "BLAINE PERKINS";
+            unsigned aw = aa_text_width(&font_sg_16, a_str);
+            draw_text_aa(8U + (224U - aw) / 2U, 178U, a_str, &font_sg_16, 0xFFFF, va_bg);
+        }
+        return;
+    }
+}
+
+void bpsynth_ui_set_bt_state(const bpsynth_bt_ui_t *bt) {
+    if (bt) glo_bt = *bt;
+}
+
+void bpsynth_ui_render_glo(void (*fill_fn)(unsigned x, unsigned y, unsigned w, unsigned h, uint16_t col),
+                           void (*text_fn)(unsigned x, unsigned y, const char *s, unsigned scale, uint16_t fg, uint16_t bg),
+                           int subtab) {
+    enum bpsynth_page saved = current_page;
+    current_page = BPSYNTH_PAGE_GLO;
+    glo_tab = subtab;
+    bpsynth_ui_render(fill_fn, text_fn);
+    current_page = saved;
+}
+
+void bpsynth_ui_glo_encoder(unsigned encoder_idx, int delta) {
+    if (delta == 0) return;
+    switch (encoder_idx) {
+        case 2:
+            MidiRxCh_LCD = (uint8_t)clamp_val((int)MidiRxCh_LCD + delta, 0, 16);
+            global_settings_save();
+            ui_dirty = true;
+            break;
+        case 3:
+            MidiSync_LCD = (uint8_t)clamp_val((int)MidiSync_LCD + delta, 0, 1);
+            global_settings_save();
+            ui_dirty = true;
+            break;
+        case 4:
+            poly_glide_mode = (uint8_t)clamp_val((int)poly_glide_mode + delta, 0, 2);
+            global_settings_save();
+            ui_dirty = true;
+            break;
     }
 }

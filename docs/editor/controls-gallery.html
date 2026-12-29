@@ -1,0 +1,1981 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Aetherius Synth Pro - Hardware Controls & Glassmorphism Showcase</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600;700&family=Outfit:wght@300;400;500;600;700&family=Space+Grotesk:wght@500;700&display=swap" rel="stylesheet">
+    <style>
+        :root {
+            --bg-dark: #07080e;
+            --panel-bg: rgba(15, 17, 28, 0.65);
+            --panel-border: rgba(255, 255, 255, 0.09);
+            --panel-border-hover: rgba(0, 240, 255, 0.4);
+            --accent-cyan: #00f0ff;
+            --accent-purple: #a855f7;
+            --accent-amber: #f59e0b;
+            --accent-crimson: #ff3366;
+            --accent-green: #10b981;
+            --accent-lime: #ccf044;
+            --text-primary: #f8fafc;
+            --text-secondary: #94a3b8;
+            --text-muted: #64748b;
+            --font-heading: 'Space Grotesk', sans-serif;
+            --font-body: 'Outfit', sans-serif;
+            --font-mono: 'JetBrains Mono', monospace;
+            --glass-blur: 18px;
+            --glass-opacity: 0.65;
+        }
+
+        * {
+            box-sizing: border-box;
+            margin: 0;
+            padding: 0;
+            -webkit-font-smoothing: antialiased;
+        }
+
+        body {
+            background-color: var(--bg-dark);
+            color: var(--text-primary);
+            font-family: var(--font-body);
+            min-height: 100vh;
+            padding: 24px 32px 60px 32px;
+            position: relative;
+            overflow-x: hidden;
+            transition: background 0.4s ease;
+        }
+
+        /* Dynamic Background Wallpaper Layer */
+        #bg-wallpaper {
+            position: fixed;
+            inset: 0;
+            background-size: cover;
+            background-position: center;
+            background-repeat: no-repeat;
+            opacity: 1;
+            transition: background-image 0.5s ease, opacity 0.5s ease;
+            z-index: 0;
+            pointer-events: none;
+        }
+
+        /* Ambient glowing flares */
+        .ambient-glow {
+            position: fixed;
+            border-radius: 50%;
+            filter: blur(80px);
+            pointer-events: none;
+            z-index: 1;
+            opacity: 0.35;
+        }
+        .glow-1 { top: -10vw; left: 10vw; width: 40vw; height: 40vw; background: radial-gradient(circle, var(--accent-cyan) 0%, transparent 70%); }
+        .glow-2 { bottom: -10vw; right: 10vw; width: 45vw; height: 45vw; background: radial-gradient(circle, var(--accent-purple) 0%, transparent 70%); }
+
+        .content-container {
+            position: relative;
+            z-index: 10;
+            max-width: 1400px;
+            margin: 0 auto;
+        }
+
+        /* Top Banner & Wallpaper Controls */
+        header.gallery-header {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            flex-wrap: wrap;
+            gap: 20px;
+            padding: 20px 28px;
+            margin-bottom: 28px;
+            border-radius: 16px;
+            border: 1px solid var(--panel-border);
+            box-shadow: 0 10px 35px rgba(0,0,0,0.5);
+            background: rgba(15, 17, 28, var(--glass-opacity));
+            backdrop-filter: blur(var(--glass-blur));
+            -webkit-backdrop-filter: blur(var(--glass-blur));
+        }
+
+        .header-title-box h1 {
+            font-family: var(--font-heading);
+            font-size: 24px;
+            letter-spacing: 1.5px;
+            color: #fff;
+            display: flex;
+            align-items: center;
+            gap: 10px;
+        }
+        .header-title-box h1 span.badge {
+            font-size: 11px;
+            padding: 3px 8px;
+            border-radius: 6px;
+            background: rgba(0, 240, 255, 0.15);
+            border: 1px solid var(--accent-cyan);
+            color: var(--accent-cyan);
+            letter-spacing: 1px;
+            font-family: var(--font-mono);
+        }
+        .header-title-box p {
+            color: var(--text-secondary);
+            font-size: 13px;
+            margin-top: 4px;
+        }
+
+        .wallpaper-toolbar {
+            display: flex;
+            align-items: center;
+            gap: 16px;
+            flex-wrap: wrap;
+            background: rgba(0, 0, 0, 0.4);
+            padding: 8px 16px;
+            border-radius: 12px;
+            border: 1px solid rgba(255, 255, 255, 0.08);
+        }
+        .toolbar-group {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+        }
+        .toolbar-label {
+            font-size: 11px;
+            font-family: var(--font-mono);
+            color: var(--accent-cyan);
+            font-weight: 700;
+            text-transform: uppercase;
+        }
+        .bg-btn {
+            background: rgba(255, 255, 255, 0.06);
+            border: 1px solid rgba(255, 255, 255, 0.12);
+            color: var(--text-secondary);
+            font-family: var(--font-body);
+            font-size: 12px;
+            font-weight: 600;
+            padding: 6px 12px;
+            border-radius: 6px;
+            cursor: pointer;
+            transition: all 0.2s;
+        }
+        .bg-btn:hover, .bg-btn.active {
+            background: rgba(0, 240, 255, 0.2);
+            border-color: var(--accent-cyan);
+            color: #fff;
+            box-shadow: 0 0 10px rgba(0, 240, 255, 0.3);
+        }
+        .slider-wrap {
+            display: flex;
+            align-items: center;
+            gap: 6px;
+            font-size: 12px;
+            font-family: var(--font-mono);
+            color: var(--text-muted);
+        }
+        .slider-wrap input[type="range"] {
+            accent-color: var(--accent-cyan);
+            cursor: pointer;
+            width: 80px;
+        }
+
+        /* Showcase Sections */
+        .showcase-section {
+            margin-bottom: 34px;
+        }
+        .section-header {
+            display: flex;
+            align-items: center;
+            gap: 12px;
+            margin-bottom: 16px;
+        }
+        .section-header h2 {
+            font-family: var(--font-heading);
+            font-size: 18px;
+            letter-spacing: 1px;
+            color: #fff;
+            text-transform: uppercase;
+        }
+        .section-header .sub-tag {
+            font-size: 12px;
+            color: var(--text-muted);
+            font-family: var(--font-mono);
+        }
+
+        /* Glass Cards Grid */
+        .cards-grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+            gap: 20px;
+        }
+        .cards-grid.wheels-grid {
+            grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
+        }
+
+        .showcase-card {
+            background: rgba(15, 17, 28, var(--glass-opacity));
+            backdrop-filter: blur(var(--glass-blur));
+            -webkit-backdrop-filter: blur(var(--glass-blur));
+            border: 1px solid var(--panel-border);
+            border-radius: 16px;
+            padding: 22px;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            box-shadow: 0 8px 30px rgba(0, 0, 0, 0.45);
+            transition: transform 0.2s, border-color 0.2s, box-shadow 0.2s;
+            position: relative;
+            overflow: hidden;
+        }
+        .showcase-card:hover {
+            border-color: rgba(255, 255, 255, 0.22);
+            box-shadow: 0 12px 35px rgba(0, 0, 0, 0.65), 0 0 15px rgba(0, 240, 255, 0.15);
+            transform: translateY(-2px);
+        }
+
+        .card-header-bar {
+            width: 100%;
+            display: flex;
+            justify-content: space-between;
+            align-items: flex-start;
+            margin-bottom: 20px;
+            border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+            padding-bottom: 10px;
+        }
+        .card-title {
+            font-family: var(--font-heading);
+            font-size: 14px;
+            font-weight: 700;
+            letter-spacing: 0.6px;
+            color: #fff;
+        }
+        .card-tag {
+            font-size: 10px;
+            font-family: var(--font-mono);
+            padding: 2px 6px;
+            border-radius: 4px;
+            font-weight: 600;
+        }
+        .tag-current { background: rgba(0, 240, 255, 0.15); color: var(--accent-cyan); border: 1px solid rgba(0, 240, 255, 0.4); }
+        .tag-vintage { background: rgba(245, 158, 11, 0.15); color: var(--accent-amber); border: 1px solid rgba(245, 158, 11, 0.4); }
+        .tag-industrial { background: rgba(168, 85, 247, 0.15); color: var(--accent-purple); border: 1px solid rgba(168, 85, 247, 0.4); }
+        .tag-digital { background: rgba(255, 51, 102, 0.15); color: var(--accent-crimson); border: 1px solid rgba(255, 51, 102, 0.4); }
+        .tag-modern { background: rgba(16, 185, 129, 0.15); color: var(--accent-green); border: 1px solid rgba(16, 185, 129, 0.4); }
+
+        .control-stage {
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            min-height: 140px;
+            width: 100%;
+            user-select: none;
+        }
+        .card-desc {
+            font-size: 12px;
+            color: var(--text-secondary);
+            text-align: center;
+            line-height: 1.4;
+            margin-top: 14px;
+            min-height: 34px;
+        }
+
+        .val-pill {
+            font-family: var(--font-mono);
+            font-size: 12px;
+            font-weight: 700;
+            padding: 3px 10px;
+            border-radius: 6px;
+            background: rgba(0, 0, 0, 0.6);
+            border: 1px solid rgba(255, 255, 255, 0.1);
+            color: var(--text-primary);
+            margin-top: 10px;
+            min-width: 50px;
+            text-align: center;
+        }
+
+        /* ==========================================================================
+           1. KNOBS STYLES
+           ========================================================================== */
+        .generic-knob-wrap {
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            cursor: ns-resize;
+            user-select: none;
+        }
+
+        /* 1A. Current Glass Neon Arc */
+        .knob-current {
+            width: 62px;
+            height: 62px;
+            border-radius: 50%;
+            position: relative;
+            background: radial-gradient(circle, #1a2035 0%, #0d101d 100%);
+            border: 1px solid rgba(0, 240, 255, 0.35);
+            box-shadow: 0 4px 15px rgba(0, 0, 0, 0.7), inset 0 1px 2px rgba(255, 255, 255, 0.2);
+        }
+        .knob-current svg {
+            position: absolute;
+            inset: 0;
+            width: 100%;
+            height: 100%;
+            transform: rotate(-90deg);
+            pointer-events: none;
+        }
+        .knob-current .needle {
+            position: absolute;
+            width: 3px;
+            height: 16px;
+            background: #fff;
+            border-radius: 2px;
+            top: 7px;
+            left: 50%;
+            margin-left: -1.5px;
+            transform-origin: 50% 24px;
+            box-shadow: 0 0 8px #fff;
+            pointer-events: none;
+        }
+
+        /* 1B. Vintage Moog / Skirted Bakelite */
+        .knob-moog {
+            width: 66px;
+            height: 66px;
+            border-radius: 50%;
+            position: relative;
+            background: #111317;
+            box-shadow: 0 8px 20px rgba(0, 0, 0, 0.8), inset 0 0 0 2px #262930;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+        }
+        .knob-moog .fluted-skirt {
+            position: absolute;
+            inset: 0;
+            border-radius: 50%;
+            background: repeating-conic-gradient(from 0deg, #1b1e24 0deg 8deg, #0d0e12 8deg 16deg);
+            box-shadow: inset 0 0 6px rgba(0,0,0,0.9);
+        }
+        .knob-moog .center-cap {
+            position: relative;
+            z-index: 2;
+            width: 44px;
+            height: 44px;
+            border-radius: 50%;
+            background: radial-gradient(circle at 35% 35%, #94a3b8 0%, #334155 70%, #1e293b 100%);
+            border: 1px solid rgba(255,255,255,0.4);
+            box-shadow: 0 2px 6px rgba(0,0,0,0.6);
+        }
+        .knob-moog .needle {
+            position: absolute;
+            width: 3px;
+            height: 18px;
+            background: #ffaa00;
+            top: 4px;
+            left: 50%;
+            margin-left: -1.5px;
+            border-radius: 1px;
+            transform-origin: 50% 29px;
+            z-index: 3;
+            box-shadow: 0 0 5px rgba(255, 170, 0, 0.7);
+        }
+
+        /* 1C. Brushed Aluminum / Modern Industrial */
+        .knob-aluminum {
+            width: 64px;
+            height: 64px;
+            border-radius: 50%;
+            position: relative;
+            background: conic-gradient(from 180deg, #64748b, #94a3b8, #cbd5e1, #64748b, #334155, #94a3b8, #cbd5e1, #64748b);
+            border: 2px solid #475569;
+            box-shadow: 0 6px 18px rgba(0,0,0,0.7), inset 0 0 10px rgba(0,0,0,0.6);
+            display: flex;
+            align-items: center;
+            justify-content: center;
+        }
+        .knob-aluminum::before {
+            content: '';
+            position: absolute;
+            inset: -4px;
+            border-radius: 50%;
+            background: repeating-conic-gradient(from 0deg, #1e293b 0deg 4deg, #475569 4deg 8deg);
+            z-index: -1;
+            box-shadow: 0 0 10px rgba(0,0,0,0.8);
+        }
+        .knob-aluminum .needle {
+            position: absolute;
+            width: 3px;
+            height: 20px;
+            background: #000;
+            top: 5px;
+            left: 50%;
+            margin-left: -1.5px;
+            transform-origin: 50% 27px;
+            border-radius: 1px;
+        }
+
+        /* 1D. Nord-Style Discrete Multi-LED Dots */
+        .knob-nord-wrap {
+            position: relative;
+            width: 76px;
+            height: 76px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+        }
+        .knob-nord-body {
+            width: 44px;
+            height: 44px;
+            border-radius: 50%;
+            background: radial-gradient(circle, #252834 0%, #11131b 100%);
+            border: 1px solid rgba(255,255,255,0.15);
+            box-shadow: 0 4px 12px rgba(0,0,0,0.8);
+            position: relative;
+            z-index: 2;
+        }
+        .knob-nord-body .needle {
+            position: absolute;
+            width: 2px;
+            height: 14px;
+            background: #fff;
+            top: 4px;
+            left: 50%;
+            margin-left: -1px;
+            transform-origin: 50% 18px;
+        }
+        .led-dot-ring {
+            position: absolute;
+            inset: 0;
+            pointer-events: none;
+        }
+        .led-bead {
+            position: absolute;
+            width: 5px;
+            height: 5px;
+            border-radius: 50%;
+            background: rgba(255, 50, 50, 0.15);
+            border: 1px solid rgba(255, 50, 50, 0.25);
+            transform: translate(-50%, -50%);
+            transition: all 0.1s;
+        }
+        .led-bead.active {
+            background: #ff3344;
+            box-shadow: 0 0 8px #ff3344, 0 0 14px rgba(255, 51, 68, 0.7);
+            border-color: #ff8899;
+        }
+
+        /* 1E. Minimalist Center-Readout Donut */
+        .knob-donut {
+            width: 62px;
+            height: 62px;
+            border-radius: 50%;
+            position: relative;
+            background: #0d101a;
+            border: 2px solid rgba(16, 185, 129, 0.2);
+            box-shadow: 0 4px 15px rgba(0,0,0,0.6);
+            display: flex;
+            align-items: center;
+            justify-content: center;
+        }
+        .knob-donut svg {
+            position: absolute;
+            inset: 0;
+            width: 100%;
+            height: 100%;
+            transform: rotate(-90deg);
+        }
+        .knob-donut .center-val-display {
+            font-family: var(--font-mono);
+            font-size: 13px;
+            font-weight: 700;
+            color: var(--accent-green);
+            text-shadow: 0 0 8px rgba(16, 185, 129, 0.5);
+            z-index: 2;
+        }
+
+        /* 1F. Cyberpunk Floating Halo */
+        .knob-tron {
+            width: 64px;
+            height: 64px;
+            border-radius: 50%;
+            position: relative;
+            background: radial-gradient(circle, rgba(168, 85, 247, 0.15) 0%, rgba(7, 8, 14, 0.95) 75%);
+            border: 1px solid rgba(168, 85, 247, 0.4);
+            box-shadow: 0 0 20px rgba(168, 85, 247, 0.25), inset 0 0 15px rgba(168, 85, 247, 0.2);
+            display: flex;
+            align-items: center;
+            justify-content: center;
+        }
+        .knob-tron .needle {
+            position: absolute;
+            width: 4px;
+            height: 16px;
+            background: var(--accent-purple);
+            top: 5px;
+            left: 50%;
+            margin-left: -2px;
+            border-radius: 2px;
+            transform-origin: 50% 27px;
+            box-shadow: 0 0 10px var(--accent-purple), 0 0 18px var(--accent-purple);
+        }
+        .knob-tron::after {
+            content: '';
+            width: 12px;
+            height: 12px;
+            border-radius: 50%;
+            background: #fff;
+            box-shadow: 0 0 12px #fff, 0 0 20px var(--accent-purple);
+        }
+
+        /* ==========================================================================
+           2. SWITCHES STYLES
+           ========================================================================== */
+        .switch-demo-box {
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            gap: 12px;
+            cursor: pointer;
+        }
+
+        /* 2A. Current Glass Pill Slider */
+        .toggle-current {
+            width: 52px;
+            height: 28px;
+            background: rgba(0, 0, 0, 0.5);
+            border-radius: 14px;
+            border: 1px solid rgba(255, 255, 255, 0.12);
+            position: relative;
+            transition: all 0.25s cubic-bezier(0.16, 1, 0.3, 1);
+        }
+        .toggle-current .slider-thumb {
+            width: 22px;
+            height: 22px;
+            border-radius: 50%;
+            background: #fff;
+            position: absolute;
+            top: 2px;
+            left: 3px;
+            transition: transform 0.25s cubic-bezier(0.16, 1, 0.3, 1), background 0.25s, box-shadow 0.25s;
+            box-shadow: 0 2px 6px rgba(0,0,0,0.5);
+        }
+        .toggle-current.active {
+            background: rgba(0, 240, 255, 0.25);
+            border-color: var(--accent-cyan);
+            box-shadow: 0 0 12px rgba(0, 240, 255, 0.3);
+        }
+        .toggle-current.active .slider-thumb {
+            transform: translateX(24px);
+            background: var(--accent-cyan);
+            box-shadow: 0 0 10px var(--accent-cyan);
+        }
+
+        /* 2B. Vintage Metal Bat Toggle (3D lever flip) */
+        .metal-bat-toggle {
+            width: 48px;
+            height: 64px;
+            position: relative;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+        }
+        .metal-bat-plate {
+            position: absolute;
+            inset: 4px;
+            background: radial-gradient(circle, #333a4a 0%, #151820 100%);
+            border: 2px solid #5a6477;
+            border-radius: 8px;
+            box-shadow: inset 0 1px 3px rgba(255,255,255,0.3), 0 4px 10px rgba(0,0,0,0.8);
+        }
+        .metal-bat-nut {
+            position: absolute;
+            width: 24px;
+            height: 24px;
+            border-radius: 50%;
+            background: repeating-conic-gradient(from 0deg, #64748b 0deg 30deg, #334155 30deg 60deg);
+            border: 1px solid #94a3b8;
+            box-shadow: 0 2px 6px rgba(0,0,0,0.6);
+            z-index: 1;
+        }
+        .metal-bat-lever {
+            position: relative;
+            z-index: 2;
+            width: 10px;
+            height: 38px;
+            background: linear-gradient(90deg, #94a3b8 0%, #f8fafc 40%, #64748b 80%, #334155 100%);
+            border-radius: 5px;
+            box-shadow: 0 4px 8px rgba(0,0,0,0.7);
+            transform-origin: 50% 85%;
+            transition: transform 0.15s cubic-bezier(0.34, 1.56, 0.64, 1);
+            transform: rotate(-25deg);
+        }
+        .metal-bat-toggle.active .metal-bat-lever {
+            transform: rotate(25deg);
+        }
+
+        /* 2C. Retro Juno Rocker Switch */
+        .juno-rocker {
+            width: 40px;
+            height: 58px;
+            background: #090a0f;
+            border-radius: 6px;
+            border: 2px solid #202430;
+            box-shadow: 0 4px 12px rgba(0,0,0,0.8);
+            position: relative;
+            overflow: hidden;
+            display: flex;
+            flex-direction: column;
+        }
+        .rocker-half {
+            flex: 1;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            font-size: 9px;
+            font-family: var(--font-mono);
+            font-weight: 700;
+            color: #64748b;
+            transition: all 0.15s ease;
+        }
+        .rocker-half.top {
+            background: linear-gradient(180deg, #ff4400 0%, #992200 100%);
+            border-bottom: 2px solid #000;
+            box-shadow: inset 0 -3px 5px rgba(0,0,0,0.6);
+            opacity: 0.4;
+        }
+        .rocker-half.bottom {
+            background: #1e2230;
+            box-shadow: inset 0 3px 5px rgba(255,255,255,0.1);
+            opacity: 0.9;
+        }
+        .juno-rocker.active .rocker-half.top {
+            opacity: 1;
+            box-shadow: inset 0 3px 6px rgba(255,255,255,0.3), 0 0 10px rgba(255, 68, 0, 0.5);
+            color: #fff;
+        }
+        .juno-rocker.active .rocker-half.bottom {
+            opacity: 0.35;
+            box-shadow: inset 0 3px 6px rgba(0,0,0,0.8);
+        }
+
+        /* 2D. Tactile Backlit Square Push-Button (Elektron / MPC) */
+        .elektron-btn {
+            width: 52px;
+            height: 52px;
+            border-radius: 8px;
+            background: #181b24;
+            border: 2px solid #2c3244;
+            box-shadow: 0 4px 10px rgba(0,0,0,0.6), inset 0 1px 2px rgba(255,255,255,0.15);
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            gap: 6px;
+            transition: all 0.1s ease;
+        }
+        .elektron-btn:active, .elektron-btn.active {
+            transform: translateY(2px);
+            box-shadow: 0 1px 4px rgba(0,0,0,0.8), inset 0 2px 4px rgba(0,0,0,0.5);
+            border-color: var(--accent-amber);
+        }
+        .elektron-led {
+            width: 8px;
+            height: 8px;
+            border-radius: 50%;
+            background: #332010;
+            border: 1px solid #553315;
+            transition: all 0.15s;
+        }
+        .elektron-btn.active .elektron-led {
+            background: var(--accent-amber);
+            border-color: #fff;
+            box-shadow: 0 0 10px var(--accent-amber), 0 0 16px var(--accent-amber);
+        }
+        .elektron-btn span {
+            font-family: var(--font-heading);
+            font-size: 10px;
+            font-weight: 700;
+            color: var(--text-secondary);
+        }
+        .elektron-btn.active span {
+            color: #fff;
+        }
+
+        /* 2E. Heavy-Duty Horizontal Metal Slide Switch */
+        .slide-switch-metal {
+            width: 60px;
+            height: 30px;
+            background: #11141c;
+            border-radius: 6px;
+            border: 2px solid #333d4e;
+            box-shadow: inset 0 2px 6px rgba(0,0,0,0.9), 0 3px 8px rgba(0,0,0,0.5);
+            position: relative;
+            padding: 2px;
+        }
+        .slide-knob {
+            width: 24px;
+            height: 22px;
+            background: repeating-linear-gradient(90deg, #94a3b8 0px 2px, #334155 2px 4px);
+            border-radius: 4px;
+            border: 1px solid #cbd5e1;
+            box-shadow: 0 2px 6px rgba(0,0,0,0.7);
+            position: absolute;
+            top: 2px;
+            left: 3px;
+            transition: transform 0.15s ease;
+        }
+        .slide-switch-metal.active .slide-knob {
+            transform: translateX(27px);
+        }
+
+        /* ==========================================================================
+           3. PITCH & MOD WHEELS STYLES
+           ========================================================================== */
+        .wheel-demo-wrap {
+            display: flex;
+            gap: 20px;
+            align-items: center;
+            justify-content: center;
+            width: 100%;
+        }
+        .wheel-col {
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            gap: 8px;
+        }
+        .wheel-col-title {
+            font-size: 11px;
+            font-family: var(--font-mono);
+            font-weight: 700;
+            color: var(--text-muted);
+            letter-spacing: 0.5px;
+        }
+
+        /* 3A. Current Flat Slider */
+        .wheel-track-current {
+            width: 38px;
+            height: 140px;
+            background: radial-gradient(circle, #10121c 0%, #06080e 100%);
+            border: 1px solid rgba(255, 255, 255, 0.1);
+            border-radius: 8px;
+            position: relative;
+            overflow: hidden;
+            cursor: ns-resize;
+            box-shadow: inset 0 2px 8px rgba(0,0,0,0.9);
+        }
+        .wheel-handle-current {
+            width: 100%;
+            height: 38px;
+            background: radial-gradient(circle, #222638 0%, #0e1019 100%);
+            border: 1px solid rgba(255,255,255,0.18);
+            border-radius: 4px;
+            position: absolute;
+            top: 50%;
+            transform: translateY(-50%);
+            box-shadow: inset 0 1px 2px rgba(255,255,255,0.2), 0 3px 8px rgba(0,0,0,0.7);
+        }
+        .wheel-handle-current::after {
+            content: '';
+            position: absolute;
+            top: 50%;
+            left: 5px;
+            right: 5px;
+            height: 3px;
+            background: var(--accent-cyan);
+            border-radius: 1px;
+            box-shadow: 0 0 6px var(--accent-cyan);
+            transform: translateY(-50%);
+        }
+
+        /* 3B. 3D Ribbed / Knurled Cylindrical Rubber Wheel (Moog / Sequential) */
+        .wheel-track-cylindrical {
+            width: 44px;
+            height: 140px;
+            background: #090b10;
+            border: 2px solid #202636;
+            border-radius: 8px;
+            position: relative;
+            overflow: hidden;
+            cursor: ns-resize;
+            box-shadow: inset 0 4px 15px rgba(0,0,0,0.95);
+            user-select: none;
+            touch-action: none;
+        }
+        .wheel-roller {
+            width: 100%;
+            height: 100%;
+            position: absolute;
+            top: 0;
+            left: 0;
+            background: repeating-linear-gradient(
+                180deg,
+                #55607a 0px,
+                #55607a 1px,
+                #3a4358 1px,
+                #3a4358 4px,
+                #242a38 4px,
+                #242a38 12px,
+                #161b26 12px,
+                #161b26 14px,
+                #07090e 14px,
+                #07090e 16px
+            );
+            transition: none;
+        }
+        .wheel-roller-needle {
+            position: absolute;
+            left: 4px;
+            right: 4px;
+            height: 6px;
+            margin-top: -3px;
+            background: linear-gradient(180deg, #fffbeb 0%, #fbbf24 35%, #f59e0b 70%, #d97706 100%);
+            border-radius: 3px;
+            border: 1px solid rgba(0, 0, 0, 0.7);
+            box-shadow: 
+                0 0 14px rgba(245, 158, 11, 0.95),
+                0 0 4px #ffffff,
+                inset 0 1px 1px rgba(255, 255, 255, 0.85),
+                inset 0 -1px 2px rgba(0, 0, 0, 0.5);
+            z-index: 5;
+            pointer-events: none;
+            transition: none;
+        }
+        .wheel-recess-shadow {
+            position: absolute;
+            inset: 0;
+            pointer-events: none;
+            z-index: 2;
+            border-radius: 6px;
+            background: linear-gradient(
+                180deg,
+                rgba(0, 0, 0, 0.5) 0%,
+                rgba(0, 0, 0, 0.12) 20%,
+                rgba(255, 255, 255, 0.05) 48%,
+                rgba(255, 255, 255, 0.05) 52%,
+                rgba(0, 0, 0, 0.12) 80%,
+                rgba(0, 0, 0, 0.5) 100%
+            );
+            box-shadow: 
+                inset 0 22px 16px -4px rgba(0, 0, 0, 0.85),
+                inset 0 -22px 16px -4px rgba(0, 0, 0, 0.85),
+                inset 3px 0 6px rgba(0, 0, 0, 0.55),
+                inset -3px 0 6px rgba(0, 0, 0, 0.55);
+        }
+
+        /* 3C. Edge-Lit Frosted Acrylic Wheel (Nord / Korg) */
+        .wheel-track-acrylic {
+            width: 42px;
+            height: 140px;
+            background: #06070a;
+            border: 1px solid rgba(0, 240, 255, 0.25);
+            border-radius: 8px;
+            position: relative;
+            overflow: hidden;
+            cursor: ns-resize;
+            box-shadow: inset 0 2px 10px rgba(0,0,0,0.9), 0 0 10px rgba(0, 240, 255, 0.1);
+        }
+        .wheel-acrylic-body {
+            position: absolute;
+            inset: 0;
+            background: linear-gradient(180deg, rgba(0, 240, 255, 0.1) 0%, rgba(0, 240, 255, 0.4) 50%, rgba(0, 240, 255, 0.1) 100%);
+            backdrop-filter: blur(8px);
+            border-radius: 6px;
+            box-shadow: inset 0 0 15px rgba(0, 240, 255, 0.5);
+            transition: box-shadow 0.1s, background 0.1s;
+        }
+        .wheel-acrylic-handle {
+            width: 100%;
+            height: 36px;
+            background: rgba(255, 255, 255, 0.85);
+            border-radius: 4px;
+            position: absolute;
+            top: 50%;
+            transform: translateY(-50%);
+            box-shadow: 0 0 15px #fff, 0 0 25px var(--accent-cyan);
+            border: 1px solid #fff;
+        }
+
+        /* 3D. Roland-Style Combo Bender Paddle */
+        .bender-stage {
+            width: 130px;
+            height: 130px;
+            background: #0b0d14;
+            border: 2px solid #202636;
+            border-radius: 12px;
+            position: relative;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            box-shadow: inset 0 4px 15px rgba(0,0,0,0.9);
+            cursor: crosshair;
+        }
+        .bender-pivot {
+            width: 24px;
+            height: 24px;
+            border-radius: 50%;
+            background: #1a1e2a;
+            border: 2px solid #475569;
+            box-shadow: 0 3px 8px rgba(0,0,0,0.8);
+        }
+        .bender-paddle {
+            position: absolute;
+            width: 38px;
+            height: 48px;
+            background: linear-gradient(180deg, #475569 0%, #1e293b 100%);
+            border-radius: 6px;
+            border: 1px solid rgba(255,255,255,0.25);
+            box-shadow: 0 6px 14px rgba(0,0,0,0.8);
+            transform-origin: 50% 100%;
+            transition: transform 0.05s ease;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+        }
+        .bender-paddle::after {
+            content: '';
+            width: 18px;
+            height: 3px;
+            background: #ff3366;
+            border-radius: 1px;
+            box-shadow: 0 0 6px #ff3366;
+        }
+
+        /* 3E. 2D Vector Touchpad (Kaoss Pad / Wavestate) */
+        .xy-pad-stage {
+            width: 140px;
+            height: 130px;
+            background: rgba(6, 8, 14, 0.85);
+            border: 1px solid var(--accent-cyan);
+            border-radius: 10px;
+            position: relative;
+            cursor: crosshair;
+            overflow: hidden;
+            box-shadow: 0 0 15px rgba(0, 240, 255, 0.2), inset 0 0 20px rgba(0, 0, 0, 0.9);
+        }
+        .xy-grid {
+            position: absolute;
+            inset: 0;
+            background-size: 20px 20px;
+            background-image: 
+                linear-gradient(to right, rgba(0, 240, 255, 0.08) 1px, transparent 1px),
+                linear-gradient(to bottom, rgba(0, 240, 255, 0.08) 1px, transparent 1px);
+        }
+        .xy-puck {
+            width: 14px;
+            height: 14px;
+            border-radius: 50%;
+            background: #fff;
+            border: 2px solid var(--accent-cyan);
+            box-shadow: 0 0 12px var(--accent-cyan), 0 0 20px var(--accent-cyan);
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            pointer-events: none;
+        }
+        .xy-crosshairs {
+            position: absolute;
+            inset: 0;
+            pointer-events: none;
+        }
+        .xy-crosshairs::before {
+            content: '';
+            position: absolute;
+            top: 0; bottom: 0; left: 50%; width: 1px;
+            background: rgba(0, 240, 255, 0.2);
+        }
+        .xy-crosshairs::after {
+            content: '';
+            position: absolute;
+            left: 0; right: 0; top: 50%; height: 1px;
+            background: rgba(0, 240, 255, 0.2);
+        }
+
+        /* 3F. Capacitive Touch Ribbon with Discrete LED Ladder */
+        .ribbon-stage {
+            display: flex;
+            gap: 8px;
+            align-items: center;
+        }
+        .ribbon-track {
+            width: 28px;
+            height: 130px;
+            background: #0d101a;
+            border: 1px solid rgba(255,255,255,0.12);
+            border-radius: 6px;
+            cursor: pointer;
+            position: relative;
+            overflow: hidden;
+            box-shadow: inset 0 2px 8px rgba(0,0,0,0.8);
+        }
+        .ribbon-thumb {
+            position: absolute;
+            left: 2px;
+            right: 2px;
+            height: 12px;
+            background: #fff;
+            border-radius: 3px;
+            box-shadow: 0 0 10px #fff;
+            top: 50%;
+            transform: translateY(-50%);
+        }
+        .led-ladder {
+            display: flex;
+            flex-direction: column-reverse;
+            gap: 3px;
+            height: 130px;
+            justify-content: space-between;
+        }
+        .ladder-segment {
+            width: 10px;
+            height: 5px;
+            background: rgba(16, 185, 129, 0.15);
+            border-radius: 1px;
+            transition: all 0.05s;
+        }
+        .ladder-segment.active {
+            background: var(--accent-green);
+            box-shadow: 0 0 8px var(--accent-green);
+        }
+        .ladder-segment.peak.active {
+            background: #ff3344;
+            box-shadow: 0 0 8px #ff3344;
+        }
+
+        /* Info Toast */
+        .interactive-tip {
+            margin-top: 24px;
+            padding: 14px 20px;
+            background: rgba(0, 240, 255, 0.08);
+            border: 1px solid rgba(0, 240, 255, 0.25);
+            border-radius: 12px;
+            font-size: 13px;
+            color: var(--text-secondary);
+            display: flex;
+            align-items: center;
+            gap: 12px;
+        }
+        .interactive-tip strong {
+            color: var(--accent-cyan);
+        }
+
+        .back-link {
+            display: inline-flex;
+            align-items: center;
+            gap: 8px;
+            color: var(--accent-cyan);
+            text-decoration: none;
+            font-family: var(--font-mono);
+            font-size: 13px;
+            font-weight: 600;
+            margin-bottom: 20px;
+            padding: 8px 14px;
+            border-radius: 8px;
+            background: rgba(0, 240, 255, 0.1);
+            border: 1px solid rgba(0, 240, 255, 0.25);
+            transition: all 0.2s;
+        }
+        .back-link:hover {
+            background: rgba(0, 240, 255, 0.2);
+            box-shadow: 0 0 12px rgba(0, 240, 255, 0.3);
+            transform: translateX(-3px);
+        }
+    </style>
+</head>
+<body>
+
+    <!-- Dynamic Wallpaper Background (visible behind all glass panels) -->
+    <div id="bg-wallpaper"></div>
+    <div class="ambient-glow glow-1"></div>
+    <div class="ambient-glow glow-2"></div>
+
+    <div class="content-container">
+        
+        <a href="index.html" class="back-link">← Return to Aetherius Synth Pro Web Controller</a>
+
+        <!-- Header Bar with Live Wallpaper and Glass Adjusters -->
+        <header class="gallery-header">
+            <div class="header-title-box">
+                <h1>Hardware Controls & Glassmorphism Showcase <span class="badge">LIVE INTERACTIVE DEMO</span></h1>
+                <p>Click, drag and test alternate hardware styles for Knobs, Switches, and Pitch/Mod Wheels while testing see-through glass transparency.</p>
+            </div>
+
+            <div class="wallpaper-toolbar">
+                <div class="toolbar-group">
+                    <span class="toolbar-label">Wallpaper:</span>
+                    <button class="bg-btn active" data-bg="nebula">Deep Space</button>
+                    <button class="bg-btn" data-bg="circuit">Cyber Circuit</button>
+                    <button class="bg-btn" data-bg="wood">Studio Wood</button>
+                    <button class="bg-btn" data-bg="dark">Clean Slate</button>
+                </div>
+
+                <div class="toolbar-group">
+                    <span class="toolbar-label">Glass Tint:</span>
+                    <div class="slider-wrap">
+                        <input type="range" id="opacity-slider" min="20" max="95" value="65">
+                        <span id="opacity-val">65%</span>
+                    </div>
+                </div>
+
+                <div class="toolbar-group">
+                    <span class="toolbar-label">Frosting Blur:</span>
+                    <div class="slider-wrap">
+                        <input type="range" id="blur-slider" min="0" max="35" value="18">
+                        <span id="blur-val">18px</span>
+                    </div>
+                </div>
+            </div>
+        </header>
+
+        <!-- SECTION 1: KNOBS -->
+        <section class="showcase-section">
+            <div class="section-header">
+                <h2>1. Rotary Knob Selections</h2>
+                <span class="sub-tag">[ Drag vertically up/down to test rotation & feel ]</span>
+            </div>
+
+            <div class="cards-grid">
+                <!-- 1A: Current Glass Neon Arc -->
+                <div class="showcase-card">
+                    <div class="card-header-bar">
+                        <span class="card-title">Glass Neon Arc</span>
+                        <span class="card-tag tag-current">CURRENT IN USE</span>
+                    </div>
+                    <div class="control-stage">
+                        <div class="generic-knob-wrap" data-knob="current" data-val="64" data-min="0" data-max="127">
+                            <div class="knob-current">
+                                <svg viewBox="0 0 62 62">
+                                    <circle cx="31" cy="31" r="26" fill="none" stroke="rgba(255,255,255,0.08)" stroke-width="4"></circle>
+                                    <circle class="arc-val" cx="31" cy="31" r="26" fill="none" stroke="var(--accent-cyan)" stroke-width="4" stroke-dasharray="163.36" stroke-dashoffset="81.68"></circle>
+                                </svg>
+                                <div class="needle"></div>
+                            </div>
+                            <span class="val-pill">64</span>
+                        </div>
+                    </div>
+                    <p class="card-desc">Modern glassmorphism look with glowing SVG light track and razor white pointer needle.</p>
+                </div>
+
+                <!-- 1B: Vintage Moog / Skirted Bakelite -->
+                <div class="showcase-card">
+                    <div class="card-header-bar">
+                        <span class="card-title">Vintage Moog Skirted</span>
+                        <span class="card-tag tag-vintage">ANALOG CLASSIC</span>
+                    </div>
+                    <div class="control-stage">
+                        <div class="generic-knob-wrap" data-knob="moog" data-val="64" data-min="0" data-max="127">
+                            <div class="knob-moog">
+                                <div class="fluted-skirt"></div>
+                                <div class="center-cap"></div>
+                                <div class="needle"></div>
+                            </div>
+                            <span class="val-pill" style="color: var(--accent-amber);">64</span>
+                        </div>
+                    </div>
+                    <p class="card-desc">Classic fluted Bakelite ribbed skirt with brushed aluminum center disc and amber needle notch.</p>
+                </div>
+
+                <!-- 1C: Brushed Aluminum Industrial -->
+                <div class="showcase-card">
+                    <div class="card-header-bar">
+                        <span class="card-title">Brushed Aluminum</span>
+                        <span class="card-tag tag-industrial">ELEKTRON STYLE</span>
+                    </div>
+                    <div class="control-stage">
+                        <div class="generic-knob-wrap" data-knob="aluminum" data-val="64" data-min="0" data-max="127">
+                            <div class="knob-aluminum">
+                                <div class="needle"></div>
+                            </div>
+                            <span class="val-pill" style="color: #cbd5e1;">64</span>
+                        </div>
+                    </div>
+                    <p class="card-desc">Machined conical brushed metal with knurled diamond perimeter ring. High-end modern hardware feel.</p>
+                </div>
+
+                <!-- 1D: Nord Discrete LED Beads -->
+                <div class="showcase-card">
+                    <div class="card-header-bar">
+                        <span class="card-title">Nord Multi-LED Beads</span>
+                        <span class="card-tag tag-digital">DIGITAL ENCODER</span>
+                    </div>
+                    <div class="control-stage">
+                        <div class="generic-knob-wrap" data-knob="nord" data-val="64" data-min="0" data-max="127">
+                            <div class="knob-nord-wrap" id="nord-wrap-1">
+                                <div class="led-dot-ring"></div>
+                                <div class="knob-nord-body">
+                                    <div class="needle"></div>
+                                </div>
+                            </div>
+                            <span class="val-pill" style="color: #ff3344;">64</span>
+                        </div>
+                    </div>
+                    <p class="card-desc">17 discrete perimeter LED beads that ignite individually as the encoder turns. Iconic Nord / Virus look.</p>
+                </div>
+
+                <!-- 1E: Minimalist Center-Readout Donut -->
+                <div class="showcase-card">
+                    <div class="card-header-bar">
+                        <span class="card-title">Center-Readout Donut</span>
+                        <span class="card-tag tag-modern">CLEAN DIGITAL</span>
+                    </div>
+                    <div class="control-stage">
+                        <div class="generic-knob-wrap" data-knob="donut" data-val="64" data-min="0" data-max="127">
+                            <div class="knob-donut">
+                                <svg viewBox="0 0 62 62">
+                                    <circle cx="31" cy="31" r="27" fill="none" stroke="rgba(255,255,255,0.06)" stroke-width="4"></circle>
+                                    <circle class="arc-val" cx="31" cy="31" r="27" fill="none" stroke="var(--accent-green)" stroke-width="4" stroke-dasharray="169.6" stroke-dashoffset="84.8"></circle>
+                                </svg>
+                                <span class="center-val-display">64</span>
+                            </div>
+                            <span class="val-pill" style="color: var(--accent-green);">64</span>
+                        </div>
+                    </div>
+                    <p class="card-desc">Numeric readout embedded directly inside the dark center lens for compact, space-saving high readability.</p>
+                </div>
+
+                <!-- 1F: Cyberpunk Floating Halo -->
+                <div class="showcase-card">
+                    <div class="card-header-bar">
+                        <span class="card-title">Cyberpunk Tron Halo</span>
+                        <span class="card-tag tag-industrial">NEON GLOW</span>
+                    </div>
+                    <div class="control-stage">
+                        <div class="generic-knob-wrap" data-knob="tron" data-val="64" data-min="0" data-max="127">
+                            <div class="knob-tron">
+                                <div class="needle"></div>
+                            </div>
+                            <span class="val-pill" style="color: var(--accent-purple);">64</span>
+                        </div>
+                    </div>
+                    <p class="card-desc">High-intensity ultraviolet neon backlight with floating glass nucleus and radioactive indicator needle.</p>
+                </div>
+            </div>
+        </section>
+
+        <!-- SECTION 2: SWITCHES -->
+        <section class="showcase-section">
+            <div class="section-header">
+                <h2>2. Switch & Toggle Selections</h2>
+                <span class="sub-tag">[ Click each switch to toggle state and feel tactile response ]</span>
+            </div>
+
+            <div class="cards-grid">
+                <!-- 2A: Current Glass Pill Slider -->
+                <div class="showcase-card">
+                    <div class="card-header-bar">
+                        <span class="card-title">Glass Pill Slider</span>
+                        <span class="card-tag tag-current">CURRENT IN USE</span>
+                    </div>
+                    <div class="control-stage">
+                        <div class="switch-demo-box" data-type="current">
+                            <div class="toggle-current active">
+                                <div class="slider-thumb"></div>
+                            </div>
+                            <span class="val-pill" style="color: var(--accent-cyan);">ON</span>
+                        </div>
+                    </div>
+                    <p class="card-desc">Smooth horizontal rounded capsule track with glowing cyan thumb slider and neon perimeter aura.</p>
+                </div>
+
+                <!-- 2B: Vintage Metal Bat Lever -->
+                <div class="showcase-card">
+                    <div class="card-header-bar">
+                        <span class="card-title">Vintage Metal Bat Lever</span>
+                        <span class="card-tag tag-vintage">MINIMOOG / ARP</span>
+                    </div>
+                    <div class="control-stage">
+                        <div class="switch-demo-box" data-type="metal-bat">
+                            <div class="metal-bat-toggle active">
+                                <div class="metal-bat-plate"></div>
+                                <div class="metal-bat-nut"></div>
+                                <div class="metal-bat-lever"></div>
+                            </div>
+                            <span class="val-pill" style="color: #cbd5e1;">UP (ON)</span>
+                        </div>
+                    </div>
+                    <p class="card-desc">Realistic 3D chrome toggle lever that flips between 25° angles with metallic drop shadows.</p>
+                </div>
+
+                <!-- 2C: Retro Juno Rocker Switch -->
+                <div class="showcase-card">
+                    <div class="card-header-bar">
+                        <span class="card-title">Juno-106 Rocker</span>
+                        <span class="card-tag tag-digital">ROLAND JUNO</span>
+                    </div>
+                    <div class="control-stage">
+                        <div class="switch-demo-box" data-type="juno-rocker">
+                            <div class="juno-rocker active">
+                                <div class="rocker-half top">ON</div>
+                                <div class="rocker-half bottom">OFF</div>
+                            </div>
+                            <span class="val-pill" style="color: #ff5500;">ENGAGED</span>
+                        </div>
+                    </div>
+                    <p class="card-desc">Dual-tone beveled rocker that physically depresses in and out of the panel with classic orange illumination.</p>
+                </div>
+
+                <!-- 2D: Tactile Backlit Square Push-Button -->
+                <div class="showcase-card">
+                    <div class="card-header-bar">
+                        <span class="card-title">Elektron Tactile Pad</span>
+                        <span class="card-tag tag-industrial">MPC / PROPHET</span>
+                    </div>
+                    <div class="control-stage">
+                        <div class="switch-demo-box" data-type="elektron">
+                            <div class="elektron-btn active">
+                                <div class="elektron-led"></div>
+                                <span>SYNC</span>
+                            </div>
+                            <span class="val-pill" style="color: var(--accent-amber);">LATCHED</span>
+                        </div>
+                    </div>
+                    <p class="card-desc">Square silicone soft-touch pad with tactile press depth and a bright corner status LED.</p>
+                </div>
+
+                <!-- 2E: Heavy-Duty Horizontal Metal Slide Switch -->
+                <div class="showcase-card">
+                    <div class="card-header-bar">
+                        <span class="card-title">Machined Slide Switch</span>
+                        <span class="card-tag tag-modern">EURORACK</span>
+                    </div>
+                    <div class="control-stage">
+                        <div class="switch-demo-box" data-type="slide-metal">
+                            <div class="slide-switch-metal active">
+                                <div class="slide-knob"></div>
+                            </div>
+                            <span class="val-pill" style="color: #cbd5e1;">POS 2</span>
+                        </div>
+                    </div>
+                    <p class="card-desc">Industrial notched slide cap sliding along a metal bezel track with distinct click detents.</p>
+                </div>
+            </div>
+        </section>
+
+        <!-- SECTION 3: PITCH & MOD WHEELS -->
+        <section class="showcase-section">
+            <div class="section-header">
+                <h2>3. Pitch & Mod Wheel Selections</h2>
+                <span class="sub-tag">[ Drag controls up/down/across to test spring action and response ]</span>
+            </div>
+
+            <div class="cards-grid wheels-grid">
+                <!-- 3A: Current Flat Slider -->
+                <div class="showcase-card">
+                    <div class="card-header-bar">
+                        <span class="card-title">Flat Neon Slider Track</span>
+                        <span class="card-tag tag-current">CURRENT IN USE</span>
+                    </div>
+                    <div class="control-stage">
+                        <div class="wheel-demo-wrap">
+                            <div class="wheel-col">
+                                <span class="wheel-col-title">PITCH</span>
+                                <div class="wheel-track-current" id="wheel-curr-pitch">
+                                    <div class="wheel-handle-current" style="top: 50%;"></div>
+                                </div>
+                                <span class="val-pill val-p">0</span>
+                            </div>
+                            <div class="wheel-col">
+                                <span class="wheel-col-title">MOD</span>
+                                <div class="wheel-track-current" id="wheel-curr-mod">
+                                    <div class="wheel-handle-current" style="top: 100%; transform: translateY(-100%);"></div>
+                                </div>
+                                <span class="val-pill val-m">0</span>
+                            </div>
+                        </div>
+                    </div>
+                    <p class="card-desc">Sleek dark vertical track with a sliding block and glowing horizontal cyan center indicator line.</p>
+                </div>
+
+                <!-- 3B: 3D Ribbed / Knurled Cylindrical Rubber Wheel -->
+                <div class="showcase-card">
+                    <div class="card-header-bar">
+                        <span class="card-title">3D Knurled Rubber Wheel</span>
+                        <span class="card-tag tag-vintage">MOOG / SEQUENTIAL</span>
+                    </div>
+                    <div class="control-stage">
+                        <div class="wheel-demo-wrap">
+                            <div class="wheel-col">
+                                <span class="wheel-col-title">PITCH (SPRING)</span>
+                                <div class="wheel-track-cylindrical" id="wheel-cyl-pitch">
+                                    <div class="wheel-roller"></div>
+                                    <div class="wheel-roller-needle"></div>
+                                    <div class="wheel-recess-shadow"></div>
+                                </div>
+                                <span class="val-pill val-p" style="color: #ffaa00;">0</span>
+                            </div>
+                            <div class="wheel-col">
+                                <span class="wheel-col-title">MODULATION</span>
+                                <div class="wheel-track-cylindrical" id="wheel-cyl-mod">
+                                    <div class="wheel-roller"></div>
+                                    <div class="wheel-roller-needle"></div>
+                                    <div class="wheel-recess-shadow"></div>
+                                </div>
+                                <span class="val-pill val-m" style="color: #ffaa00;">0</span>
+                            </div>
+                        </div>
+                    </div>
+                    <p class="card-desc">Heavy rubber cylinder with perspective traction ribs that physically roll under your finger as you drag.</p>
+                </div>
+
+                <!-- 3C: Edge-Lit Frosted Acrylic Wheel -->
+                <div class="showcase-card">
+                    <div class="card-header-bar">
+                        <span class="card-title">Edge-Lit Frosted Acrylic</span>
+                        <span class="card-tag tag-digital">NORD / KORG</span>
+                    </div>
+                    <div class="control-stage">
+                        <div class="wheel-demo-wrap">
+                            <div class="wheel-col">
+                                <span class="wheel-col-title">PITCH</span>
+                                <div class="wheel-track-acrylic" id="wheel-acr-pitch">
+                                    <div class="wheel-acrylic-body"></div>
+                                    <div class="wheel-acrylic-handle" style="top: 50%;"></div>
+                                </div>
+                                <span class="val-pill val-p" style="color: var(--accent-cyan);">0</span>
+                            </div>
+                            <div class="wheel-col">
+                                <span class="wheel-col-title">MOD (GLOWS UP)</span>
+                                <div class="wheel-track-acrylic" id="wheel-acr-mod">
+                                    <div class="wheel-acrylic-body"></div>
+                                    <div class="wheel-acrylic-handle" style="top: 100%; transform: translateY(-100%);"></div>
+                                </div>
+                                <span class="val-pill val-m" style="color: var(--accent-cyan);">0</span>
+                            </div>
+                        </div>
+                    </div>
+                    <p class="card-desc">Frosted translucent acrylic block. Modulation wheel glows brighter and more intensely as pushed up!</p>
+                </div>
+
+                <!-- 3D: Roland-Style Combo Bender Paddle -->
+                <div class="showcase-card">
+                    <div class="card-header-bar">
+                        <span class="card-title">Roland Bender Paddle</span>
+                        <span class="card-tag tag-industrial">ROLAND ICON</span>
+                    </div>
+                    <div class="control-stage">
+                        <div class="bender-stage" id="bender-stage">
+                            <div class="bender-pivot"></div>
+                            <div class="bender-paddle" id="bender-paddle"></div>
+                        </div>
+                        <span class="val-pill" id="bender-val" style="color: #ff3366;">PB: 0 | MOD: 0</span>
+                    </div>
+                    <p class="card-desc">Drag Left/Right for Pitch Bend (spring return), push UP for Mod depth! Combines both into one lever.</p>
+                </div>
+
+                <!-- 3E: 2D Vector Touchpad (Kaoss / Wavestate) -->
+                <div class="showcase-card">
+                    <div class="card-header-bar">
+                        <span class="card-title">XY Vector Touchpad</span>
+                        <span class="card-tag tag-modern">KAOSS / VECTOR</span>
+                    </div>
+                    <div class="control-stage">
+                        <div class="xy-pad-stage" id="xy-pad">
+                            <div class="xy-grid"></div>
+                            <div class="xy-crosshairs"></div>
+                            <div class="xy-puck" id="xy-puck"></div>
+                        </div>
+                        <span class="val-pill" id="xy-val" style="color: var(--accent-cyan);">X: 0 | Y: 0</span>
+                    </div>
+                    <p class="card-desc">Interactive 2D surface: X-axis controls Pitch (-64 to +64) and Y-axis controls Mod Wheel simultaneously.</p>
+                </div>
+
+                <!-- 3F: Capacitive Touch Ribbon with LED Ladder -->
+                <div class="showcase-card">
+                    <div class="card-header-bar">
+                        <span class="card-title">Ribbon Strip & LED Ladder</span>
+                        <span class="card-tag tag-digital">HYDRASYNTH STYLE</span>
+                    </div>
+                    <div class="control-stage">
+                        <div class="ribbon-stage">
+                            <div class="ribbon-track" id="ribbon-track">
+                                <div class="ribbon-thumb" id="ribbon-thumb"></div>
+                            </div>
+                            <div class="led-ladder" id="led-ladder">
+                                <!-- 16 segments generated via JS -->
+                            </div>
+                        </div>
+                        <span class="val-pill" id="ribbon-val" style="color: var(--accent-green);">64</span>
+                    </div>
+                    <p class="card-desc">Capacitive touch strip with 16 discrete LED ladder bars. Instant finger-jump and fluid slide response.</p>
+                </div>
+            </div>
+        </section>
+
+        <div class="interactive-tip">
+            <span>💡</span>
+            <div>
+                <strong>Customization Ready:</strong> Any of these knob, switch, or wheel components can be integrated into the main synthesizer layout, or we can add a <em>Hardware Skin Switcher</em> dropdown in the header to switch between complete theme packages (*Moog Studio*, *Nord Digital*, *Cyber Neon*, or *Industrial Metal*).
+            </div>
+        </div>
+
+    </div>
+
+    <!-- Interactive Script -->
+    <script>
+        // 1. Wallpaper & Glass Transparency Switcher
+        const wallpapers = {
+            nebula: 'https://images.unsplash.com/photo-1506703719100-a0f3a48c0f86?q=80&w=1920&auto=format&fit=crop',
+            circuit: 'https://images.unsplash.com/photo-1518770660439-4636190af475?q=80&w=1920&auto=format&fit=crop',
+            wood: 'https://images.unsplash.com/photo-1546484396-fb3fc6f95f98?q=80&w=1920&auto=format&fit=crop',
+            dark: 'none'
+        };
+
+        const bgEl = document.getElementById('bg-wallpaper');
+        bgEl.style.backgroundImage = `url('${wallpapers.nebula}')`;
+
+        document.querySelectorAll('.bg-btn').forEach(btn => {
+            btn.addEventListener('click', () => {
+                document.querySelectorAll('.bg-btn').forEach(b => b.classList.remove('active'));
+                btn.classList.add('active');
+                const key = btn.dataset.bg;
+                if (key === 'dark') {
+                    bgEl.style.backgroundImage = 'none';
+                } else {
+                    bgEl.style.backgroundImage = `url('${wallpapers[key]}')`;
+                }
+            });
+        });
+
+        // Sliders for Opacity & Blur
+        const opacitySlider = document.getElementById('opacity-slider');
+        const opacityVal = document.getElementById('opacity-val');
+        const blurSlider = document.getElementById('blur-slider');
+        const blurVal = document.getElementById('blur-val');
+
+        opacitySlider.addEventListener('input', (e) => {
+            const val = e.target.value;
+            opacityVal.textContent = `${val}%`;
+            document.documentElement.style.setProperty('--glass-opacity', (val / 100).toFixed(2));
+        });
+
+        blurSlider.addEventListener('input', (e) => {
+            const val = e.target.value;
+            blurVal.textContent = `${val}px`;
+            document.documentElement.style.setProperty('--glass-blur', `${val}px`);
+        });
+
+        // 2. Generate Nord LED beads (17 beads in arc from -135deg to +135deg)
+        const nordRing = document.querySelector('#nord-wrap-1 .led-dot-ring');
+        const numNordBeads = 17;
+        const nordRadius = 33; // px
+        const cx = 38, cy = 38;
+        const startAng = -135 * (Math.PI / 180);
+        const endAng = 135 * (Math.PI / 180);
+
+        for (let i = 0; i < numNordBeads; i++) {
+            const bead = document.createElement('div');
+            bead.className = 'led-bead';
+            const ang = startAng + (i / (numNordBeads - 1)) * (endAng - startAng) - (Math.PI / 2);
+            const bx = cx + nordRadius * Math.cos(ang);
+            const by = cy + nordRadius * Math.sin(ang);
+            bead.style.left = `${bx}px`;
+            bead.style.top = `${by}px`;
+            bead.dataset.idx = i;
+            nordRing.appendChild(bead);
+        }
+
+        // 3. Generate LED ladder segments (16 segments)
+        const ledLadder = document.getElementById('led-ladder');
+        for (let i = 0; i < 16; i++) {
+            const seg = document.createElement('div');
+            seg.className = `ladder-segment ${i >= 13 ? 'peak' : ''}`;
+            seg.dataset.idx = i;
+            ledLadder.appendChild(seg);
+        }
+
+        // 4. Universal Knob Drag Engine
+        document.querySelectorAll('.generic-knob-wrap').forEach(wrap => {
+            let isDragging = false;
+            let startY = 0;
+            let startVal = parseInt(wrap.dataset.val, 10) || 64;
+            const min = parseInt(wrap.dataset.min, 10) || 0;
+            const max = parseInt(wrap.dataset.max, 10) || 127;
+            const type = wrap.dataset.knob;
+            const needle = wrap.querySelector('.needle');
+            const pill = wrap.querySelector('.val-pill');
+            const arc = wrap.querySelector('.arc-val');
+            const centerDisplay = wrap.querySelector('.center-val-display');
+
+            const updateVisuals = (val) => {
+                wrap.dataset.val = val;
+                if (pill) pill.textContent = val;
+                if (centerDisplay) centerDisplay.textContent = val;
+
+                // Rotation (-135deg to +135deg = 270deg span)
+                const norm = (val - min) / (max - min);
+                const deg = -135 + norm * 270;
+                if (needle) needle.style.transform = `rotate(${deg}deg)`;
+
+                // SVG Arc
+                if (arc) {
+                    const circum = 2 * Math.PI * (type === 'donut' ? 27 : 26);
+                    const totalArc = circum * (270 / 360);
+                    const filled = norm * totalArc;
+                    arc.style.strokeDasharray = `${filled.toFixed(1)} ${circum.toFixed(1)}`;
+                    arc.style.strokeDashoffset = '0';
+                    arc.style.transform = `rotate(-135deg) translate(0px, 0px)`;
+                    arc.style.transformOrigin = '50% 50%';
+                }
+
+                // Nord LED Beads
+                if (type === 'nord') {
+                    const activeCount = Math.round(norm * (numNordBeads - 1));
+                    wrap.querySelectorAll('.led-bead').forEach((b, idx) => {
+                        b.classList.toggle('active', idx <= activeCount);
+                    });
+                }
+            };
+
+            updateVisuals(startVal);
+
+            wrap.addEventListener('pointerdown', (e) => {
+                isDragging = true;
+                startY = e.clientY;
+                startVal = parseInt(wrap.dataset.val, 10) || 64;
+                wrap.setPointerCapture(e.pointerId);
+            });
+
+            wrap.addEventListener('pointermove', (e) => {
+                if (!isDragging) return;
+                const dy = startY - e.clientY;
+                const range = max - min;
+                const step = Math.round((dy / 130) * range);
+                const newVal = Math.max(min, Math.min(max, startVal + step));
+                updateVisuals(newVal);
+            });
+
+            const stopDrag = (e) => {
+                if (isDragging) {
+                    isDragging = false;
+                    try { wrap.releasePointerCapture(e.pointerId); } catch(err){}
+                }
+            };
+            wrap.addEventListener('pointerup', stopDrag);
+            wrap.addEventListener('pointercancel', stopDrag);
+        });
+
+        // 5. Switches Click Handling
+        document.querySelectorAll('.switch-demo-box').forEach(box => {
+            box.addEventListener('click', () => {
+                const type = box.dataset.type;
+                const target = box.querySelector(`.${type}`) || box.querySelector('.toggle-current') || box.querySelector('.metal-bat-toggle') || box.querySelector('.juno-rocker') || box.querySelector('.elektron-btn') || box.querySelector('.slide-switch-metal');
+                const pill = box.querySelector('.val-pill');
+                if (!target) return;
+
+                const isActive = target.classList.toggle('active');
+
+                if (type === 'current') {
+                    pill.textContent = isActive ? 'ON' : 'OFF';
+                    pill.style.color = isActive ? 'var(--accent-cyan)' : 'var(--text-muted)';
+                } else if (type === 'metal-bat') {
+                    pill.textContent = isActive ? 'UP (ON)' : 'DOWN (OFF)';
+                    pill.style.color = isActive ? '#cbd5e1' : 'var(--text-muted)';
+                } else if (type === 'juno-rocker') {
+                    pill.textContent = isActive ? 'ENGAGED' : 'BYPASS';
+                    pill.style.color = isActive ? '#ff5500' : 'var(--text-muted)';
+                } else if (type === 'elektron') {
+                    pill.textContent = isActive ? 'LATCHED' : 'OFF';
+                    pill.style.color = isActive ? 'var(--accent-amber)' : 'var(--text-muted)';
+                } else if (type === 'slide-metal') {
+                    pill.textContent = isActive ? 'POS 2' : 'POS 1';
+                }
+            });
+        });
+
+        // 6. Wheels Drag Handlers
+
+        // 6A. Current Flat Wheels
+        const setupSliderWheel = (trackId, isSpring) => {
+            const track = document.getElementById(trackId);
+            const handle = track.querySelector('.wheel-handle-current');
+            const pill = track.parentElement.querySelector('.val-pill');
+            let isDragging = false;
+            let startY = 0;
+            let curNorm = isSpring ? 0.5 : 0.0;
+
+            const render = (norm) => {
+                curNorm = norm;
+                const topPct = (1 - norm) * 100;
+                handle.style.top = `${topPct}%`;
+                handle.style.transform = `translateY(-${topPct}%)`;
+                const displayVal = isSpring ? Math.round((norm - 0.5) * 128) : Math.round(norm * 127);
+                pill.textContent = (displayVal > 0 && isSpring) ? `+${displayVal}` : displayVal;
+            };
+
+            track.addEventListener('pointerdown', (e) => {
+                isDragging = true;
+                startY = e.clientY;
+                track.setPointerCapture(e.pointerId);
+                const rect = track.getBoundingClientRect();
+                const norm = Math.max(0, Math.min(1, 1 - ((e.clientY - rect.top) / rect.height)));
+                render(norm);
+            });
+
+            track.addEventListener('pointermove', (e) => {
+                if (!isDragging) return;
+                const rect = track.getBoundingClientRect();
+                const norm = Math.max(0, Math.min(1, 1 - ((e.clientY - rect.top) / rect.height)));
+                render(norm);
+            });
+
+            const stop = (e) => {
+                if (isDragging) {
+                    isDragging = false;
+                    try { track.releasePointerCapture(e.pointerId); } catch(err){}
+                    if (isSpring) {
+                        // Spring back to center
+                        handle.style.transition = 'top 0.2s cubic-bezier(0.175, 0.885, 0.32, 1.275)';
+                        render(0.5);
+                        setTimeout(() => { handle.style.transition = 'none'; }, 200);
+                    }
+                }
+            };
+            track.addEventListener('pointerup', stop);
+            track.addEventListener('pointercancel', stop);
+        };
+        setupSliderWheel('wheel-curr-pitch', true);
+        setupSliderWheel('wheel-curr-mod', false);
+
+        // 6B. Cylindrical Ribbed Wheel
+        const setupCylWheel = (trackId, isSpring) => {
+            const track = document.getElementById(trackId);
+            const roller = track.querySelector('.wheel-roller');
+            const needle = track.querySelector('.wheel-roller-needle');
+            const pill = track.parentElement.querySelector('.val-pill');
+            let isDragging = false;
+            let curNorm = isSpring ? 0.5 : 0.0;
+            let startY = 0;
+            let startNorm = curNorm;
+
+            const minY = 16;
+            const maxY = 124;
+            const range = maxY - minY; // 108px travel range for 140px track height
+
+            const render = (norm) => {
+                curNorm = norm;
+                const needleY = maxY - (norm * range);
+                needle.style.top = `${needleY}px`;
+                // Lock 16px rib pattern 1:1 with the needle slot (8px is rib center)
+                roller.style.backgroundPosition = `0px ${needleY - 8}px`;
+                const displayVal = isSpring ? Math.round((norm - 0.5) * 128) : Math.round(norm * 127);
+                pill.textContent = (displayVal > 0 && isSpring) ? `+${displayVal}` : displayVal;
+            };
+
+            // Initialize position immediately
+            render(curNorm);
+
+            track.addEventListener('pointerdown', (e) => {
+                isDragging = true;
+                startY = e.clientY;
+                startNorm = curNorm;
+                needle.style.transition = 'none';
+                roller.style.transition = 'none';
+                track.setPointerCapture(e.pointerId);
+            });
+
+            track.addEventListener('pointermove', (e) => {
+                if (!isDragging) return;
+                const dy = startY - e.clientY;
+                const norm = Math.max(0, Math.min(1, startNorm + (dy / range)));
+                render(norm);
+            });
+
+            const stop = (e) => {
+                if (isDragging) {
+                    isDragging = false;
+                    try { track.releasePointerCapture(e.pointerId); } catch(err){}
+                    if (isSpring) {
+                        const springEasing = '0.28s cubic-bezier(0.175, 0.885, 0.32, 1.275)';
+                        needle.style.transition = `top ${springEasing}`;
+                        roller.style.transition = `background-position ${springEasing}`;
+                        render(0.5);
+                        setTimeout(() => {
+                            needle.style.transition = 'none';
+                            roller.style.transition = 'none';
+                        }, 290);
+                    }
+                }
+            };
+            track.addEventListener('pointerup', stop);
+            track.addEventListener('pointercancel', stop);
+        };
+        setupCylWheel('wheel-cyl-pitch', true);
+        setupCylWheel('wheel-cyl-mod', false);
+
+        // 6C. Acrylic Edge-Lit Wheel
+        const setupAcrylicWheel = (trackId, isSpring) => {
+            const track = document.getElementById(trackId);
+            const body = track.querySelector('.wheel-acrylic-body');
+            const handle = track.querySelector('.wheel-acrylic-handle');
+            const pill = track.parentElement.querySelector('.val-pill');
+            let isDragging = false;
+
+            const render = (norm) => {
+                const topPct = (1 - norm) * 100;
+                handle.style.top = `${topPct}%`;
+                handle.style.transform = `translateY(-${topPct}%)`;
+                if (!isSpring) {
+                    // Glow intensifies as modulation goes up
+                    body.style.boxShadow = `inset 0 0 ${10 + norm * 35}px rgba(0, 240, 255, ${0.3 + norm * 0.7})`;
+                    body.style.background = `linear-gradient(180deg, rgba(0,240,255,${0.1 + norm*0.3}) 0%, rgba(0,240,255,${0.3 + norm*0.5}) 100%)`;
+                }
+                const displayVal = isSpring ? Math.round((norm - 0.5) * 128) : Math.round(norm * 127);
+                pill.textContent = (displayVal > 0 && isSpring) ? `+${displayVal}` : displayVal;
+            };
+
+            track.addEventListener('pointerdown', (e) => {
+                isDragging = true;
+                track.setPointerCapture(e.pointerId);
+                const rect = track.getBoundingClientRect();
+                const norm = Math.max(0, Math.min(1, 1 - ((e.clientY - rect.top) / rect.height)));
+                render(norm);
+            });
+
+            track.addEventListener('pointermove', (e) => {
+                if (!isDragging) return;
+                const rect = track.getBoundingClientRect();
+                const norm = Math.max(0, Math.min(1, 1 - ((e.clientY - rect.top) / rect.height)));
+                render(norm);
+            });
+
+            const stop = (e) => {
+                if (isDragging) {
+                    isDragging = false;
+                    try { track.releasePointerCapture(e.pointerId); } catch(err){}
+                    if (isSpring) {
+                        handle.style.transition = 'top 0.2s cubic-bezier(0.175, 0.885, 0.32, 1.275)';
+                        render(0.5);
+                        setTimeout(() => { handle.style.transition = 'none'; }, 200);
+                    }
+                }
+            };
+            track.addEventListener('pointerup', stop);
+            track.addEventListener('pointercancel', stop);
+        };
+        setupAcrylicWheel('wheel-acr-pitch', true);
+        setupAcrylicWheel('wheel-acr-mod', false);
+
+        // 6D. Roland Bender Paddle
+        const benderStage = document.getElementById('bender-stage');
+        const benderPaddle = document.getElementById('bender-paddle');
+        const benderVal = document.getElementById('bender-val');
+        let benderDragging = false;
+
+        const updateBender = (e) => {
+            const rect = benderStage.getBoundingClientRect();
+            const cx = rect.left + rect.width / 2;
+            const cy = rect.top + rect.height / 2;
+            const dx = Math.max(-50, Math.min(50, e.clientX - cx));
+            const dy = Math.max(-40, Math.min(0, e.clientY - cy)); // only forward push for mod
+
+            const rotDeg = (dx / 50) * 35; // tilt left/right
+            const pushUp = Math.abs(dy); // push forward
+            benderPaddle.style.transform = `rotate(${rotDeg}deg) translateY(${-pushUp * 0.4}px)`;
+
+            const pb = Math.round((dx / 50) * 64);
+            const mod = Math.round((pushUp / 40) * 127);
+            benderVal.textContent = `PB: ${pb > 0 ? '+'+pb : pb} | MOD: ${mod}`;
+        };
+
+        benderStage.addEventListener('pointerdown', (e) => {
+            benderDragging = true;
+            benderStage.setPointerCapture(e.pointerId);
+            updateBender(e);
+        });
+        benderStage.addEventListener('pointermove', (e) => {
+            if (benderDragging) updateBender(e);
+        });
+        const stopBender = (e) => {
+            if (benderDragging) {
+                benderDragging = false;
+                try { benderStage.releasePointerCapture(e.pointerId); } catch(err){}
+                benderPaddle.style.transition = 'transform 0.15s cubic-bezier(0.175, 0.885, 0.32, 1.275)';
+                benderPaddle.style.transform = 'rotate(0deg) translateY(0px)';
+                benderVal.textContent = 'PB: 0 | MOD: 0';
+                setTimeout(() => { benderPaddle.style.transition = 'none'; }, 150);
+            }
+        };
+        benderStage.addEventListener('pointerup', stopBender);
+        benderStage.addEventListener('pointercancel', stopBender);
+
+        // 6E. 2D Vector Touchpad
+        const xyPad = document.getElementById('xy-pad');
+        const xyPuck = document.getElementById('xy-puck');
+        const xyVal = document.getElementById('xy-val');
+        let xyDragging = false;
+
+        const updateXY = (e) => {
+            const rect = xyPad.getBoundingClientRect();
+            const px = Math.max(0, Math.min(rect.width, e.clientX - rect.left));
+            const py = Math.max(0, Math.min(rect.height, e.clientY - rect.top));
+
+            xyPuck.style.left = `${px}px`;
+            xyPuck.style.top = `${py}px`;
+
+            const normX = px / rect.width;
+            const normY = 1 - (py / rect.height);
+
+            const pitchVal = Math.round((normX - 0.5) * 128);
+            const modVal = Math.round(normY * 127);
+            xyVal.textContent = `PITCH: ${pitchVal > 0 ? '+'+pitchVal : pitchVal} | MOD: ${modVal}`;
+        };
+
+        xyPad.addEventListener('pointerdown', (e) => {
+            xyDragging = true;
+            xyPad.setPointerCapture(e.pointerId);
+            updateXY(e);
+        });
+        xyPad.addEventListener('pointermove', (e) => {
+            if (xyDragging) updateXY(e);
+        });
+        const stopXY = (e) => {
+            if (xyDragging) {
+                xyDragging = false;
+                try { xyPad.releasePointerCapture(e.pointerId); } catch(err){}
+            }
+        };
+        xyPad.addEventListener('pointerup', stopXY);
+        xyPad.addEventListener('pointercancel', stopXY);
+
+        // 6F. Capacitive Touch Ribbon with LED Ladder
+        const ribbonTrack = document.getElementById('ribbon-track');
+        const ribbonThumb = document.getElementById('ribbon-thumb');
+        const ribbonVal = document.getElementById('ribbon-val');
+        const ladderSegs = document.querySelectorAll('.ladder-segment');
+        let ribbonDragging = false;
+
+        const updateRibbon = (e) => {
+            const rect = ribbonTrack.getBoundingClientRect();
+            const py = Math.max(0, Math.min(rect.height, e.clientY - rect.top));
+            const norm = 1 - (py / rect.height);
+            const topPct = (1 - norm) * 100;
+            ribbonThumb.style.top = `${topPct}%`;
+            ribbonThumb.style.transform = `translateY(-${topPct}%)`;
+
+            const val = Math.round(norm * 127);
+            ribbonVal.textContent = val;
+
+            const activeCount = Math.round(norm * 16);
+            ladderSegs.forEach((seg, idx) => {
+                seg.classList.toggle('active', idx < activeCount);
+            });
+        };
+
+        ribbonTrack.addEventListener('pointerdown', (e) => {
+            ribbonDragging = true;
+            ribbonTrack.setPointerCapture(e.pointerId);
+            updateRibbon(e);
+        });
+        ribbonTrack.addEventListener('pointermove', (e) => {
+            if (ribbonDragging) updateRibbon(e);
+        });
+        const stopRibbon = (e) => {
+            if (ribbonDragging) {
+                ribbonDragging = false;
+                try { ribbonTrack.releasePointerCapture(e.pointerId); } catch(err){}
+            }
+        };
+        ribbonTrack.addEventListener('pointerup', stopRibbon);
+        ribbonTrack.addEventListener('pointercancel', stopRibbon);
+        updateRibbon({ clientY: ribbonTrack.getBoundingClientRect().top + ribbonTrack.getBoundingClientRect().height * 0.5 });
+    </script>
+</body>
+</html>

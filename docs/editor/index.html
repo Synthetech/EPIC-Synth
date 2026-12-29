@@ -1,0 +1,2216 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>EPIC Synth 2.0 - Web Editor & Studio Emulator</title>
+    <link rel="stylesheet" href="style.css?v=235">
+    <!-- Google Fonts -->
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link
+        href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;700&family=Outfit:wght@300;400;600;700&family=Space+Grotesk:wght@500;700&display=swap"
+        rel="stylesheet">
+</head>
+
+<body class="theme-amber">
+    <!-- Ambient Backdrop Glows -->
+    <div class="ambient-glow-1"></div>
+    <div class="ambient-glow-2"></div>
+
+    <!-- SVG Global Gradients -->
+    <svg width="0" height="0" style="position: absolute;">
+        <defs>
+            <linearGradient id="cyan-gradient" x1="0%" y1="0%" x2="0%" y2="100%">
+                <stop offset="0%" stop-color="#00f0ff" stop-opacity="0.45" />
+                <stop offset="100%" stop-color="#00f0ff" stop-opacity="0.0" />
+            </linearGradient>
+            <linearGradient id="purple-gradient" x1="0%" y1="0%" x2="0%" y2="100%">
+                <stop offset="0%" stop-color="#a855f7" stop-opacity="0.45" />
+                <stop offset="100%" stop-color="#a855f7" stop-opacity="0.0" />
+            </linearGradient>
+            <linearGradient id="amber-gradient" x1="0%" y1="0%" x2="0%" y2="100%">
+                <stop offset="0%" stop-color="#f59e0b" stop-opacity="0.45" />
+                <stop offset="100%" stop-color="#f59e0b" stop-opacity="0.0" />
+            </linearGradient>
+        </defs>
+    </svg>
+
+    <!-- Dynamic Wallpaper Background (visible behind all glass panels) -->
+    <div id="bg-wallpaper"
+        style="background-image: url('Test Pics/haniaipics-ai-generated-8886107.jpg'); opacity: 0.78;"></div>
+
+    <!-- Local file:// protocol warning banner -->
+    <div id="file-protocol-warning"
+        style="display:none; background: linear-gradient(90deg, #b91c1c, #c2410c); color: #fff; padding: 12px 20px; font-weight: 600; font-family: 'Inter', system-ui, sans-serif; text-align: center; border-bottom: 2px solid #ea580c; z-index: 999999; position: relative; font-size: 14px; box-shadow: 0 4px 12px rgba(0,0,0,0.5);">
+        ⚠️ <strong>DIRECT FILE OPEN DETECTED (file://):</strong> Browsers strictly block Web MIDI hardware access and
+        WebAssembly audio when opening HTML files directly from a folder. Please double-click
+        <strong>START_SYNTH.bat</strong> (Windows) or <strong>START_SYNTH.command</strong> (Mac) — or open <a
+            href="http://localhost:8085/" style="color:#fef08a; text-decoration:underline;">http://localhost:8085/</a>
+        to enable MIDI and the sound engine!
+    </div>
+
+    <!-- Top Navigation Header -->
+    <header class="app-header glass-panel">
+        <div class="brand-section">
+            <div class="brand-title">EPIC SYNTH<span>2.0</span></div>
+        </div>
+
+        <!-- Header Preset Display Bar & Quick Controls -->
+        <div class="header-preset-bezel" id="header-preset-bezel">
+            <button id="btn-bank-toggle" class="bank-toggle-btn"
+                title="Toggle Bank (P: Factory / U: User)">BANK</button>
+            <button id="btn-preset-prev" class="preset-nav-btn"
+                title="Previous Preset (Down) [Hotkey: ◀ Left Arrow]">&#9664;</button>
+            <div class="preset-badge-group" id="btn-open-preset-manager"
+                title="Click to Open 256-Preset Librarian & Table">
+                <span id="header-preset-num" class="preset-num-badge bank-p" title="Click to Switch Bank (P / U)">P:
+                    001</span>
+                <span id="header-preset-cat" class="preset-cat-badge">LEAD</span>
+                <span id="header-preset-name" class="preset-name-display">SUPER SAW</span>
+                <span class="preset-dropdown-arrow">&#9662;</span>
+            </div>
+            <button id="btn-preset-next" class="preset-nav-btn"
+                title="Next Preset (Up) [Hotkey: ▶ Right Arrow]">&#9654;</button>
+            <button id="btn-toggle-arrow-nav" class="btn-preset-action arrow-nav-btn active"
+                title="Toggle Laptop Arrow Keys (Up/Down/Left/Right or < >) for Preset Auditioning">▲▼ / ◀▶
+                KEYS</button>
+            <button id="btn-pull-active-preset" class="btn-preset-action"
+                title="Pull active preset sound parameters directly from physical synth into Web Editor">PULL</button>
+            <button id="btn-push-active-preset" class="btn-preset-action"
+                title="Push active Web Editor preset directly to physical synth EEPROM">PUSH</button>
+            <button id="btn-quick-save" class="btn-preset-action"
+                title="Quick Save Patch to Active User Slot">SAVE</button>
+        </div>
+
+        <!-- Middle Controls: CH, THEME, OLED STUDIO centered between preset bar and IN -->
+        <div class="header-mid-controls">
+            <!-- Global MIDI Channel Select -->
+            <div class="midi-select-wrap">
+                <span>CH:</span>
+                <select id="global-midi-ch-select" class="custom-select small">
+                    <option value="0">OMNI</option>
+                    <option value="1">1</option>
+                    <option value="2">2</option>
+                    <option value="3">3</option>
+                    <option value="4">4</option>
+                    <option value="5">5</option>
+                    <option value="6">6</option>
+                    <option value="7">7</option>
+                    <option value="8">8</option>
+                    <option value="9">9</option>
+                    <option value="10">10</option>
+                    <option value="11">11</option>
+                    <option value="12">12</option>
+                    <option value="13">13</option>
+                    <option value="14">14</option>
+                    <option value="15">15</option>
+                    <option value="16">16</option>
+                </select>
+            </div>
+
+            <!-- Theme Switcher -->
+            <div class="midi-select-wrap">
+                <span>THEME:</span>
+                <select id="theme-select" class="custom-select">
+                    <option value="amber" selected>Vintage Amber</option>
+                    <option value="default">Cyberpunk Cyan</option>
+                    <option value="crimson">Studio Crimson</option>
+                    <option value="matrix">Matrix Green</option>
+                </select>
+            </div>
+
+            <!-- Live Device Sync Toggle -->
+            <button id="btn-toggle-device-sync" class="device-sync-btn active"
+                title="Toggle Live Device Sync (ON: Selecting presets loads from hardware. OFF: Selecting presets loads from Web/Emulator library)">
+                &#8646; DEVICE SYNC: ON
+            </button>
+        </div>
+
+        <div class="header-controls">
+            <!-- MIDI Connection Bar -->
+            <div class="midi-connection-group">
+                <div class="status-dot" id="midi-status-dot" title="MIDI Disconnected"></div>
+
+                <div class="midi-select-wrap">
+                    <span>IN:</span>
+                    <select id="midi-in-select" class="custom-select">
+                        <option value="">Searching...</option>
+                    </select>
+                </div>
+
+                <div class="midi-select-wrap">
+                    <span>OUT:</span>
+                    <select id="midi-out-select" class="custom-select">
+                        <option value="">Searching...</option>
+                    </select>
+                </div>
+
+                <button id="btn-scan-midi" class="btn-scan">Scan</button>
+                <button id="btn-panic-header" class="btn-panic"
+                    title="Panic: Stop All Notes (Sends All Sound Off CC120, CC123 & Note Offs)">STOP NOTES</button>
+            </div>
+
+            <!-- Master Volume -->
+            <div class="header-master-knobs">
+                <div class="knob-container compact" data-cc="7" data-min="0" data-max="127" data-default="100"
+                    data-label="VOLUME"></div>
+            </div>
+        </div>
+    </header>
+
+    <!-- Main Navigation Tabs -->
+    <nav class="nav-tabs">
+        <button class="tab-btn active" data-tab="tab-engine">
+            <span>Synth Engine</span>
+        </button>
+        <button class="tab-btn" data-tab="tab-effects">
+            <span>Arpeggiator &amp; Effects</span>
+        </button>
+        <button class="tab-btn" data-tab="tab-gater">
+            <span>Trance Gater</span>
+        </button>
+        <button class="tab-btn" data-tab="tab-sequencer">
+            <span>Step Sequencer</span>
+        </button>
+        <button class="tab-btn" data-tab="tab-utility">
+            <span>Utility &amp; SysEx</span>
+        </button>
+    </nav>
+
+    <!-- Main Viewport Area -->
+    <main class="main-viewport">
+
+        <!-- ================================================================
+             TAB 1: SYNTH ENGINE (Oscillators, Resonant Filter, ADSR Envelopes)
+             ================================================================ -->
+        <div id="tab-engine" class="tab-content active">
+            <div class="synth-grid">
+
+                <!-- TOP + EG DUAL-COLUMN LAYOUT (Left: Osc+Filters & Row 2; Right: Filter ADSR over Amp ADSR) -->
+                <div class="synth-engine-dual-columns">
+                    <div class="synth-engine-left-col">
+                        <!-- TOP ROW: OSCILLATOR RACK & FILTERS -->
+                        <div class="synth-engine-top-row">
+                            <!-- OSCILLATOR RACK CARD -->
+                            <div id="osc-rack-panel" class="glass-panel panel-card osc-rack-panel">
+                                <div class="panel-header">
+                                    <span class="panel-title cyan">Oscillator Rack</span>
+                                    <div class="osc-header-switches"
+                                        style="display: flex; gap: 8px; align-items: center;">
+                                        <div class="switch-container cyan inline-header-switch"
+                                            id="osc-sync-header-group" style="display: none;">
+                                            <div class="switch-label">HARD SYNC</div>
+                                            <div class="switch-disc-area">
+                                                <label class="toggle-switch">
+                                                    <input type="checkbox" id="poly-sync-switch">
+                                                    <span class="toggle-slider round"></span>
+                                                </label>
+                                            </div>
+                                        </div>
+                                        <div class="switch-container cyan inline-header-switch"
+                                            id="osc-para-header-group">
+                                            <div class="switch-label">PARAPHONIC</div>
+                                            <div class="switch-disc-area">
+                                                <label class="toggle-switch">
+                                                    <input type="checkbox" id="paraphonic-switch">
+                                                    <span class="toggle-slider round"></span>
+                                                </label>
+                                            </div>
+                                        </div>
+                                    </div>
+                                </div>
+
+                                <!-- Engine Selector Chips -->
+                                <div class="engine-switch-tabs">
+                                    <button class="engine-tab-btn active" data-engine="0">Super Osc</button>
+                                    <button class="engine-tab-btn" data-engine="1">Classic Poly</button>
+                                    <button class="engine-tab-btn" data-engine="3">Classic Mono</button>
+                                    <button class="engine-tab-btn" data-engine="4">4-OP FM</button>
+                                </div>
+
+                                <!-- Subpanel 0: SUPER OSC -->
+                                <div id="subpanel-engine-0" class="engine-subpanel active">
+                                    <div class="osc-control-row">
+                                        <div class="osc-select-group">
+                                            <label>SUPER WAVE:</label>
+                                            <select id="super-wave-select" class="custom-select">
+                                                <option value="0">SAW</option>
+                                                <option value="1">PULSE</option>
+                                                <option value="2">WaveShaper</option>
+                                            </select>
+                                        </div>
+                                    </div>
+                                    <div class="knob-matrix">
+                                        <div class="knob-container" data-cc="94" data-min="0" data-max="127"
+                                            data-default="30" data-label="SPREAD"></div>
+                                        <div class="knob-container" data-cc="5" data-min="0" data-max="127"
+                                            data-default="0" data-label="GLIDE"></div>
+                                        <div class="pwm-pair-group is-eg-mod">
+                                            <div class="pwm-pair-knobs">
+                                                <div class="knob-container" data-cc="99" data-min="0" data-max="127"
+                                                    data-default="0" data-label="PW-SHAPE"></div>
+                                                <div class="knob-container" data-cc="69" data-min="0" data-max="127"
+                                                    data-default="0" data-label="PWM DEPTH"></div>
+                                            </div>
+                                            <div class="pwm-eg-shared-pill">EG MOD</div>
+                                        </div>
+                                        <div class="knob-container" data-cc="70" data-min="0" data-max="127"
+                                            data-default="64" data-label="PWM RATE"></div>
+                                        <div class="knob-container" id="super-stereo-width-knob" data-cc="95"
+                                            data-min="0" data-max="127" data-default="127" data-oscs="true"
+                                            data-label="OSCS"></div>
+                                    </div>
+                                </div>
+
+                                <!-- Subpanel 1: CLASSIC POLY -->
+                                <div id="subpanel-engine-1" class="engine-subpanel">
+                                    <div class="osc-split-rack">
+                                        <div class="osc-rack-section">
+                                            <div class="osc-control-row osc-control-row-compact">
+                                                <div class="osc-select-group" id="poly-wave1-group">
+                                                    <label id="poly-wave1-label">OSC 1:</label>
+                                                    <select id="poly2-wave1-select" class="custom-select small">
+                                                        <option value="0">SAW</option>
+                                                        <option value="1">PULSE</option>
+                                                        <option value="2">WAVESHAPER</option>
+                                                        <option value="3">NOISE</option>
+                                                        <option value="4">TRIANGLE</option>
+                                                    </select>
+                                                </div>
+                                                <div class="osc-select-group" id="poly-wave2-group">
+                                                    <label id="poly-wave2-label">OSC 2:</label>
+                                                    <select id="poly2-wave2-select" class="custom-select small">
+                                                        <option value="0">SAW</option>
+                                                        <option value="1">PULSE</option>
+                                                        <option value="2">WAVESHAPER</option>
+                                                        <option value="3">NOISE</option>
+                                                        <option value="4">TRIANGLE</option>
+                                                    </select>
+                                                </div>
+                                            </div>
+                                            <div class="knob-matrix">
+                                                <div id="poly-tune1-knob" class="knob-container" data-cc="11"
+                                                    data-semitone="true" data-min="0" data-max="127" data-default="64"
+                                                    data-label="OSC 1 TUNE"></div>
+                                                <div id="poly-tune2-knob" class="knob-container" data-cc="12"
+                                                    data-semitone="true" data-min="0" data-max="127" data-default="64"
+                                                    data-label="OSC 2 TUNE"></div>
+                                                <div id="poly-detune-knob" class="knob-container" data-cc="94"
+                                                    data-min="0" data-max="127" data-default="10" data-label="DETUNE">
+                                                </div>
+                                                <div class="pwm-pair-group is-eg-mod">
+                                                    <div class="pwm-pair-knobs">
+                                                        <div class="knob-container" data-cc="99" data-min="0"
+                                                            data-max="127" data-default="0" data-label="PW-SHAPE"></div>
+                                                        <div class="knob-container" data-cc="69" data-min="0"
+                                                            data-max="127" data-default="0" data-label="PWM DEPTH">
+                                                        </div>
+                                                    </div>
+                                                    <div class="pwm-eg-shared-pill">EG MOD</div>
+                                                </div>
+                                                <div class="knob-container" data-cc="70" data-min="0" data-max="127"
+                                                    data-default="64" data-label="PWM RATE"></div>
+                                            </div>
+                                        </div>
+                                        <div class="osc-rack-section">
+                                            <div class="osc-control-row osc-control-row-compact">
+                                                <div class="osc-select-group">
+                                                    <label>OCT:</label>
+                                                    <select id="sub-oct-select" class="custom-select small">
+                                                        <option value="0" selected>-1 OCT</option>
+                                                        <option value="1">-2 OCT</option>
+                                                    </select>
+                                                </div>
+                                                <div class="osc-select-group">
+                                                    <label>SUB:</label>
+                                                    <select id="sub-wave-select" class="custom-select small">
+                                                        <option value="0" selected>SQUARE</option>
+                                                        <option value="1">TRIANGLE</option>
+                                                    </select>
+                                                </div>
+                                            </div>
+                                            <div class="knob-matrix">
+                                                <div class="knob-container" id="sub-vol-knob" data-cc="96" data-min="0"
+                                                    data-max="127" data-default="0" data-label="SUB VOL"></div>
+                                                <div class="knob-container" id="fm-depth-knob" data-cc="97" data-min="0"
+                                                    data-max="127" data-default="0" data-label="FM DEPTH"></div>
+                                                <div class="knob-container" id="fm-env-mod-knob" data-cc="98"
+                                                    data-bipolar="true" data-min="0" data-max="126" data-default="63"
+                                                    data-label="FM ENV"></div>
+                                                <div class="knob-container" id="analog-drift-knob" data-cc="100"
+                                                    data-min="0" data-max="127" data-default="0" data-label="DRIFT">
+                                                </div>
+                                                <div class="knob-container" data-cc="5" data-min="0" data-max="127"
+                                                    data-default="0" data-label="GLIDE"></div>
+                                                <div id="poly-sync-eg-knob" class="knob-container" data-cc="30"
+                                                    data-bipolar="true" data-min="0" data-max="126" data-default="63"
+                                                    data-label="SYNC EG"></div>
+                                            </div>
+                                        </div>
+                                    </div>
+                                </div>
+
+                                <!-- Subpanel 3: MONO 3-OSC -->
+                                <div id="subpanel-engine-3" class="engine-subpanel">
+                                    <div class="osc-split-rack osc-split-rack-mono">
+                                        <div class="osc-rack-section">
+                                            <div class="osc-control-row osc-control-row-compact">
+                                                <div class="osc-select-group" id="mono-wave1-group">
+                                                    <label id="mono-wave1-label">OSC 1:</label>
+                                                    <select id="mono-wave1-select" class="custom-select small">
+                                                        <option value="0">SAW</option>
+                                                        <option value="1">PULSE</option>
+                                                        <option value="2">WAVESHAPER</option>
+                                                        <option value="3">NOISE</option>
+                                                        <option value="4">TRIANGLE</option>
+                                                    </select>
+                                                </div>
+                                                <div class="osc-select-group" id="mono-wave2-group">
+                                                    <label id="mono-wave2-label">OSC 2:</label>
+                                                    <select id="mono-wave2-select" class="custom-select small">
+                                                        <option value="0">SAW</option>
+                                                        <option value="1">PULSE</option>
+                                                        <option value="2">WAVESHAPER</option>
+                                                        <option value="3">NOISE</option>
+                                                        <option value="4">TRIANGLE</option>
+                                                    </select>
+                                                </div>
+                                                <div class="osc-select-group" id="mono-wave3-group">
+                                                    <label id="mono-wave3-label">OSC 3:</label>
+                                                    <select id="mono-wave3-select" class="custom-select small">
+                                                        <option value="0">SAW</option>
+                                                        <option value="1">PULSE</option>
+                                                        <option value="2">WAVESHAPER</option>
+                                                        <option value="3">NOISE</option>
+                                                        <option value="4">TRIANGLE</option>
+                                                    </select>
+                                                </div>
+                                            </div>
+                                            <div class="knob-matrix">
+                                                <div id="mono-tune1-knob" class="knob-container" data-cc="11"
+                                                    data-semitone="true" data-min="0" data-max="127" data-default="64"
+                                                    data-label="OSC 1 TUNE"></div>
+                                                <div id="mono-tune2-knob" class="knob-container" data-cc="12"
+                                                    data-semitone="true" data-min="0" data-max="127" data-default="64"
+                                                    data-label="OSC 2 TUNE"></div>
+                                                <div id="mono-detune-knob" class="knob-container" data-cc="94"
+                                                    data-min="0" data-max="127" data-default="15" data-label="DETUNE">
+                                                </div>
+                                                <div class="knob-container" data-cc="5" data-min="0" data-max="127"
+                                                    data-default="0" data-label="GLIDE"></div>
+                                                <div class="pwm-pair-group is-eg-mod">
+                                                    <div class="pwm-pair-knobs">
+                                                        <div class="knob-container" data-cc="99" data-min="0"
+                                                            data-max="127" data-default="0" data-label="PW-SHAPE"></div>
+                                                        <div class="knob-container" data-cc="69" data-min="0"
+                                                            data-max="127" data-default="0" data-label="PWM DEPTH">
+                                                        </div>
+                                                    </div>
+                                                    <div class="pwm-eg-shared-pill">EG MOD</div>
+                                                </div>
+                                                <div class="knob-container" data-cc="70" data-min="0" data-max="127"
+                                                    data-default="64" data-label="PWM RATE"></div>
+                                            </div>
+                                        </div>
+                                        <div class="osc-rack-section osc-rack-right-end">
+                                            <div class="osc-control-row osc-control-row-compact osc-row-spacer"></div>
+                                            <div class="knob-matrix">
+                                                <div id="mono-sync-eg-knob" class="knob-container" data-cc="30"
+                                                    data-bipolar="true" data-min="0" data-max="126" data-default="63"
+                                                    data-label="SYNC EG"></div>
+                                                <div class="knob-container" id="mono-drift-knob" data-cc="100"
+                                                    data-min="0" data-max="127" data-default="0" data-label="DRIFT">
+                                                </div>
+                                            </div>
+                                        </div>
+                                    </div>
+                                </div>
+
+                                <!-- Subpanel 4: 4-OP FM -->
+                                <div id="subpanel-engine-4" class="engine-subpanel">
+                                    <div class="osc-control-row">
+                                        <div class="osc-select-group">
+                                            <label>FM TEMPLATE:</label>
+                                            <select id="fm-template-select" class="custom-select">
+                                                <option value="0">E-PIANO</option>
+                                                <option value="1">LATELYBASS</option>
+                                                <option value="2">BELLS</option>
+                                                <option value="3">ORGAN</option>
+                                                <option value="4">BRASS</option>
+                                                <option value="5">CUSTOM</option>
+                                            </select>
+                                        </div>
+                                    </div>
+                                    <div class="knob-matrix">
+                                        <div class="knob-container" data-cc="53" data-min="0" data-max="127"
+                                            data-default="40" data-label="FM INDEX"></div>
+                                        <div class="knob-container" data-cc="54" data-bipolar="true" data-min="0"
+                                            data-max="126" data-default="63" data-label="ENV DEPTH"></div>
+                                        <div class="knob-container" data-cc="55" data-min="0" data-max="127"
+                                            data-default="0" data-label="FEEDBACK"></div>
+                                        <div class="knob-container" data-cc="56" data-bipolar="true" data-min="0"
+                                            data-max="126" data-default="63" data-label="RATIO"></div>
+                                    </div>
+                                </div>
+                            </div>
+
+                            <!-- DUAL FILTER & PRE-DRIVE CARD -->
+                            <div class="glass-panel panel-card resonant-filter-panel epic-dual-filter">
+                                <div class="panel-header filter-card-header">
+                                    <span class="panel-title purple" style="white-space: nowrap;">FILTERS</span>
+                                    <div class="filter-header-dropdowns">
+                                        <div class="filter-select-group">
+                                            <label>ROUTING</label>
+                                            <select id="flt-routing-select" class="custom-select small">
+                                                <option value="0" selected>Serial</option>
+                                                <option value="1">Parallel</option>
+                                            </select>
+                                        </div>
+                                        <div class="switch-container purple inline-header-switch"
+                                            id="flt-link-container">
+                                            <div class="switch-label">LINK</div>
+                                            <div class="switch-disc-area">
+                                                <label class="toggle-switch">
+                                                    <input type="checkbox" id="flt-link-switch">
+                                                    <span class="toggle-slider round"></span>
+                                                </label>
+                                            </div>
+                                        </div>
+                                        <div class="filter-select-group">
+                                            <label>DRIVE</label>
+                                            <select id="drive-curve-select" class="custom-select small">
+                                                <option value="0" selected>OFF</option>
+                                                <option value="1">Soft Tanh</option>
+                                                <option value="2">Diode</option>
+                                                <option value="3">Sine</option>
+                                                <option value="4">Moog FB</option>
+                                            </select>
+                                        </div>
+                                        <div class="filter-select-group">
+                                            <label>FM SRC</label>
+                                            <select id="flt-fm-src-select" class="custom-select small">
+                                                <option value="0" selected>Osc 1</option>
+                                                <option value="1">Osc 2</option>
+                                                <option value="2">Sub/Osc3</option>
+                                                <option value="3">Noise</option>
+                                            </select>
+                                        </div>
+                                    </div>
+                                </div>
+
+                                <div class="filter-pane-body">
+                                    <!-- Filter 1 Section -->
+                                    <div class="filter-unit-col">
+                                        <div class="filter-unit-header">
+                                            <select id="filter-mode-select" class="custom-select small">
+                                                <option value="0">OFF</option>
+                                                <option value="1" selected>LowPass</option>
+                                                <option value="2">HighPass</option>
+                                                <option value="3">LowPassLT</option>
+                                                <option value="4">HighPassLT</option>
+                                            </select>
+                                        </div>
+                                        <div class="stacked-knobs-col">
+                                            <div class="knob-container purple" data-cc="74" data-min="0" data-max="127"
+                                                data-default="74" data-label="CUTOFF 1"></div>
+                                            <div class="knob-container purple" data-cc="71" data-min="0" data-max="127"
+                                                data-default="30" data-label="RESO 1"></div>
+                                        </div>
+                                    </div>
+
+                                    <!-- Center Section: Graph Display above PRE-DRIVE / ENV DEPTH / FLT FM -->
+                                    <div class="filter-center-section">
+                                        <div class="graph-display-box filter-graph-box">
+                                            <svg id="filter-response-svg" viewBox="0 0 300 100"
+                                                preserveAspectRatio="none">
+                                                <!-- Grid lines -->
+                                                <line x1="0" y1="25" x2="300" y2="25" class="grid-line" />
+                                                <line x1="0" y1="50" x2="300" y2="50" class="grid-line" />
+                                                <line x1="0" y1="75" x2="300" y2="75" class="grid-line" />
+                                                <line x1="75" y1="0" x2="75" y2="100" class="grid-line" />
+                                                <line x1="150" y1="0" x2="150" y2="100" class="grid-line" />
+                                                <line x1="225" y1="0" x2="225" y2="100" class="grid-line" />
+                                                <!-- Curves -->
+                                                <path id="filter-curve-path"
+                                                    class="env-curve-purple filter1-overlay-curve"
+                                                    d="M 0 100 L 300 100 Z" />
+                                                <path id="filter2-curve-path"
+                                                    class="env-curve-cyan filter2-overlay-curve" d="M 0 100 L 300 100 Z"
+                                                    style="display: none;" />
+                                                <circle id="filter-peak-node" class="graph-node purple" cx="150" cy="50"
+                                                    r="4" />
+                                                <circle id="filter2-peak-node" class="graph-node cyan" cx="250" cy="75"
+                                                    r="4" style="display: none;" />
+                                            </svg>
+                                        </div>
+                                        <div class="filter-center-knobs">
+                                            <div class="knob-container purple" id="drive-amt-knob" data-cc="77"
+                                                data-min="0" data-max="127" data-default="0" data-label="PRE-DRIVE">
+                                            </div>
+                                            <div class="knob-container purple" data-cc="49" data-bipolar="true"
+                                                data-min="0" data-max="126" data-default="63" data-label="ENV DEPTH">
+                                            </div>
+                                            <div class="knob-container purple" id="flt-fm-amt-knob" data-cc="78"
+                                                data-min="0" data-max="127" data-default="0" data-label="FLT FM"></div>
+                                        </div>
+                                    </div>
+
+                                    <!-- Filter 2 Section -->
+                                    <div class="filter-unit-col">
+                                        <div class="filter-unit-header">
+                                            <select id="flt2-type-select" class="custom-select small">
+                                                <option value="0" selected>OFF</option>
+                                                <option value="1">LowPass</option>
+                                                <option value="2">HighPass</option>
+                                                <option value="3">BandPass</option>
+                                                <option value="4">Notch</option>
+                                            </select>
+                                        </div>
+                                        <div class="stacked-knobs-col">
+                                            <div class="knob-container purple" id="flt2-cutoff-knob" data-cc="75"
+                                                data-min="0" data-max="127" data-default="127" data-label="CUTOFF 2">
+                                            </div>
+                                            <div class="knob-container purple" id="flt2-reso-knob" data-cc="76"
+                                                data-min="0" data-max="127" data-default="0" data-label="RESO 2"></div>
+                                        </div>
+                                    </div>
+                                </div>
+                            </div>
+                        </div> <!-- end synth-engine-top-row -->
+
+                        <!-- ROW 2 (LEFT COLUMN): TREMOLO, VIBRATO, VCF LFO -->
+                        <div class="synth-engine-eg-row">
+                            <!-- TREMOLO CARD -->
+                            <div id="tremolo-panel" class="glass-panel panel-card lfo-mod-panel">
+                                <div class="panel-header"
+                                    style="justify-content: flex-start; gap: 14px; align-items: center;">
+                                    <span class="panel-title amber" style="white-space: nowrap;">TREMOLO</span>
+                                    <div style="display: flex; gap: 12px; align-items: center; flex-wrap: wrap;">
+                                        <div class="filter-select-group">
+                                            <label>LFO SHAPE</label>
+                                            <select id="trem-wave-select" class="custom-select">
+                                                <option value="0">TRIANGLE</option>
+                                                <option value="1">SINE</option>
+                                                <option value="2">SAW UP</option>
+                                                <option value="3">SAW DOWN</option>
+                                                <option value="4">SQUARE</option>
+                                                <option value="5">RANDOM</option>
+                                            </select>
+                                        </div>
+                                        <div class="filter-select-group">
+                                            <label>MODE</label>
+                                            <select id="trem-dest-select" class="custom-select">
+                                                <option value="0">Speed</option>
+                                                <option value="1">Depth</option>
+                                                <option value="2">Speed+Dpth</option>
+                                            </select>
+                                        </div>
+                                    </div>
+                                </div>
+
+                                <div class="mod-pane-body">
+                                    <!-- Left Column: Stacked Depth & Rate -->
+                                    <div class="stacked-knobs-col">
+                                        <div class="knob-container amber" data-cc="57" data-min="0" data-max="127"
+                                            data-default="0" data-label="TREMDEPTH"></div>
+                                        <div class="knob-container amber" data-cc="58" data-min="0" data-max="127"
+                                            data-default="32" data-label="TREMRATE"></div>
+                                    </div>
+
+                                    <!-- Right Section: ASR Graphic above ASR Knobs & Invert Switch -->
+                                    <div class="asr-section" id="trem-asr-section">
+                                        <div class="graph-display-box asr-graph-box">
+                                            <svg id="trem-asr-svg" viewBox="0 0 240 80"
+                                                preserveAspectRatio="xMidYMid meet">
+                                                <line x1="0" y1="40" x2="240" y2="40" class="grid-line" />
+                                                <line x1="80" y1="0" x2="80" y2="80" class="grid-line" />
+                                                <line x1="160" y1="0" x2="160" y2="80" class="grid-line" />
+                                                <path id="trem-asr-path" class="env-curve-amber"
+                                                    d="M 0 80 L 240 80 Z" />
+                                                <circle id="trem-node-a" class="graph-node amber" cx="30" cy="12"
+                                                    r="4" />
+                                                <circle id="trem-node-s" class="graph-node amber" cx="120" cy="12"
+                                                    r="4" />
+                                                <circle id="trem-node-r" class="graph-node amber" cx="180" cy="70"
+                                                    r="4" />
+                                            </svg>
+                                        </div>
+                                        <div class="asr-controls-row">
+                                            <div class="knob-container amber" data-cc="82" data-min="0" data-max="127"
+                                                data-default="10" data-label="ATTACK" id="trem-atk-knob"></div>
+                                            <div class="knob-container amber" data-cc="83" data-min="0" data-max="127"
+                                                data-default="127" data-label="SUSTAIN" id="trem-sus-knob"></div>
+                                            <div class="knob-container amber" data-cc="84" data-min="0" data-max="127"
+                                                data-default="30" data-label="RELEASE" id="trem-rel-knob"></div>
+                                            <div class="switch-container amber" id="trem-inv-container">
+                                                <div class="switch-disc-area">
+                                                    <label class="toggle-switch">
+                                                        <input type="checkbox" id="trem-invert-switch" data-cc="64">
+                                                        <span class="toggle-slider round"></span>
+                                                    </label>
+                                                </div>
+                                                <div class="switch-label">INVERT</div>
+                                                <div class="switch-state" id="trem-invert-val">OFF</div>
+                                            </div>
+                                        </div>
+                                    </div>
+                                </div>
+                            </div>
+
+                            <!-- VIBRATO CARD -->
+                            <div id="vibrato-panel" class="glass-panel panel-card lfo-mod-panel">
+                                <div class="panel-header"
+                                    style="justify-content: flex-start; gap: 14px; align-items: center;">
+                                    <span class="panel-title amber" style="white-space: nowrap;">VIBRATO</span>
+                                    <div style="display: flex; gap: 12px; align-items: center; flex-wrap: wrap;">
+                                        <div class="filter-select-group">
+                                            <label>LFO SHAPE</label>
+                                            <select id="vibr-wave-select" class="custom-select">
+                                                <option value="0">TRIANGLE</option>
+                                                <option value="1">SINE</option>
+                                                <option value="2">SAW UP</option>
+                                                <option value="3">SAW DOWN</option>
+                                                <option value="4">SQUARE</option>
+                                                <option value="5">RANDOM</option>
+                                            </select>
+                                        </div>
+                                        <div class="filter-select-group">
+                                            <label>MODE</label>
+                                            <select id="vibr-dest-select" class="custom-select">
+                                                <option value="0">Speed</option>
+                                                <option value="1">Depth</option>
+                                                <option value="2">Speed+Dpth</option>
+                                            </select>
+                                        </div>
+                                    </div>
+                                </div>
+
+                                <div class="mod-pane-body">
+                                    <!-- Left Column: Stacked Depth & Rate -->
+                                    <div class="stacked-knobs-col">
+                                        <div class="knob-container amber" data-cc="59" data-min="0" data-max="127"
+                                            data-default="0" data-label="VIBRDEPTH"></div>
+                                        <div class="knob-container amber" data-cc="60" data-min="0" data-max="127"
+                                            data-default="64" data-label="VIBRRATE"></div>
+                                    </div>
+
+                                    <!-- Right Section: ASR Graphic above ASR Knobs & Invert Switch -->
+                                    <div class="asr-section" id="vibr-asr-section">
+                                        <div class="graph-display-box asr-graph-box">
+                                            <svg id="vibr-asr-svg" viewBox="0 0 240 80"
+                                                preserveAspectRatio="xMidYMid meet">
+                                                <line x1="0" y1="40" x2="240" y2="40" class="grid-line" />
+                                                <line x1="80" y1="0" x2="80" y2="80" class="grid-line" />
+                                                <line x1="160" y1="0" x2="160" y2="80" class="grid-line" />
+                                                <path id="vibr-asr-path" class="env-curve-amber"
+                                                    d="M 0 80 L 240 80 Z" />
+                                                <circle id="vibr-node-a" class="graph-node amber" cx="30" cy="12"
+                                                    r="4" />
+                                                <circle id="vibr-node-s" class="graph-node amber" cx="120" cy="12"
+                                                    r="4" />
+                                                <circle id="vibr-node-r" class="graph-node amber" cx="180" cy="70"
+                                                    r="4" />
+                                            </svg>
+                                        </div>
+                                        <div class="asr-controls-row">
+                                            <div class="knob-container amber" data-cc="2" data-min="0" data-max="127"
+                                                data-default="10" data-label="ATTACK" id="vibr-atk-knob"></div>
+                                            <div class="knob-container amber" data-cc="3" data-min="0" data-max="127"
+                                                data-default="127" data-label="SUSTAIN" id="vibr-sus-knob"></div>
+                                            <div class="knob-container amber" data-cc="4" data-min="0" data-max="127"
+                                                data-default="30" data-label="RELEASE" id="vibr-rel-knob"></div>
+                                            <div class="switch-container amber" id="vibr-inv-container">
+                                                <div class="switch-disc-area">
+                                                    <label class="toggle-switch">
+                                                        <input type="checkbox" id="vibr-invert-switch" data-cc="10">
+                                                        <span class="toggle-slider round"></span>
+                                                    </label>
+                                                </div>
+                                                <div class="switch-label">INVERT</div>
+                                                <div class="switch-state" id="vibr-invert-val">OFF</div>
+                                            </div>
+                                        </div>
+                                    </div>
+                                </div>
+                            </div>
+
+                            <!-- VCF LFO CARD -->
+                            <div id="vcf-lfo-panel" class="glass-panel panel-card lfo-mod-panel">
+                                <div class="panel-header"
+                                    style="justify-content: flex-start; gap: 14px; align-items: center;">
+                                    <span class="panel-title purple" style="white-space: nowrap;">VCF LFO</span>
+                                    <div style="display: flex; gap: 12px; align-items: center; flex-wrap: wrap;">
+                                        <div class="filter-select-group">
+                                            <label>LFO SHAPE</label>
+                                            <select id="vcf-lfo-wave-select" class="custom-select">
+                                                <option value="0">TRIANGLE</option>
+                                                <option value="1">SINE</option>
+                                                <option value="2">SAW UP</option>
+                                                <option value="3">SAW DOWN</option>
+                                                <option value="4">SQUARE</option>
+                                                <option value="5">RANDOM</option>
+                                            </select>
+                                        </div>
+                                        <div class="filter-select-group">
+                                            <label>MODE</label>
+                                            <select id="vcf-lfo-dest-select" class="custom-select">
+                                                <option value="0">Speed</option>
+                                                <option value="1">Depth</option>
+                                                <option value="2">Speed+Dpth</option>
+                                            </select>
+                                        </div>
+                                    </div>
+                                </div>
+
+                                <div class="mod-pane-body">
+                                    <!-- Left Column: Stacked Depth & Rate -->
+                                    <div class="stacked-knobs-col">
+                                        <div class="knob-container purple" data-cc="72" data-min="0" data-max="127"
+                                            data-default="0" data-label="LFODEPTH"></div>
+                                        <div class="knob-container purple" data-cc="66" data-min="0" data-max="127"
+                                            data-default="64" data-label="LFORATE"></div>
+                                    </div>
+
+                                    <!-- Right Section: ASR Graphic above ASR Knobs & Invert Switch -->
+                                    <div class="asr-section" id="vcf-asr-section">
+                                        <div class="graph-display-box asr-graph-box">
+                                            <svg id="vcf-asr-svg" viewBox="0 0 240 80"
+                                                preserveAspectRatio="xMidYMid meet">
+                                                <line x1="0" y1="40" x2="240" y2="40" class="grid-line" />
+                                                <line x1="80" y1="0" x2="80" y2="80" class="grid-line" />
+                                                <line x1="160" y1="0" x2="160" y2="80" class="grid-line" />
+                                                <path id="vcf-asr-path" class="env-curve-purple"
+                                                    d="M 0 80 L 240 80 Z" />
+                                                <circle id="vcf-node-a" class="graph-node purple" cx="30" cy="12"
+                                                    r="4" />
+                                                <circle id="vcf-node-s" class="graph-node purple" cx="120" cy="12"
+                                                    r="4" />
+                                                <circle id="vcf-node-r" class="graph-node purple" cx="180" cy="70"
+                                                    r="4" />
+                                            </svg>
+                                        </div>
+                                        <div class="asr-controls-row">
+                                            <div class="knob-container purple" data-cc="115" data-min="0" data-max="127"
+                                                data-default="10" data-label="ATTACK" id="vcf-atk-knob"></div>
+                                            <div class="knob-container purple" data-cc="116" data-min="0" data-max="127"
+                                                data-default="127" data-label="SUSTAIN" id="vcf-sus-knob"></div>
+                                            <div class="knob-container purple" data-cc="117" data-min="0" data-max="127"
+                                                data-default="30" data-label="RELEASE" id="vcf-rel-knob"></div>
+                                            <div class="switch-container purple" id="vcf-inv-container">
+                                                <div class="switch-disc-area">
+                                                    <label class="toggle-switch">
+                                                        <input type="checkbox" id="vcf-invert-switch" data-cc="118">
+                                                        <span class="toggle-slider round"></span>
+                                                    </label>
+                                                </div>
+                                                <div class="switch-label">INVERT</div>
+                                                <div class="switch-state" id="vcf-invert-val">OFF</div>
+                                            </div>
+                                        </div>
+                                    </div>
+                                </div>
+                            </div>
+                        </div> <!-- end synth-engine-eg-row -->
+                    </div> <!-- end synth-engine-left-col -->
+
+                    <!-- RIGHT COLUMN: FILTER ADSR ABOVE AMP ADSR -->
+                    <div class="synth-engine-eg-stack">
+                        <!-- FILTER ADSR ENVELOPE CARD -->
+                        <div id="flt-adsr-panel" class="glass-panel panel-card adsr-panel flt-adsr-panel">
+                            <div class="panel-header">
+                                <span class="panel-title purple">Filter ADSR Envelope</span>
+                                <div class="switch-container purple inline-header-switch"
+                                    id="filter-keytrack-container">
+                                    <div class="switch-label">KEYTRACK</div>
+                                    <div class="switch-disc-area">
+                                        <label class="toggle-switch">
+                                            <input type="checkbox" id="filter-keytrack-switch">
+                                            <span class="toggle-slider round"></span>
+                                        </label>
+                                    </div>
+                                </div>
+                            </div>
+
+                            <div class="flt-adsr-body">
+                                <div class="flt-adsr-main">
+                                    <div class="graph-display-box">
+                                        <svg id="flt-env-svg" viewBox="0 0 300 100" preserveAspectRatio="xMidYMid meet">
+                                            <line x1="0" y1="50" x2="300" y2="50" class="grid-line" />
+                                            <line x1="100" y1="0" x2="100" y2="100" class="grid-line" />
+                                            <line x1="200" y1="0" x2="200" y2="100" class="grid-line" />
+                                            <path id="flt-env-path" class="env-curve-purple" d="M 0 100 L 300 100 Z" />
+                                            <circle id="flt-node-a" class="graph-node purple" cx="30" cy="15" r="4" />
+                                            <circle id="flt-node-d" class="graph-node purple" cx="70" cy="50" r="4" />
+                                            <circle id="flt-node-s" class="graph-node purple" cx="130" cy="50" r="4" />
+                                            <circle id="flt-node-r" class="graph-node purple" cx="200" cy="90" r="4" />
+                                        </svg>
+                                    </div>
+
+                                    <div class="knob-matrix">
+                                        <div class="knob-container purple" data-cc="45" data-min="0" data-max="127"
+                                            data-default="10" data-label="ATTACK"></div>
+                                        <div class="knob-container purple" data-cc="46" data-min="0" data-max="127"
+                                            data-default="50" data-label="DECAY"></div>
+                                        <div class="knob-container purple" data-cc="47" data-min="0" data-max="127"
+                                            data-default="64" data-label="SUSTAIN"></div>
+                                        <div class="knob-container purple" data-cc="48" data-min="0" data-max="127"
+                                            data-default="40" data-label="RELEASE"></div>
+                                        <div class="knob-container purple" data-cc="51" data-min="0" data-max="127"
+                                            data-default="100" data-label="VELOCITY"></div>
+                                    </div>
+                                </div>
+
+                                <!-- Right Column: KEYTRK DEPTH stacked above KEYTRKEXP -->
+                                <div class="stacked-knobs-col">
+                                    <div class="knob-container purple" data-cc="62" data-min="0" data-max="127"
+                                        data-default="0" data-label="KEYTRK DEPTH"></div>
+                                    <div class="knob-container purple" data-cc="63" data-bipolar="true" data-min="0"
+                                        data-max="127" data-default="64" data-label="KEYTRKEXP"></div>
+                                </div>
+                            </div>
+                        </div>
+
+                        <!-- AMP ADSR ENVELOPE CARD -->
+                        <div id="amp-adsr-panel" class="glass-panel panel-card adsr-panel amp-adsr-panel">
+                            <div class="panel-header">
+                                <span class="panel-title cyan">Amp ADSR Envelope</span>
+                                <div class="switch-container cyan inline-header-switch" id="amp-legato-container">
+                                    <div class="switch-label">LEGATO</div>
+                                    <div class="switch-disc-area">
+                                        <label class="toggle-switch">
+                                            <input type="checkbox" id="amp-legato-switch" checked>
+                                            <span class="toggle-slider round"></span>
+                                        </label>
+                                    </div>
+                                </div>
+                            </div>
+
+                            <div class="graph-display-box">
+                                <svg id="amp-env-svg" viewBox="0 0 300 100" preserveAspectRatio="xMidYMid meet">
+                                    <line x1="0" y1="50" x2="300" y2="50" class="grid-line" />
+                                    <line x1="100" y1="0" x2="100" y2="100" class="grid-line" />
+                                    <line x1="200" y1="0" x2="200" y2="100" class="grid-line" />
+                                    <path id="amp-env-path" class="env-curve-cyan" d="M 0 100 L 300 100 Z" />
+                                    <circle id="amp-node-a" class="graph-node" cx="30" cy="15" r="4" />
+                                    <circle id="amp-node-d" class="graph-node" cx="70" cy="50" r="4" />
+                                    <circle id="amp-node-s" class="graph-node" cx="130" cy="50" r="4" />
+                                    <circle id="amp-node-r" class="graph-node" cx="200" cy="90" r="4" />
+                                </svg>
+                            </div>
+
+                            <div class="knob-matrix">
+                                <div class="knob-container" data-cc="41" data-min="0" data-max="127" data-default="20"
+                                    data-label="ATTACK"></div>
+                                <div class="knob-container" data-cc="42" data-min="0" data-max="127" data-default="40"
+                                    data-label="DECAY"></div>
+                                <div class="knob-container" data-cc="43" data-min="0" data-max="127" data-default="80"
+                                    data-label="SUSTAIN"></div>
+                                <div class="knob-container" data-cc="44" data-min="0" data-max="127" data-default="30"
+                                    data-label="RELEASE"></div>
+                                <div class="knob-container" data-cc="50" data-min="0" data-max="127" data-default="100"
+                                    data-label="VELOCITY"></div>
+                            </div>
+                        </div>
+                    </div> <!-- end synth-engine-eg-stack -->
+                </div> <!-- end synth-engine-dual-columns -->
+
+                <!-- BOTTOM ROW: PITCH EG -->
+                <div class="synth-engine-row-2">
+                    <!-- PITCH EG CARD -->
+                    <div id="pitch-eg-panel" class="glass-panel panel-card pitch-eg-panel">
+                        <div class="panel-header" style="justify-content: flex-start; gap: 14px; align-items: center;">
+                            <span class="panel-title amber" style="white-space: nowrap;">PITCH EG</span>
+                        </div>
+
+                        <div class="pitch-eg-body">
+                            <!-- Graphic Display with Grab Nodes -->
+                            <div class="graph-display-box pitch-eg-graph-box">
+                                <svg id="pitch-eg-svg" viewBox="0 0 190 80" preserveAspectRatio="xMidYMid meet">
+                                    <line x1="0" y1="40" x2="190" y2="40" class="grid-line" />
+                                    <line x1="63" y1="0" x2="63" y2="80" class="grid-line" />
+                                    <line x1="126" y1="0" x2="126" y2="80" class="grid-line" />
+                                    <path id="pitch-eg-path" class="env-curve-amber" d="M 8 40 L 182 40" />
+                                    <circle id="pitch-node-a" class="graph-node amber" cx="35" cy="12" r="4" />
+                                    <circle id="pitch-node-d" class="graph-node amber" cx="95" cy="70" r="4" />
+                                    <circle id="pitch-node-s" class="graph-node amber" cx="125" cy="70" r="4" />
+                                </svg>
+                            </div>
+
+                            <!-- Knobs Row: ATK, DCY, SUST shifted left, larger DEPTH knob -->
+                            <div class="pitch-eg-controls-row">
+                                <div class="pitch-eg-knobs-left">
+                                    <div class="knob-container compact amber" data-cc="31" data-min="0" data-max="127"
+                                        data-default="0" data-label="ATTACK" id="pitch-atk-knob"></div>
+                                    <div class="knob-container compact amber" data-cc="32" data-min="0" data-max="127"
+                                        data-default="30" data-label="DECAY" id="pitch-dcy-knob"></div>
+                                    <div class="knob-container compact amber" data-cc="33" data-min="0" data-max="127"
+                                        data-default="0" data-label="SUSTAIN" id="pitch-sust-knob"></div>
+                                </div>
+                                <div class="knob-container amber" data-cc="30" data-bipolar="true" data-min="0"
+                                    data-max="126" data-default="63" data-label="DEPTH" id="pitch-depth-knob">
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                </div> <!-- end synth-engine-row-2 -->
+
+            </div>
+        </div>
+
+        <!-- ================================================================
+             TAB 2: ARPEGGIATOR & EFFECTS
+             ================================================================ -->
+        <div id="tab-effects" class="tab-content">
+            <div class="synth-grid">
+
+                <!-- DELAY -->
+                <div class="glass-panel panel-card" style="width: fit-content;" id="panel-delay">
+                    <div class="panel-header">
+                        <span class="panel-title cyan" id="title-delay">DELAY</span>
+                        <div style="display: flex; align-items: center; gap: 12px;">
+                            <div class="switch-container inline-header-switch" id="delay-switch-container">
+                                <div class="switch-disc-area">
+                                    <label class="toggle-switch">
+                                        <input type="checkbox" id="delay-switch" checked>
+                                        <span class="toggle-slider round"></span>
+                                    </label>
+                                </div>
+                                <div class="switch-label">ON</div>
+                            </div>
+                            <select id="delay-mode-select" class="custom-select">
+                                <option value="0">SINGLE</option>
+                                <option value="1">PING PONG</option>
+                                <option value="2">DUAL TAP</option>
+                                <option value="3">SPACE 1</option>
+                                <option value="4">SPACE 2</option>
+                                <option value="5">SPACE 3</option>
+                            </select>
+                        </div>
+                    </div>
+
+                    <div id="delay-knobs">
+                        <div class="knob-matrix" style="flex-wrap: nowrap; justify-content: center;">
+                            <div class="knob-container" data-cc="14" data-min="0" data-max="127" data-default="64"
+                                data-label="TIME"></div>
+                            <div class="knob-container" data-cc="15" data-min="0" data-max="127" data-default="45"
+                                data-label="FEEDBACK"></div>
+                            <div class="knob-container" data-cc="16" data-min="0" data-max="127" data-default="50"
+                                data-label="WET MIX"></div>
+                        </div>
+                        <div class="knob-matrix" style="flex-wrap: nowrap; justify-content: center;">
+                            <div class="knob-container" data-cc="19" data-min="0" data-max="127" data-default="30"
+                                data-label="XPAND"></div>
+                            <div class="knob-container" data-cc="18" data-min="0" data-max="127" data-default="20"
+                                data-label="WOW/FLUT"></div>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- CHORUS & REVERB -->
+                <div class="glass-panel panel-card" style="width: fit-content;" id="panel-chorus-reverb">
+                    <div class="panel-header">
+                        <span class="panel-title"><span style="color: var(--accent-cyan);"
+                                id="title-chorus">CHORUS</span> <span style="color: #ffffff;">&amp;</span> <span
+                                style="color: #ff3366;" id="title-reverb">REVERB</span></span>
+                    </div>
+
+                    <div id="chorus-reverb-body">
+                        <!-- Chorus Row -->
+                        <div class="knob-matrix chorus-reverb-row" style="flex-wrap: nowrap; align-items: flex-start;">
+                            <div id="chorus-knobs" style="display: flex; gap: 20px; align-items: center;">
+                                <div class="knob-container cyan" data-cc="91" data-min="0" data-max="127"
+                                    data-default="30" data-label="CHO RATE"></div>
+                                <div class="knob-container cyan" data-cc="92" data-min="0" data-max="127"
+                                    data-default="50" data-label="CHO DEPTH"></div>
+                                <div class="knob-container cyan" data-cc="93" data-min="0" data-max="127"
+                                    data-default="0" data-label="CHO MIX"></div>
+                            </div>
+                            <div class="chorus-controls-col">
+                                <div class="switch-container cyan" id="chorus-switch-container">
+                                    <div class="switch-label">CHORUS</div>
+                                    <div class="switch-disc-area">
+                                        <label class="toggle-switch">
+                                            <input type="checkbox" id="chorus-switch">
+                                            <span class="toggle-slider round"></span>
+                                        </label>
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+
+                        <!-- Reverb Row -->
+                        <div class="knob-matrix chorus-reverb-row" style="flex-wrap: nowrap; align-items: flex-start;">
+                            <div id="reverb-knobs" style="display: flex; gap: 20px; align-items: center;">
+                                <div class="knob-container red" data-cc="87" data-min="0" data-max="127"
+                                    data-default="64" data-label="RVB DECAY"></div>
+                                <div class="knob-container red" data-cc="88" data-min="0" data-max="127"
+                                    data-default="40" data-label="RVB DAMP"></div>
+                                <div class="knob-container red" data-cc="89" data-min="0" data-max="127"
+                                    data-default="50" data-label="RVB MIX"></div>
+                            </div>
+                            <div class="reverb-controls-col">
+                                <div class="switch-container red" id="reverb-switch-container">
+                                    <div class="switch-label">REVERB</div>
+                                    <div class="switch-disc-area">
+                                        <label class="toggle-switch">
+                                            <input type="checkbox" id="reverb-switch" checked>
+                                            <span class="toggle-slider round"></span>
+                                        </label>
+                                    </div>
+                                </div>
+                                <select id="reverb-mode-select" class="custom-select red-select" style="width: 100%;">
+                                    <option value="0">ROOM</option>
+                                    <option value="1" selected>HALL</option>
+                                    <option value="2">PLATE</option>
+                                    <option value="3">SPRING</option>
+                                    <option value="4">SHIMMER</option>
+                                    <option value="5">SPACE</option>
+                                </select>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- ARPEGGIATOR CARD -->
+                <div id="panel-arp" class="glass-panel panel-card arp-card" style="width: fit-content;">
+                    <div class="panel-header arp-panel-header">
+                        <span class="panel-title amber">Arpeggiator</span>
+                        <div class="switch-container amber inline-header-switch">
+                            <div class="switch-disc-area">
+                                <label class="toggle-switch">
+                                    <input type="checkbox" id="arp-switch">
+                                    <span class="toggle-slider round"></span>
+                                </label>
+                            </div>
+                            <div class="switch-label" id="arp-switch-label">OFF</div>
+                        </div>
+                    </div>
+
+                    <!-- Arp Controls Container (greyed out when OFF) -->
+                    <div id="arp-controls-container" class="arp-controls-container arp-disabled">
+                        <!-- 1. Tempo Knob (Standard Size, Value on Top) -->
+                        <div class="knob-container amber" id="arp-tempo-knob" data-cc="35" data-min="0" data-max="127"
+                            data-default="51" data-bpm="true" data-label="TEMPO"></div>
+
+                        <!-- 2. Stacked switches: ArpHold switch above Octave Plus switch -->
+                        <div class="arp-switches-col">
+                            <div class="switch-container amber inline-header-switch" style="width: 100%;">
+                                <div class="switch-disc-area">
+                                    <label class="toggle-switch">
+                                        <input type="checkbox" id="arp-hold-switch">
+                                        <span class="toggle-slider round"></span>
+                                    </label>
+                                </div>
+                                <div class="switch-label">ARP HOLD</div>
+                            </div>
+                            <div class="switch-container amber inline-header-switch" style="width: 100%;">
+                                <div class="switch-disc-area">
+                                    <label class="toggle-switch">
+                                        <input type="checkbox" id="arp-octplus-switch">
+                                        <span class="toggle-slider round"></span>
+                                    </label>
+                                </div>
+                                <div class="switch-label">OCTAVE +</div>
+                            </div>
+                        </div>
+
+                        <!-- 3. Stacked Dropdowns: Note Size, Arp Mode below Note Size, Scale below Arp Mode -->
+                        <div class="arp-dropdowns-col">
+                            <!-- NoteSize Dropdown -->
+                            <div class="arp-select-group" style="position: relative; z-index: 30;">
+                                <span class="arp-select-label">NOTE SIZE</span>
+                                <select id="arp-notesize-select" class="custom-select arp-size-select">
+                                    <option value="0">1/1</option>
+                                    <option value="1">1/2</option>
+                                    <option value="2" selected>1/4</option>
+                                    <option value="3">1/8</option>
+                                    <option value="4">1/16</option>
+                                    <option value="5">1/32</option>
+                                </select>
+                            </div>
+
+                            <!-- ArpMode Dropdown -->
+                            <div class="arp-select-group" style="position: relative; z-index: 20;">
+                                <span class="arp-select-label">ARP MODE</span>
+                                <select id="arp-mode-select" class="custom-select arp-mode-select">
+                                    <option value="0" selected>UP</option>
+                                    <option value="1">DOWN</option>
+                                    <option value="2">BOUNCE</option>
+                                    <option value="3">UP SCL-QNT</option>
+                                    <option value="4">DOWN SCL-QNT</option>
+                                    <option value="5">BOUNCE SCL-QNT</option>
+                                    <option value="6">UP SCL-WLK</option>
+                                    <option value="7">DOWN SCL-WLK</option>
+                                    <option value="8">BOUNCE SCL-WLK</option>
+                                </select>
+                            </div>
+
+                            <!-- Scale Dropdown -->
+                            <div class="arp-select-group" style="position: relative; z-index: 10;">
+                                <span class="arp-select-label">SCALE</span>
+                                <select id="arp-scale-select" class="custom-select arp-scale-select">
+                                    <option value="0" selected>OFF</option>
+                                    <option value="1">MAJ (Major)</option>
+                                    <option value="2">MIN (Minor)</option>
+                                    <option value="3">PMJ (Pentatonic Maj)</option>
+                                    <option value="4">PMN (Pentatonic Min)</option>
+                                    <option value="5">DOR (Dorian)</option>
+                                    <option value="6">PHR (Phrygian)</option>
+                                    <option value="7">LYD (Lydian)</option>
+                                    <option value="8">MIX (Mixolydian)</option>
+                                </select>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- PHASER -->
+                <div class="glass-panel panel-card" style="width: fit-content;" id="panel-phaser">
+                    <div class="panel-header">
+                        <span class="panel-title purple" id="title-phaser">PHASER</span>
+                        <div class="switch-container purple inline-header-switch" id="phaser-switch-container">
+                            <div class="switch-disc-area">
+                                <label class="toggle-switch">
+                                    <input type="checkbox" id="phaser-switch">
+                                    <span class="toggle-slider round"></span>
+                                </label>
+                            </div>
+                            <div class="switch-label">ON</div>
+                        </div>
+                    </div>
+
+                    <div id="phaser-knobs" class="phaser-body-layout">
+                        <!-- Top Row: RATE & DEPTH -->
+                        <div class="phaser-knob-row">
+                            <div class="knob-container purple" data-cc="27" data-min="0" data-max="127"
+                                data-default="35" data-label="RATE"></div>
+                            <div class="knob-container purple" data-cc="28" data-min="0" data-max="127"
+                                data-default="70" data-label="DEPTH"></div>
+                        </div>
+
+                        <!-- Stages Drop Box (between rows, no label) -->
+                        <div class="phaser-stages-wrap">
+                            <select id="phaser-stages-select" class="custom-select purple-select">
+                                <option value="0">4 STAGE</option>
+                                <option value="1" selected>8 STAGE</option>
+                                <option value="2">12 STAGE</option>
+                            </select>
+                        </div>
+
+                        <!-- Bottom Row: FEEDBACK & WET MIX -->
+                        <div class="phaser-knob-row">
+                            <div class="knob-container purple" data-cc="29" data-min="0" data-max="127"
+                                data-default="50" data-label="FEEDBACK"></div>
+                            <div class="knob-container purple" data-cc="109" data-min="0" data-max="127"
+                                data-default="76" data-label="WET MIX"></div>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- RING MODULATOR -->
+                <div id="panel-ringmod" class="glass-panel panel-card" style="width: fit-content;">
+                    <div class="panel-header">
+                        <span class="panel-title amber" id="title-ringmod">RING MODULATOR</span>
+                        <div class="switch-container amber" id="ringmod-switch-container">
+                            <div class="switch-label">RING ON</div>
+                            <div class="switch-disc-area">
+                                <label class="toggle-switch">
+                                    <input type="checkbox" id="ringmod-switch">
+                                    <span class="toggle-slider round"></span>
+                                </label>
+                            </div>
+                        </div>
+                    </div>
+
+                    <div id="ringmod-knobs" class="ringmod-body-layout">
+                        <!-- Top Row: FREQ & DPTH>PITCH-EG -->
+                        <div class="knob-container amber" data-cc="103" data-min="0" data-max="127" data-default="60"
+                            data-label="FREQ"></div>
+                        <div class="knob-container amber" data-cc="104" data-min="0" data-max="127" data-default="100"
+                            data-label="DPTH>PITCH-EG"></div>
+
+                        <!-- Middle: KEY TRK Switch (label below switch) -->
+                        <div class="ringmod-switch-wrap">
+                            <div class="switch-container amber" id="ringmod-trk-container">
+                                <div class="switch-disc-area">
+                                    <label class="toggle-switch">
+                                        <input type="checkbox" id="ringmod-trk">
+                                        <span class="toggle-slider round"></span>
+                                    </label>
+                                </div>
+                                <div class="switch-label">KEY TRK</div>
+                            </div>
+                        </div>
+
+                        <!-- Bottom Row: LFO DEPTH & WET MIX -->
+                        <div class="knob-container amber" data-cc="106" data-min="0" data-max="127" data-default="0"
+                            data-label="LFO DEPTH"></div>
+                        <div class="knob-container amber" data-cc="105" data-min="0" data-max="127" data-default="50"
+                            data-label="WET MIX"></div>
+                    </div>
+                </div>
+
+                <!-- AUTO-PAN / PANNING -->
+                <div id="panel-pan" class="glass-panel panel-card" style="width: fit-content; min-width: 240px;">
+                    <div class="panel-header">
+                        <span class="panel-title cyan" id="title-pan">PANNING</span>
+                        <div class="switch-container cyan inline-header-switch" id="pan-switch-container">
+                            <div class="switch-disc-area">
+                                <label class="toggle-switch">
+                                    <input type="checkbox" id="pan-switch">
+                                    <span class="toggle-slider round"></span>
+                                </label>
+                            </div>
+                            <div class="switch-label">ON</div>
+                        </div>
+                    </div>
+
+                    <div id="pan-body" class="pan-body-layout"
+                        style="display: flex; flex-direction: column; gap: 10px;">
+                        <!-- Mode Selector Dropdown -->
+                        <div class="pan-mode-wrap">
+                            <select id="pan-mode-select" class="custom-select cyan-select" style="width: 100%;">
+                                <option value="0" selected>0: OFF (Bypass)</option>
+                                <option value="1">1: STATIC</option>
+                                <option value="2">2: FLT CROSS</option>
+                                <option value="3">3: FLT BOUNCE</option>
+                                <option value="4">4: AMP CROSS</option>
+                                <option value="5">5: AMP BOUNCE</option>
+                                <option value="6">6: FLT LFO</option>
+                                <option value="7">7: AMP LFO</option>
+                                <option value="8">8: VIBR LFO</option>
+                                <option value="9">9: LFO TRI</option>
+                                <option value="10">10: LFO SINE</option>
+                                <option value="11">11: LFO RAMP</option>
+                                <option value="12">12: PING-PONG</option>
+                                <option value="13">13: RAND NOTE</option>
+                                <option value="14">14: ALT VOICE</option>
+                                <option value="15">15: KEYTRACK</option>
+                                <option value="16">16: PITCH CROSS</option>
+                            </select>
+                        </div>
+
+                        <!-- Knobs: DEPTH, RATE, CENTER -->
+                        <div class="knob-matrix" style="flex-wrap: nowrap; justify-content: center; gap: 14px;">
+                            <div class="knob-container cyan" id="pan-depth-knob" data-pan-param="depth" data-min="0"
+                                data-max="127" data-default="64" data-val="64" data-label="DEPTH"></div>
+                            <div class="knob-container cyan" id="pan-rate-knob" data-pan-param="rate" data-min="0"
+                                data-max="127" data-default="64" data-val="64" data-label="RATE / SLEW"></div>
+                            <div class="knob-container cyan" id="pan-center-knob" data-pan-param="center"
+                                data-bipolar="true" data-min="0" data-max="127" data-default="64" data-val="64"
+                                data-label="CENTER"></div>
+                        </div>
+
+                        <!-- Selectors: ENV MOD & POLARITY -->
+                        <div class="pan-selectors-row"
+                            style="display: flex; gap: 10px; align-items: center; justify-content: space-between;">
+                            <div style="display: flex; flex-direction: column; gap: 2px; flex: 1;">
+                                <span
+                                    style="font-size: 9.5px; color: var(--accent-cyan); font-weight: 600; letter-spacing: 0.5px;">ENV
+                                    MOD</span>
+                                <select id="pan-env-select" class="custom-select cyan-select"
+                                    style="width: 100%; font-size: 11px; padding: 3px 6px;">
+                                    <option value="0" selected>NONE</option>
+                                    <option value="1">FLT EG</option>
+                                    <option value="2">AMP EG</option>
+                                    <option value="3">VELOCITY</option>
+                                </select>
+                            </div>
+                            <div style="display: flex; flex-direction: column; gap: 2px; flex: 1;">
+                                <span
+                                    style="font-size: 9.5px; color: var(--accent-cyan); font-weight: 600; letter-spacing: 0.5px;">POLARITY</span>
+                                <select id="pan-pol-select" class="custom-select cyan-select"
+                                    style="width: 100%; font-size: 11px; padding: 3px 6px;">
+                                    <option value="0" selected>NORMAL</option>
+                                    <option value="1">INVERT</option>
+                                    <option value="2">ALTERNATE</option>
+                                </select>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- MOD WHEELS -->
+                <div id="panel-modwheels" class="glass-panel panel-card lime-card"
+                    style="width: fit-content; min-width: 220px;">
+                    <div class="panel-header" style="justify-content: center;">
+                        <span class="panel-title lime">MODWHEELS</span>
+                    </div>
+
+                    <div style="display: flex; flex-direction: column; gap: 12px;">
+                        <div id="modwheel-group-1" class="modwheel-group" style="position: relative; z-index: 30;">
+                            <label class="modwheel-label">MODWHEEL 1</label>
+                            <select id="modwheel-1-select" class="custom-select lime-select" style="width: 100%;">
+                                <option value="0">OFF</option>
+                                <option value="1">VbrDepth</option>
+                                <option value="2">TremloDepth</option>
+                                <option value="3">Filt Cutoff</option>
+                                <option value="4">FltrLFOdpth</option>
+                                <option value="5">FltrLFOspd</option>
+                                <option value="6">Vibrt Speed</option>
+                                <option value="7">TremloSpeed</option>
+                                <option value="8">PWM Depth</option>
+                                <option value="9">PWM Speed</option>
+                                <option value="10">PhaserSpeed</option>
+                                <option value="11">Osc1-Freq</option>
+                                <option value="12">Osc2-Freq</option>
+                            </select>
+                        </div>
+
+                        <div id="modwheel-group-2" class="modwheel-group" style="position: relative; z-index: 20;">
+                            <label class="modwheel-label">MODWHEEL 2</label>
+                            <select id="modwheel-2-select" class="custom-select lime-select" style="width: 100%;">
+                                <option value="0">OFF</option>
+                                <option value="1">VbrDepth</option>
+                                <option value="2">TremloDepth</option>
+                                <option value="3">Filt Cutoff</option>
+                                <option value="4">FltrLFOdpth</option>
+                                <option value="5">FltrLFOspd</option>
+                                <option value="6">Vibrt Speed</option>
+                                <option value="7">TremloSpeed</option>
+                                <option value="8">PWM Depth</option>
+                                <option value="9">PWM Speed</option>
+                                <option value="10">PhaserSpeed</option>
+                                <option value="11">Osc1-Freq</option>
+                                <option value="12">Osc2-Freq</option>
+                            </select>
+                        </div>
+
+                        <div id="modwheel-group-3" class="modwheel-group" style="position: relative; z-index: 10;">
+                            <label class="modwheel-label">MODWHEEL 3</label>
+                            <select id="modwheel-3-select" class="custom-select lime-select" style="width: 100%;">
+                                <option value="0">OFF</option>
+                                <option value="1">VbrDepth</option>
+                                <option value="2">TremloDepth</option>
+                                <option value="3">Filt Cutoff</option>
+                                <option value="4">FltrLFOdpth</option>
+                                <option value="5">FltrLFOspd</option>
+                                <option value="6">Vibrt Speed</option>
+                                <option value="7">TremloSpeed</option>
+                                <option value="8">PWM Depth</option>
+                                <option value="9">PWM Speed</option>
+                                <option value="10">PhaserSpeed</option>
+                                <option value="11">Osc1-Freq</option>
+                                <option value="12">Osc2-Freq</option>
+                            </select>
+                        </div>
+                    </div>
+                </div>
+
+            </div>
+        </div>
+
+        <!-- ================================================================
+             TAB 3: TRANCE GATER & ARPEGGIATOR (32-Step Expressive Matrix)
+             ================================================================ -->
+        <div id="tab-gater" class="tab-content">
+            <div class="glass-panel panel-card gater-card">
+                <div class="panel-header">
+                    <div style="display: flex; gap: 14px; align-items: center;">
+                        <span class="panel-title amber">EPIC Trance Gater (32-Step)</span>
+                    </div>
+                    <div style="display: flex; gap: 14px; align-items: center;">
+                        <div class="switch-container amber inline-header-switch">
+                            <div class="switch-disc-area">
+                                <label class="toggle-switch">
+                                    <input type="checkbox" id="gater-switch">
+                                    <span class="toggle-slider round"></span>
+                                </label>
+                            </div>
+                            <div class="switch-label" id="gater-switch-label">OFF</div>
+                        </div>
+
+                        <div id="gater-header-controls" style="display: flex; gap: 14px; align-items: center;">
+                            <div class="midi-select-wrap">
+                                <span>STEPS:</span>
+                                <span id="gater-active-steps-val" class="hardware-badge">16</span>
+                                <input type="range" id="gater-active-steps-range" min="1" max="32" value="16"
+                                    style="width: 80px; accent-color: var(--accent-amber);">
+                            </div>
+
+                            <div class="midi-select-wrap">
+                                <span>NOTE SIZE:</span>
+                                <select id="gater-size-select" class="custom-select gater-size-select">
+                                    <option value="0">1/1</option>
+                                    <option value="1">1/2</option>
+                                    <option value="2">1/4</option>
+                                    <option value="3">1/8</option>
+                                    <option value="4" selected>1/16</option>
+                                    <option value="5">1/32</option>
+                                </select>
+                            </div>
+
+                            <div class="midi-select-wrap">
+                                <span>HEX:</span>
+                                <span id="gater-hex-val" class="hardware-badge">0xEAEA</span>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- 32-Step Expressive Pad Grid & Action Buttons (inside gater-controls-container) -->
+                <div id="gater-controls-container" class="gater-controls-container">
+                    <div id="gater-pad-grid" class="gater-step-grid"></div>
+
+                    <div
+                        style="display: flex; justify-content: space-between; align-items: center; border-top: 1px solid rgba(255,255,255,0.06); padding-top: 14px;">
+                        <div style="display: flex; gap: 8px; align-items: center; flex-wrap: wrap;">
+                            <button id="gater-btn-clear" class="btn-scan">Clear</button>
+                            <button id="gater-btn-fill" class="btn-scan">Fill All</button>
+                            <button id="gater-btn-tied-trance" class="btn-scan"
+                                style="background: rgba(245, 158, 11, 0.2); border-color: rgba(245, 158, 11, 0.5); color: #fbbf24;"
+                                title="Set authentic tied-trance rhythm (---)">Tied Trance</button>
+                            <button id="gater-btn-invert" class="btn-scan">Invert</button>
+                            <div style="width: 1px; height: 18px; background: rgba(255,255,255,0.15); margin: 0 4px;">
+                            </div>
+                            <div class="knob-container compact amber" id="gater-tempo-knob" data-cc="35" data-min="0"
+                                data-max="127" data-default="51" data-bpm="true" data-label="TEMPO"></div>
+                            <span id="gater-sync-status"
+                                style="font-size: 11px; font-family: var(--font-mono); color: #fbbf24; margin-left: 6px;"></span>
+                        </div>
+
+                        <div class="knob-matrix" style="margin: 0;">
+                            <div class="knob-container compact amber" data-cc="114" data-min="0" data-max="127"
+                                data-default="10" data-label="SLEW RATE"></div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- ================================================================
+             TAB 4: STEP SEQUENCER (16-Step Pitch Grid & Ties, SysEx API)
+             ================================================================ -->
+        <div id="tab-sequencer" class="tab-content">
+            <div class="glass-panel panel-card">
+                <div class="panel-header seq-panel-header">
+                    <div class="seq-header-title-group">
+                        <span class="panel-title cyan">EPIC Sequencer (32-Step)</span>
+                        <span id="seq-super-osc-badge" class="seq-blocked-badge" style="display: none;"><span>Super Osc
+                                Active.</span><span>Sequencer Disabled</span></span>
+                    </div>
+
+                    <!-- Step Record Toolbar -->
+                    <div class="seq-step-rec-toolbar">
+                        <button id="seq-btn-step-rec" class="btn-step-rec" type="button"
+                            title="Toggle Step Record Mode (Click to arm/disarm; input notes to record and advance)">&#9679;
+                            STEP REC</button>
+                        <button id="seq-btn-rest" class="btn-step-rec-ctrl" type="button"
+                            title="Set current step to REST and advance cursor">REST</button>
+                        <button id="seq-btn-tie" class="btn-step-rec-ctrl" type="button"
+                            title="Toggle TIE for current step">TIE</button>
+                        <button id="seq-btn-clear" class="btn-step-rec-ctrl" type="button"
+                            title="Clear all steps to REST">CLEAR</button>
+                        <span id="seq-rec-cursor-label" class="seq-rec-label">STEP: --</span>
+                    </div>
+
+                    <div class="seq-header-controls-group">
+                        <div class="midi-select-wrap">
+                            <span>PLAY MODE:</span>
+                            <select id="seq-playmode-select" class="custom-select">
+                                <option value="0">OFF</option>
+                                <option value="1">KEY</option>
+                                <option value="2">HOLD</option>
+                                <option value="3">FREE</option>
+                            </select>
+                        </div>
+
+                        <div class="midi-select-wrap">
+                            <span>NOTE SIZE:</span>
+                            <select id="seq-notesize-select" class="custom-select">
+                                <option value="0">1/1</option>
+                                <option value="1">1/2</option>
+                                <option value="2">1/4</option>
+                                <option value="3" selected>1/8</option>
+                                <option value="4">1/16</option>
+                                <option value="5">1/32</option>
+                            </select>
+                        </div>
+
+                        <div class="midi-select-wrap">
+                            <span>LOOP:</span>
+                            <select id="seq-loop-select" class="custom-select">
+                                <option value="0">Fwd (Forward)</option>
+                                <option value="1">Rev (Reverse)</option>
+                                <option value="2">Bnce (Bounce)</option>
+                                <option value="3">Brwn (Brownian Walk)</option>
+                            </select>
+                        </div>
+
+                        <div class="midi-select-wrap">
+                            <span>SCALE:</span>
+                            <select id="seq-scale-select" class="custom-select">
+                                <option value="0">OFF</option>
+                                <option value="1">MAJ (Major)</option>
+                                <option value="2">MIN (Minor)</option>
+                                <option value="3">PMJ (Pentatonic Maj)</option>
+                                <option value="4">PMN (Pentatonic Min)</option>
+                                <option value="5">DOR (Dorian)</option>
+                                <option value="6">PHR (Phrygian)</option>
+                                <option value="7">LYD (Lydian)</option>
+                                <option value="8">MIX (Mixolydian)</option>
+                            </select>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- BeatLoop Multi-Quadrant Bar -->
+                <div class="seq-beatloop-section">
+                    <div class="seq-beatloop-header">
+                        <div class="seq-beatloop-title">
+                            <span class="beatloop-label">BEAT LOOP:</span>
+                            <span class="beatloop-badge" id="seq-beatloop-badge">ALL (1-32)</span>
+                        </div>
+                        <div class="seq-beatloop-actions">
+                            <button id="seq-beatloop-mode-btn" class="seq-bl-mode-btn single-mode" type="button"
+                                title="Switch between SINGLE (Beat Jump) and MULTI (Combinations) modes">
+                                <span class="bl-mode-tag">MODE:</span>
+                                <span id="seq-bl-mode-text" class="bl-mode-val">SINGLE</span>
+                            </button>
+                            <button id="seq-beatloop-all-btn" class="seq-beat-all-btn active" type="button"
+                                title="Toggle all beats (Full 32 steps)">ALL BEATS</button>
+                        </div>
+                    </div>
+                    <div class="seq-beatloop-grid">
+                        <button class="seq-beat-bar active" data-beat="1" type="button"
+                            title="Toggle Beat 1 (Steps 1-4)">
+                            <span class="beat-bar-title">BEAT 1</span>
+                            <span class="beat-bar-range">STEPS 1–4</span>
+                        </button>
+                        <button class="seq-beat-bar active" data-beat="2" type="button"
+                            title="Toggle Beat 2 (Steps 5-8)">
+                            <span class="beat-bar-title">BEAT 2</span>
+                            <span class="beat-bar-range">STEPS 5–8</span>
+                        </button>
+                        <button class="seq-beat-bar active" data-beat="3" type="button"
+                            title="Toggle Beat 3 (Steps 9-12)">
+                            <span class="beat-bar-title">BEAT 3</span>
+                            <span class="beat-bar-range">STEPS 9–12</span>
+                        </button>
+                        <button class="seq-beat-bar active" data-beat="4" type="button"
+                            title="Toggle Beat 4 (Steps 13-16)">
+                            <span class="beat-bar-title">BEAT 4</span>
+                            <span class="beat-bar-range">STEPS 13–16</span>
+                        </button>
+                        <button class="seq-beat-bar active" data-beat="5" type="button"
+                            title="Toggle Beat 5 (Steps 17-20)">
+                            <span class="beat-bar-title">BEAT 5</span>
+                            <span class="beat-bar-range">STEPS 17–20</span>
+                        </button>
+                        <button class="seq-beat-bar active" data-beat="6" type="button"
+                            title="Toggle Beat 6 (Steps 21-24)">
+                            <span class="beat-bar-title">BEAT 6</span>
+                            <span class="beat-bar-range">STEPS 21–24</span>
+                        </button>
+                        <button class="seq-beat-bar active" data-beat="7" type="button"
+                            title="Toggle Beat 7 (Steps 25-28)">
+                            <span class="beat-bar-title">BEAT 7</span>
+                            <span class="beat-bar-range">STEPS 25–28</span>
+                        </button>
+                        <button class="seq-beat-bar active" data-beat="8" type="button"
+                            title="Toggle Beat 8 (Steps 29-32)">
+                            <span class="beat-bar-title">BEAT 8</span>
+                            <span class="beat-bar-range">STEPS 29–32</span>
+                        </button>
+                    </div>
+                </div>
+
+                <!-- 16 Sequencer Pitch Cards -->
+                <div id="seq-grid-container" class="seq-grid-container"></div>
+
+                <div class="seq-knobs-wrapper">
+                    <div class="knob-matrix">
+                        <div class="knob-container cyan" data-cc="122" data-min="1" data-max="32" data-default="16"
+                            data-label="STEPS"></div>
+                        <div class="knob-container cyan" id="seq-tempo-knob" data-cc="35" data-min="0" data-max="127"
+                            data-default="51" data-bpm="true" data-label="TEMPO"></div>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- ================================================================
+             TAB 5: UTILITY & SYSEX (Global MIDI Sync, Routing, Live Monitors)
+             ================================================================ -->
+        <div id="tab-utility" class="tab-content">
+            <div class="utility-grid">
+
+                <!-- TOP ROW: GLOBAL HARDWARE MIDI CONFIGURATION -->
+                <div class="glass-panel panel-card utility-card">
+                    <div class="panel-header">
+                        <span class="panel-title cyan">Global Hardware MIDI Configuration</span>
+                        <span class="utility-badge">OLED PAGE 105 [3/5, 4/5, 5/5]</span>
+                    </div>
+
+                    <div class="utility-controls-row">
+                        <!-- Global External MIDI Sync (CC 36) -->
+                        <div class="utility-setting-box">
+                            <div class="utility-setting-header">
+                                <span class="setting-title">EXTERNAL MIDI CLOCK SYNC</span>
+                                <span class="setting-cc-tag">CC 36</span>
+                            </div>
+                            <div class="sync-switch-wrap">
+                                <button id="btn-midi-sync-toggle" class="sync-toggle-btn"
+                                    title="Toggle External MIDI Clock Sync (CC 36)">
+                                    <span class="sync-led" id="sync-active-led"></span>
+                                    <span id="sync-mode-text" class="sync-mode-text">INTERNAL CLOCK</span>
+                                </button>
+                                <div class="clock-indicator-wrap" title="Incoming MIDI Clock 0xF8 Ticks">
+                                    <span class="clock-pulse-dot" id="midi-clock-pulse-dot"></span>
+                                    <span class="clock-pulse-label">CLK 0xF8</span>
+                                </div>
+                            </div>
+                            <p class="utility-hint">
+                                Locks Arpeggiator, Trance Gater, and Step Sequencer to incoming 24-PPQN MIDI Clock.
+                            </p>
+                        </div>
+
+                        <!-- Hardware RX MIDI Channel (CC 113) -->
+                        <div class="utility-setting-box">
+                            <div class="utility-setting-header">
+                                <span class="setting-title">HARDWARE RX MIDI CHANNEL</span>
+                                <span class="setting-cc-tag">CC 113</span>
+                            </div>
+                            <div class="setting-input-wrap">
+                                <select id="utility-rx-channel-select" class="custom-select utility-select">
+                                    <option value="0">OMNI (Accept All Channels)</option>
+                                    <option value="1">Channel 1</option>
+                                    <option value="2">Channel 2</option>
+                                    <option value="3">Channel 3</option>
+                                    <option value="4">Channel 4</option>
+                                    <option value="5">Channel 5</option>
+                                    <option value="6">Channel 6</option>
+                                    <option value="7">Channel 7</option>
+                                    <option value="8">Channel 8</option>
+                                    <option value="9">Channel 9</option>
+                                    <option value="10">Channel 10</option>
+                                    <option value="11">Channel 11</option>
+                                    <option value="12">Channel 12</option>
+                                    <option value="13">Channel 13</option>
+                                    <option value="14">Channel 14</option>
+                                    <option value="15">Channel 15</option>
+                                    <option value="16">Channel 16</option>
+                                </select>
+                            </div>
+                            <p class="utility-hint">
+                                Filters all incoming notes and CCs. When set to 1-16, other channels are ignored.
+                            </p>
+                        </div>
+
+                        <!-- MIDI Routing & USB Interface Mode (CC 9) -->
+                        <div class="utility-setting-box">
+                            <div class="utility-setting-header">
+                                <span class="setting-title">MIDI ROUTING & USB INTERFACE</span>
+                                <span class="setting-cc-tag">CC 9</span>
+                            </div>
+                            <div class="setting-input-wrap">
+                                <select id="utility-routing-select" class="custom-select utility-select">
+                                    <option value="0">0: Synth Only (Direct Internal Engine)</option>
+                                    <option value="1">1: DIN -> USB Bridge (DIN In to USB Out + Synth)</option>
+                                    <option value="2">2: USB -> DIN Bridge (USB In to DIN Out + Synth)</option>
+                                    <option value="3">3: Full Duplex Bridge (USB &lt;-&gt; DIN Interface + Synth)
+                                    </option>
+                                </select>
+                            </div>
+                            <p class="utility-hint">
+                                Functions as a hardware 31,250 baud USB MIDI interface for DAWs and external outboard
+                                synthesizers.
+                            </p>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- MIDDLE ROW: DUAL HARDWARE MIDI MONITORS -->
+                <div class="glass-panel panel-card utility-card">
+                    <div class="panel-header">
+                        <div class="panel-title-group">
+                            <span class="panel-title purple">Real-Time MIDI Hardware Monitors</span>
+                            <span class="utility-badge">OLED PAGE 105 [1/5 & 2/5]</span>
+                        </div>
+                        <div class="monitor-actions">
+                            <button id="btn-monitor-clear" class="btn-lib small">CLEAR LOGS</button>
+                        </div>
+                    </div>
+
+                    <div class="monitors-dual-container">
+                        <!-- USB MIDI Monitor -->
+                        <div class="midi-monitor-pane">
+                            <div class="monitor-pane-header">
+                                <span class="monitor-icon">&#128268;</span>
+                                <span class="monitor-name">USB MIDI MONITOR</span>
+                                <div class="mon-dir-toggle" id="mon-usb-dir-toggle">
+                                    <button class="btn-mon-dir active" data-dir="all"
+                                        title="Show both Incoming (RX) and Outgoing (TX) MIDI">ALL</button>
+                                    <button class="btn-mon-dir" data-dir="in"
+                                        title="Show Incoming (RX) MIDI from hardware only">IN (RX)</button>
+                                    <button class="btn-mon-dir" data-dir="out"
+                                        title="Show Outgoing (TX) MIDI from GUI only">OUT (TX)</button>
+                                </div>
+                                <span class="monitor-type-badge cyan">PORT: USB FS</span>
+                            </div>
+                            <div class="monitor-readout-card">
+                                <div class="readout-col">
+                                    <span class="readout-label">STATUS</span>
+                                    <span id="mon-usb-status" class="readout-val">--</span>
+                                </div>
+                                <div class="readout-col">
+                                    <span class="readout-label">NOTE / CC</span>
+                                    <span id="mon-usb-note" class="readout-val">--</span>
+                                </div>
+                                <div class="readout-col">
+                                    <span class="readout-label">VEL / VAL</span>
+                                    <span id="mon-usb-vel" class="readout-val">--</span>
+                                </div>
+                                <div class="readout-col">
+                                    <span class="readout-label">RAW HEX</span>
+                                    <span id="mon-usb-hex" class="readout-val mono">--</span>
+                                </div>
+                            </div>
+                            <div class="monitor-log-box" id="mon-usb-log" data-filter="all">
+                                <div class="mon-log-empty">Listening for USB MIDI events...</div>
+                            </div>
+                        </div>
+
+                        <!-- DIN MIDI Monitor -->
+                        <div class="midi-monitor-pane">
+                            <div class="monitor-pane-header">
+                                <span class="monitor-icon">&#128279;</span>
+                                <span class="monitor-name">DIN (UART) MIDI MONITOR</span>
+                                <span class="monitor-type-badge purple">PORT: 5-PIN DIN (31.25k)</span>
+                            </div>
+                            <div class="monitor-readout-card">
+                                <div class="readout-col">
+                                    <span class="readout-label">STATUS</span>
+                                    <span id="mon-din-status" class="readout-val">--</span>
+                                </div>
+                                <div class="readout-col">
+                                    <span class="readout-label">NOTE / CC</span>
+                                    <span id="mon-din-note" class="readout-val">--</span>
+                                </div>
+                                <div class="readout-col">
+                                    <span class="readout-label">VEL / VAL</span>
+                                    <span id="mon-din-vel" class="readout-val">--</span>
+                                </div>
+                                <div class="readout-col">
+                                    <span class="readout-label">RAW HEX</span>
+                                    <span id="mon-din-hex" class="readout-val mono">--</span>
+                                </div>
+                            </div>
+                            <div class="monitor-log-box" id="mon-din-log">
+                                <div class="mon-log-empty">Mirroring hardware 5-pin DIN UART stream...</div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- BOTTOM ROW: SYSEX LIBRARIAN QUICK-BAR & SYSTEM DIAGNOSTICS -->
+                <div class="glass-panel panel-card utility-card">
+                    <div class="panel-header">
+                        <span class="panel-title amber">SysEx Librarian Tools &amp; Hardware Diagnostics</span>
+                        <span class="utility-badge">FIRMWARE BP_SynthProH523</span>
+                    </div>
+
+                    <div class="utility-bottom-grid">
+                        <!-- SysEx Quick Actions -->
+                        <div class="utility-sysex-actions">
+                            <div class="sysex-action-row">
+                                <button id="util-btn-backup-syx" class="btn-lib-action primary"
+                                    title="Download entire User Bank as .SYX">&#11123; BACKUP USER BANK (.SYX)</button>
+                                <button id="util-btn-restore-syx" class="btn-lib-action"
+                                    title="Send .SYX patch file to BeepySynth Pro">&#11121; RESTORE USER BANK
+                                    (.SYX)</button>
+                            </div>
+                            <div class="sysex-action-row">
+                                <button id="util-btn-open-librarian" class="btn-lib-action"
+                                    title="Open complete 256-Preset Librarian &amp; Drag-and-Drop Staging Drawer">&#128451;
+                                    OPEN 256-PRESET LIBRARIAN</button>
+                                <button id="util-btn-panic" class="btn-lib-action danger"
+                                    title="Send All Sound Off &amp; Reset CCs">&#9888; EMERGENCY PANIC / RESET</button>
+                            </div>
+                            <div class="sysex-action-row">
+                                <a href="controls-gallery.html" target="_blank" class="btn-lib-action"
+                                    style="text-decoration: none; text-align: center; background: rgba(0, 240, 255, 0.12); border-color: var(--accent-cyan); color: #fff; width: 100%; display: flex; align-items: center; justify-content: center; gap: 8px;"
+                                    title="Open interactive hardware controls and glassmorphism gallery">&#128065;
+                                    CONTROLS &amp; GLASS GALLERY (KNOBS, SWITCHES &amp; WHEELS)</a>
+                            </div>
+                        </div>
+
+                        <!-- System Hardware Diagnostics -->
+                        <div class="hardware-specs-card">
+                            <div class="spec-row"><span class="spec-k">MCU Architecture:</span><span
+                                    class="spec-v">STM32H523CET6 Cortex-M33 @ 250 MHz</span></div>
+                            <div class="spec-row"><span class="spec-k">Audio Engine:</span><span class="spec-v">48 kHz /
+                                    16-bit Stereo I2S DMA (Low-Priority)</span></div>
+                            <div class="spec-row"><span class="spec-k">Internal Storage:</span><span class="spec-v">512
+                                    KB Flash (128 Factory) + 32 KB EEPROM (128 User)</span></div>
+                            <div class="spec-row"><span class="spec-k">OLED Display:</span><span class="spec-v">128x64
+                                    SSD1306 via I2C DMA</span></div>
+                            <div class="spec-row"><span class="spec-k">MIDI Architecture:</span><span class="spec-v">USB
+                                    Class-Compliant + Optocoupled 5-Pin DIN USART1</span></div>
+                        </div>
+                    </div>
+                </div>
+
+            </div>
+        </div>
+
+    </main>
+
+    <!-- Interactive Virtual Keybed & Performance Controls -->
+    <section class="keybed-panel glass-panel">
+        <div class="keybed-perf-controls">
+            <!-- Pitch & Mod Wheels -->
+            <div class="wheels-container">
+                <div class="wheel-box">
+                    <div class="wheel-track" id="pitch-wheel-track" title="Pitch Bend (Spring-centered)">
+                        <div class="wheel-roller"></div>
+                        <div class="wheel-roller-needle" id="pitch-wheel-handle"></div>
+                        <div class="wheel-recess-shadow"></div>
+                    </div>
+                    <span class="wheel-label">PITCH</span>
+                </div>
+                <div class="wheel-box">
+                    <div class="wheel-track" id="mod-wheel-track" title="Modulation Wheel (CC 1)">
+                        <div class="wheel-roller"></div>
+                        <div class="wheel-roller-needle" id="mod-wheel-handle"></div>
+                        <div class="wheel-recess-shadow"></div>
+                    </div>
+                    <span class="wheel-label">MOD</span>
+                </div>
+            </div>
+
+            <!-- Octave Shift & Transpose & Bend Range -->
+            <div class="octave-controls">
+                <span class="perf-label">OCTAVE</span>
+                <div class="octave-btn-group">
+                    <button id="btn-oct-down" class="btn-oct" title="Octave Down [HotKey: Z]">-</button>
+                    <span id="octave-display" class="octave-readout">OCT: C3</span>
+                    <button id="btn-oct-up" class="btn-oct" title="Octave Up [HotKey: X]">+</button>
+                </div>
+                <button id="btn-panic-keybed" class="btn-panic compact" title="Panic: Stop All Notes">PANIC</button>
+                <div class="knob-container compact bend-range-knob" data-cc="108" data-min="1" data-max="24"
+                    data-default="12" data-bend="true" data-label="BEND RANGE" id="bend-range-knob"></div>
+            </div>
+        </div>
+
+        <!-- 25-Key Piano Surface -->
+        <div class="piano-surface-wrapper">
+            <div id="piano-keys-surface" class="piano-keys-surface"></div>
+        </div>
+    </section>
+
+    <!-- Footer Bar -->
+    <footer class="app-footer glass-panel">
+        <div>&copy; Beepy Synth Pro Web MIDI Controller &bull; Paired with BP_SynthProH523 Firmware</div>
+
+        <!-- Dynamic Test Background Switcher -->
+        <div class="bg-selector-wrap" id="bg-selector-wrap">
+            <label for="bg-image-select" class="bg-selector-label">
+                <span>🖼️</span> BACKGROUND:
+            </label>
+            <select id="bg-image-select" class="bg-select" title="Select test background from Test Pics folder">
+                <option value="none">None (Default Dark)</option>
+            </select>
+            <button id="btn-browse-bg-folder" class="btn-bg-action" title="Scan or add images from Test Pics folder">
+                📂 Scan / Add Pics
+            </button>
+            <input type="file" id="input-bg-folder" webkitdirectory directory multiple accept="image/*"
+                style="display: none;" />
+
+            <!-- Frost Control Slider -->
+            <div class="frost-control-wrap">
+                <label for="slider-frost" class="frost-label"
+                    title="Adjust card glass blur (0px = clear, 25px = heavy frost)">❄️ FROST:</label>
+                <input type="range" id="slider-frost" class="frost-slider" min="0" max="25" step="1" value="13"
+                    title="Adjust glass blur" />
+                <span id="frost-val-badge" class="frost-val-badge">13px</span>
+            </div>
+        </div>
+
+        <div id="midi-cc-display" class="midi-cc-display dimmed" title="Active MIDI Control Change">
+            <span class="cc-lbl">CC</span>
+            <span id="midi-cc-num" class="cc-num">--</span>
+            <span class="cc-sep">:</span>
+            <span id="midi-cc-val" class="cc-val">--</span>
+        </div>
+    </footer>
+
+    <!-- 256-Preset Librarian & Reordering Drawer Modal -->
+    <div id="preset-manager-modal" class="modal-backdrop hidden">
+        <div class="preset-modal-window glass-panel">
+            <!-- Modal Header -->
+            <div class="preset-modal-header">
+                <div class="preset-modal-title">
+                    <span class="modal-brand">PRESET LIBRARIAN</span>
+                    <span class="preset-count-tag">256 SLOTS (128 FLASH / 128 EEPROM)</span>
+                </div>
+                <!-- Bank Tabs -->
+                <div class="preset-bank-tabs">
+                    <button id="tab-bank-factory" class="bank-tab active" data-bank="0">FACTORY (BANK P)</button>
+                    <button id="tab-bank-user" class="bank-tab" data-bank="1">USER (BANK U)</button>
+                </div>
+                <!-- Librarian Toolbar Buttons -->
+                <div class="preset-modal-toolbar">
+                    <button id="btn-modal-arrow-nav" class="btn-lib active"
+                        title="Toggle Laptop Left/Right Arrow Keys for Auditioning Presets">◀▶ ARROW AUDITION:
+                        ON</button>
+                    <button id="btn-modal-device-sync" class="btn-lib active"
+                        title="Toggle Live Device Sync (ON: Selecting presets loads from hardware. OFF: Selecting presets loads from Web/Emulator library)">&#8646;
+                        DEVICE SYNC: ON</button>
+                    <button id="btn-pull-active-preset-modal" class="btn-lib"
+                        title="Pull active preset sound parameters directly from physical synth into Web Editor">&#8681;
+                        PULL ACTIVE</button>
+                    <button id="btn-push-active-preset-modal" class="btn-lib"
+                        title="Push active preset sound parameters directly to physical synth EEPROM">&#8679; PUSH
+                        ACTIVE</button>
+                    <button id="btn-sync-all-presets" class="btn-lib"
+                        title="Pull all 128 sound presets & names from physical H5">&#8635; SYNC ALL FROM H5</button>
+                    <button id="btn-upload-all-presets" class="btn-lib primary"
+                        title="Upload all 128 User Bank Presets from Browser to physical Synth Flash">&#8679; UPLOAD ALL
+                        TO H5</button>
+                    <button id="btn-export-syx" class="btn-lib" title="Download User Bank as .SYX">&#11123; BACKUP
+                        (.SYX)</button>
+                    <button id="btn-import-syx" class="btn-lib" title="Load .SYX File into Editor">&#11121; RESTORE
+                        (.SYX)</button>
+                    <input type="file" id="input-syx-file" accept=".syx,.bin" style="display:none;" />
+                    <button id="btn-save-all-presets" class="btn-lib"
+                        title="Save Modified User Patches to EEPROM">&#10003; COMMIT MODS</button>
+                    <button id="btn-close-preset-modal" class="btn-close-modal" title="Close Modal">&times;</button>
+                </div>
+            </div>
+
+            <!-- Staging Dock & Reordering Controls (Active across Factory & User Banks) -->
+            <div class="preset-reorder-bar" id="preset-reorder-bar">
+                <div class="staging-dock-wrap">
+                    <span class="staging-dock-label">STAGING DOCK (TEMPORARY HOLDING BINS):</span>
+                    <div class="staging-slots-container">
+                        <div class="dock-slot" data-dock="0" id="dock-slot-0" title="Drop preset here to stage">
+                            <span class="dock-tag">T1</span>
+                            <span class="dock-name">[ EMPTY ]</span>
+                            <button class="btn-dock-clear" title="Clear">&times;</button>
+                        </div>
+                        <div class="dock-slot" data-dock="1" id="dock-slot-1" title="Drop preset here to stage">
+                            <span class="dock-tag">T2</span>
+                            <span class="dock-name">[ EMPTY ]</span>
+                            <button class="btn-dock-clear" title="Clear">&times;</button>
+                        </div>
+                        <div class="dock-slot" data-dock="2" id="dock-slot-2" title="Drop preset here to stage">
+                            <span class="dock-tag">T3</span>
+                            <span class="dock-name">[ EMPTY ]</span>
+                            <button class="btn-dock-clear" title="Clear">&times;</button>
+                        </div>
+                        <div class="dock-slot" data-dock="3" id="dock-slot-3" title="Drop preset here to stage">
+                            <span class="dock-tag">T4</span>
+                            <span class="dock-name">[ EMPTY ]</span>
+                            <button class="btn-dock-clear" title="Clear">&times;</button>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="drag-mode-control">
+                    <span class="drag-mode-label">DRAG DROP MODE:</span>
+                    <select id="drag-mode-select" class="custom-select small">
+                        <option value="swap">SWAP (Exchange Slots)</option>
+                        <option value="copy">COPY (Duplicate)</option>
+                    </select>
+                </div>
+            </div>
+
+            <!-- Category Filter Ribbon -->
+            <div class="preset-category-ribbon">
+                <span class="category-ribbon-label">CATEGORIES:</span>
+                <div class="category-pills" id="category-filter-pills">
+                    <button class="cat-pill active" data-cat="-1">ALL</button>
+                    <button class="cat-pill" data-cat="0">INIT</button>
+                    <button class="cat-pill" data-cat="1">LEAD</button>
+                    <button class="cat-pill" data-cat="2">BASS</button>
+                    <button class="cat-pill" data-cat="3">PAD</button>
+                    <button class="cat-pill" data-cat="4">STRINGS</button>
+                    <button class="cat-pill" data-cat="5">PLUCK</button>
+                    <button class="cat-pill" data-cat="6">ARP</button>
+                    <button class="cat-pill" data-cat="7">GATER</button>
+                    <button class="cat-pill" data-cat="8">KEYS</button>
+                    <button class="cat-pill" data-cat="9">FX</button>
+                </div>
+                <div class="search-wrap">
+                    <input type="text" id="preset-search-input" placeholder="Search presets..."
+                        class="preset-search-box" />
+                </div>
+            </div>
+
+            <!-- Preset Grid Container (5-Column Matrix) -->
+            <div class="preset-grid-container" id="preset-grid-container">
+                <div class="preset-grid" id="preset-grid">
+                    <!-- 128 dynamic cards generated by presets.js -->
+                </div>
+            </div>
+
+            <!-- Floating Preset Edit Pop-out Inspector -->
+            <div class="preset-popout hidden" id="preset-popout">
+                <div class="popout-header">
+                    <span class="popout-slot-badge" id="popout-slot-badge">U: 001</span>
+                    <span class="popout-title">PRESET INSPECTOR</span>
+                    <button class="popout-close-btn" id="popout-close-btn" title="Close (Esc)">&times;</button>
+                </div>
+                <div class="popout-body">
+                    <div class="popout-field">
+                        <label class="popout-label">PATCH NAME (9 CHARS MAX)</label>
+                        <input type="text" id="popout-name-input" maxlength="9" class="popout-input" spellcheck="false"
+                            autocomplete="off" />
+                    </div>
+                    <div class="popout-field">
+                        <label class="popout-label">CATEGORY</label>
+                        <select id="popout-cat-select" class="custom-select popout-select"></select>
+                    </div>
+                    <div class="popout-actions">
+                        <button class="btn-popout copy" id="popout-btn-copy"
+                            title="Copy patch to Staging Dock">DOCK</button>
+                        <button class="btn-popout copy-slot" id="popout-btn-copy-slot"
+                            title="Copy patch to another slot">COPY TO...</button>
+                        <button class="btn-popout revert" id="popout-btn-revert"
+                            title="Revert edits to this slot">REVERT</button>
+                        <button class="btn-popout save" id="popout-btn-save"
+                            title="Commit / Save patch to EEPROM">SAVE</button>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Modal Footer info -->
+            <div class="preset-modal-footer">
+                <div class="preset-footer-hint">
+                    <span>&bull; Click: Select / Load</span>
+                    <span>&bull; Double-Click: Edit Pop-out (Name, Category, Copy, Save)</span>
+                    <span>&bull; Drag: Reorder / Move between Slots and Dock (T1-T4)</span>
+                </div>
+                <div class="preset-footer-counts" id="preset-footer-stats">
+                    Showing 128 / 128 Presets
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Floating "Copy To" Cursor Follower Badge -->
+    <div id="mouse-copy-badge" class="mouse-copy-badge hidden">
+        <span class="copy-badge-action">COPY TO...</span>
+        <span class="copy-badge-source" id="copy-badge-source">P: 001 SUPER SAW</span>
+        <span class="copy-badge-hint">Click target slot to paste (Esc to cancel)</span>
+    </div>
+
+    <!-- Custom Confirmation Pop-out Dialog -->
+    <div id="preset-confirm-dialog" class="preset-confirm-dialog hidden">
+        <div class="confirm-dialog-content">
+            <div class="confirm-dialog-icon">&#10067;</div>
+            <div class="confirm-dialog-message" id="confirm-dialog-message">Copy 001 [SUPER SAW] to 002?</div>
+            <div class="confirm-dialog-actions">
+                <button class="btn-confirm-action cancel" id="confirm-btn-cancel">CANCEL</button>
+                <button class="btn-confirm-action alt hidden" id="confirm-btn-alt">RENAME ONLY</button>
+                <button class="btn-confirm-action yes" id="confirm-btn-yes">YES</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Custom Themed Quick Save Dialog -->
+    <div id="preset-save-dialog" class="preset-confirm-dialog hidden">
+        <div class="confirm-dialog-content save-dialog-content">
+            <div class="save-dialog-header">
+                <span class="save-dialog-icon">&#128190;</span>
+                <div class="save-dialog-title">SAVE TO USER PRESET</div>
+            </div>
+
+            <div class="save-dialog-body">
+                <div class="save-dialog-row">
+                    <label for="save-slot-input" class="save-field-label">TARGET USER SLOT (1-128):</label>
+                    <div class="save-slot-wrap">
+                        <span class="save-slot-prefix">U:</span>
+                        <input type="number" id="save-slot-input" class="save-input-field slot-num" min="1" max="128"
+                            value="1">
+                        <span id="save-slot-current-name" class="save-slot-current-name">(Empty)</span>
+                    </div>
+                </div>
+
+                <div class="save-dialog-row">
+                    <label for="save-name-input" class="save-field-label">PRESET NAME (MAX 9 CHARS):</label>
+                    <input type="text" id="save-name-input" class="save-input-field" maxlength="9"
+                        placeholder="MY PATCH">
+                </div>
+
+                <div class="save-dialog-row">
+                    <label for="save-cat-select" class="save-field-label">CATEGORY:</label>
+                    <select id="save-cat-select" class="custom-select save-cat-select">
+                        <option value="0">INIT</option>
+                        <option value="1">LEAD</option>
+                        <option value="2">BASS</option>
+                        <option value="3">PAD</option>
+                        <option value="4">STRINGS</option>
+                        <option value="5">PLUCK</option>
+                        <option value="6">ARP</option>
+                        <option value="7">GATER</option>
+                        <option value="8">KEYS</option>
+                        <option value="9">FX</option>
+                    </select>
+                </div>
+            </div>
+
+            <div class="confirm-dialog-actions">
+                <button class="btn-confirm-action cancel" id="save-btn-cancel">CANCEL</button>
+                <button class="btn-confirm-action yes" id="save-btn-confirm">SAVE TO HARDWARE</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Trancegater Save Confirmation Pop-out Dialog -->
+    <div id="gater-confirm-dialog" class="preset-confirm-dialog hidden">
+        <div class="confirm-dialog-content">
+            <div class="confirm-dialog-icon" id="gater-confirm-icon">&#128190;</div>
+            <div class="confirm-dialog-message" id="gater-confirm-message">Save Pattern 1?</div>
+            <div class="confirm-dialog-actions" id="gater-confirm-actions">
+                <button class="btn-confirm-action cancel" id="gater-btn-cancel">CANCEL</button>
+                <button class="btn-confirm-action yes" id="gater-btn-ok">OK</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Floating Glass Toast Notification -->
+    <div id="preset-toast" class="preset-toast hidden"></div>
+
+    <!-- WebAssembly C DSP Audio Engine -->
+    <script src="epic_synth.js?v=239"></script>
+    <script src="js/wasm_audio_engine.js?v=239"></script>
+
+    <!-- App Scripts -->
+    <script src="js/factory_presets_data.js?v=239"></script>
+    <script src="js/epic_user_presets.js?v=239"></script>
+    <script src="js/default_user_presets.js?v=239"></script>
+    <script src="js/default_eeprom_data.js?v=239"></script>
+    <script src="js/midi.js?v=239"></script>
+    <script src="js/presets.js?v=240"></script>
+    <script src="js/controls.js?v=239"></script>
+    <script src="js/visualizers.js?v=239"></script>
+    <script src="js/gater.js?v=239"></script>
+    <script src="js/seq.js?v=239"></script>
+    <script src="js/keyboard.js?v=239"></script>
+    <script src="js/app.js?v=239"></script>
+    <script src="js/dropdowns.js?v=239"></script>
+    <script src="Test Pics/manifest.js"></script>
+    <script src="js/backgrounds.js"></script>
+    <script>
+        // Ensure bundled files on disk stay synchronized with browser presets whenever GUI loads
+        window.addEventListener('load', () => {
+            setTimeout(() => {
+                const rawPresets = localStorage.getItem('epic_user_presets');
+                const rawEeprom = localStorage.getItem('epic_synth_eeprom');
+                if (rawPresets && rawEeprom) {
+                    fetch('/api/save_default_bundle', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ presets: JSON.parse(rawPresets), eepromB64: rawEeprom })
+                    }).then(r => r.json()).then(res => console.log("[AutoBundle] Synchronized default bundle to disk:", res)).catch(() => { });
+                }
+            }, 1500);
+        });
+    </script>
+</body>
+
+</html>

@@ -851,6 +851,7 @@ void bpsynth_fm1_init(void) {
     check_eeprom();
     preset_init_cache();
 
+    global_settings_load();
     uint8_t boot_bank = 0, boot_slot = 0;
     if (preset_load_last_boot(&boot_bank, &boot_slot)) {
         activePresetBank = boot_bank;

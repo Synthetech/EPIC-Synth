@@ -13,7 +13,8 @@ enum bpsynth_page {
     BPSYNTH_PAGE_FX,
     BPSYNTH_PAGE_ARP,
     BPSYNTH_PAGE_GATER,
-    BPSYNTH_PAGE_SEQ
+    BPSYNTH_PAGE_SEQ,
+    BPSYNTH_PAGE_GLO
 };
 
 enum bpsynth_popup {
@@ -40,5 +41,31 @@ void bpsynth_get_paint_clip(unsigned *rendering, unsigned *top_row, unsigned *bo
 void bpsynth_ui_draw_splash_credits(void (*fill_fn)(unsigned x, unsigned y, unsigned w, unsigned h, uint16_t col));
 void bpsynth_ui_render(void (*fill_fn)(unsigned x, unsigned y, unsigned w, unsigned h, uint16_t col),
                        void (*text_fn)(unsigned x, unsigned y, const char *s, unsigned scale, uint16_t col, uint16_t bg));
+typedef struct {
+    uint8_t on;
+    uint8_t audio_on;
+    uint8_t midi_role; /* 0=OFF, 1=DEVICE, 2=HOST */
+    uint8_t ready;
+    uint8_t audio_connected;
+    uint8_t audio_playing;
+    uint8_t state;
+    uint8_t error;
+    uint8_t pending;
+    uint8_t seconds;
+    uint8_t ble_view;
+    uint8_t ble_action;
+    uint8_t ble_forget;
+    int8_t  ble_result;
+    uint8_t ble_device;
+    uint8_t dev_count;
+    char    dev_names[6][24];
+    int8_t  dev_rssi[6];
+} bpsynth_bt_ui_t;
+
+void bpsynth_ui_set_bt_state(const bpsynth_bt_ui_t *bt);
+void bpsynth_ui_render_glo(void (*fill_fn)(unsigned x, unsigned y, unsigned w, unsigned h, uint16_t col),
+                           void (*text_fn)(unsigned x, unsigned y, const char *s, unsigned scale, uint16_t col, uint16_t bg),
+                           int subtab);
+void bpsynth_ui_glo_encoder(unsigned encoder_idx, int delta);
 
 #endif /* BPSYNTH_UI_H */

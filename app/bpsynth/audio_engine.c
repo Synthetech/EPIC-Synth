@@ -105,6 +105,10 @@ bool midi_queue_pop(MidiEvent_t *evt) {
 extern void process_midi_cc(uint8_t cc, uint8_t val);
 
 void midi_dispatch_message(uint8_t status, uint8_t note, uint8_t vel) {
+    if (MidiSync_LCD == 1 && (status == 0xF8 || status == 0xFA || status == 0xFB || status == 0xFC)) {
+        midiClock = false;
+        return;
+    }
     if (status == 0xF8) { /* MIDI Realtime Clock (24 PPQN) */
         midiClock = true;
         last_clock_tick_time = HAL_GetTick();
@@ -1612,10 +1616,33 @@ static void audio_note_on_internal(uint8_t note, uint8_t velocity, bool is_seq) 
         v->current_note = (float)note;
         last_played_note = (float)note;
     } else {
-        if (last_played_note > 0.0f) {
-            v->current_note = last_played_note;
+        if (poly_glide_mode == 1) {
+            /* VOICE: glide from this specific voice's previous pitch */
+            if (v->current_note < 1.0f || v->current_note > 127.0f) {
+                v->current_note = (float)note;
+            }
+        } else if (poly_glide_mode == 2) {
+            /* LEGATO: only glide if at least one other voice is currently held */
+            bool other_held = false;
+            for (int i = 0; i < POLY_VOICES; i++) {
+                if (i != voice_idx && voices[i].active &&
+                    voices[i].amp_env.state != ENV_RELEASE && voices[i].amp_env.state != ENV_DONE) {
+                    other_held = true;
+                    break;
+                }
+            }
+            if (other_held && last_played_note > 0.0f) {
+                v->current_note = last_played_note;
+            } else {
+                v->current_note = (float)note;
+            }
         } else {
-            v->current_note = (float)note;
+            /* LAST: glide from last played note */
+            if (last_played_note > 0.0f) {
+                v->current_note = last_played_note;
+            } else {
+                v->current_note = (float)note;
+            }
         }
         last_played_note = (float)note;
     }

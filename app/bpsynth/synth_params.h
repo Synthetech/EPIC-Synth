@@ -503,6 +503,12 @@ void preset_schedule_last_loaded_save(uint8_t bank, uint8_t slot);
 void preset_save_last_loaded_immediate(uint8_t bank, uint8_t slot);
 bool preset_load_last_boot(uint8_t* out_bank, uint8_t* out_slot);
 void preset_service_auto_save(uint32_t now);
+extern uint8_t poly_glide_mode;
+extern uint8_t ptn_lock_mode;
+extern uint8_t MidiRxCh_LCD;
+extern uint8_t MidiSync_LCD;
+void global_settings_save(void);
+void global_settings_load(void);
 
 #define FX_DELAY   1
 #define FX_CHORUS  2

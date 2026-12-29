@@ -226,9 +226,11 @@ uint8_t ModWhlSel3_LCD = 0;
 uint8_t ArpTempo_LCD = 51; // Default to 120 BPM (40 + (51 * 200) / 127 = 120 BPM)
 
 // Global Utility & MIDI Configuration
-uint8_t MidiSync_LCD = 0;   // 0 = Internal Clock, 1 = External MIDI Sync (CC 36)
+uint8_t MidiSync_LCD = 0;   // 0 = Auto (lock to external 0xF8), 1 = Internal Only
 uint8_t MidiRxCh_LCD = 0;   // 0 = OMNI (All channels), 1..16 = Channel 1..16
 uint8_t MidiThru_LCD = 3;   // 0 = Synth Only, 1 = DIN->USB, 2 = USB->DIN, 3 = Full Duplex Bridge
+uint8_t poly_glide_mode = 0; // 0 = LAST, 1 = VOICE, 2 = LEGATO
+uint8_t ptn_lock_mode = 0;   // 0 = OFF, 1 = AUTO (keep if running), 2 = ON (always lock)
 volatile uint32_t last_clock_tick_time = 0;
 
 // Independent Last Event Trackers for USB and DIN MIDI Monitors
@@ -849,7 +851,14 @@ void preset_apply_to_engine(const SynthPreset* p) {
         customSeqPatterns[0].range = effective_range;
         seq_active_steps = effective_range;
         customSeqPatterns[0].noteSize = p->seq_noteSize;
-        seq_set_play_mode((p->seq_playMode <= 3) ? p->seq_playMode : 0);
+        uint8_t pm = (p->seq_playMode <= 3) ? p->seq_playMode : 0;
+        if (pm == 3) {
+            /* Preset saved in FREE mode: arm FREE for PLAY button, stay OFF until PLAY is pressed */
+            seq_set_play_mode(0);
+            seq_last_active_mode = 3;
+        } else {
+            seq_set_play_mode(pm);
+        }
         seq_loop_mode = (p->seq_loopMode <= 3) ? p->seq_loopMode : 0;
         seq_scale_idx = (p->seq_scaleIdx <= 8) ? p->seq_scaleIdx : 0;
         seq_beat_loop = (p->seq_beatLoop == 255) ? 0 : p->seq_beatLoop;
@@ -1159,6 +1168,36 @@ bool preset_load_last_boot(uint8_t* out_bank, uint8_t* out_slot) {
         return true;
     }
     return false;
+}
+
+#define GLOBAL_SETTINGS_MAGIC 0x5A
+
+void global_settings_save(void) {
+    if (!eeprom_present || eeprom_h2c == NULL) return;
+    uint8_t buf[6];
+    buf[0] = GLOBAL_SETTINGS_MAGIC;
+    buf[1] = (MidiRxCh_LCD <= 16) ? MidiRxCh_LCD : 0;
+    buf[2] = (MidiSync_LCD <= 1) ? MidiSync_LCD : 0;
+    buf[3] = (poly_glide_mode <= 2) ? poly_glide_mode : 0;
+    buf[4] = 0;
+    buf[5] = (uint8_t)(buf[0] ^ buf[1] ^ buf[2] ^ buf[3] ^ buf[4]);
+    eeprom_write_safe(EEPROM_MIDI_CH_ADDR, buf, 6);
+}
+
+void global_settings_load(void) {
+    if (!eeprom_present || eeprom_h2c == NULL) return;
+    eeprom_i2c_recover();
+    uint8_t buf[6] = {0};
+    if (HAL_I2C_Mem_Read(eeprom_h2c, eeprom_addr, EEPROM_MIDI_CH_ADDR, I2C_MEMADD_SIZE_16BIT, buf, 6, 100) != HAL_OK) {
+        return;
+    }
+    uint8_t chk = (uint8_t)(buf[0] ^ buf[1] ^ buf[2] ^ buf[3] ^ buf[4]);
+    if (buf[0] == GLOBAL_SETTINGS_MAGIC && buf[5] == chk) {
+        MidiRxCh_LCD    = (buf[1] <= 16) ? buf[1] : 0;
+        MidiSync_LCD    = (buf[2] <= 1) ? buf[2] : 0;
+        poly_glide_mode = (buf[3] <= 2) ? buf[3] : 0;
+        ptn_lock_mode   = 0;
+    }
 }
 
 void getEEprmPS(int pNum) {

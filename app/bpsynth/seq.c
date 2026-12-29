@@ -24,6 +24,7 @@ uint8_t seq_save_state = 0;
 volatile uint8_t seq_clear_state = 0;
 volatile uint8_t seq_param_sel = 1;
 volatile uint8_t seq_play_mode = 0;
+volatile uint8_t seq_last_active_mode = 1; // Default to KEY when PLAY toggles ON from OFF
 volatile uint8_t seq_loop_mode = 0;
 volatile uint8_t seq_beat_loop = 0; // 0=ALL, 1..4=B1..B4, 5..10=Pairs, 11..14=Triplets
 volatile uint8_t seq_pending_beat_loop = 255; // 255 = none, otherwise queued mode
@@ -215,7 +216,8 @@ void seq_set_beat_loop(uint8_t bl_mode) {
     if (bl_mode == 255) bl_mode = 0;
     
     // Check if sequencer is currently actively playing
-    bool is_playing = (seq_play_mode == 2 || seq_play_mode == 3) ||
+    bool is_playing = (seq_play_mode == 3) ||
+                      (seq_play_mode == 2 && last_kb_note > 0) ||
                       (seq_play_mode == 1 && seq_keys_held > 0);
 
     if (is_playing) {
@@ -400,7 +402,9 @@ void seq_tick_playback(void) {
     }
 
     // Play Mode 1 = KEY (gated: only plays while keys held)
-    if (seq_play_mode == 1 && seq_keys_held == 0) {
+    // Play Mode 2 = HOLD (latched: waits for first key press before playing)
+    if ((seq_play_mode == 1 && seq_keys_held == 0) ||
+        (seq_play_mode == 2 && last_kb_note == 0)) {
         if (last_seq_midi_note > 0) {
             audio_seq_note_off(last_seq_midi_note);
             last_seq_midi_note = 0;
@@ -431,7 +435,8 @@ void seq_tick_playback(void) {
 
     static uint8_t last_played_step = 255;
     static uint8_t last_virtual_step = 255;
-    if (seq_play_mode == 1 && seq_keys_held == 0) {
+    if ((seq_play_mode == 1 && seq_keys_held == 0) ||
+        (seq_play_mode == 2 && last_kb_note == 0)) {
         last_played_step = 255;
         last_virtual_step = 255;
     }
@@ -600,7 +605,9 @@ void seq_clear_key_stack(void) {
 void seq_set_play_mode(uint8_t mode) {
     uint32_t primask = __get_PRIMASK();
     __disable_irq();
-    seq_play_mode = (mode <= 3) ? mode : 0;
+    uint8_t clamped = (mode <= 3) ? mode : 0;
+    seq_play_mode = clamped;
+    if (clamped > 0) seq_last_active_mode = clamped;
     if (last_seq_midi_note > 0) {
         audio_seq_note_off(last_seq_midi_note);
         last_seq_midi_note = 0;
@@ -671,8 +678,8 @@ bool handle_seq_midi_note(uint8_t status, uint8_t note, uint8_t vel) {
 
             // Determine if sequence is already actively playing:
             // In KEY mode (1): running if at least one key was previously held.
-            // In HOLD mode (2): always running immediately (like Web GUI), key press latches transpose.
-            bool is_running = (seq_play_mode == 2) || (prev_keys_held > 0);
+            // In HOLD mode (2): running once a key press has latched playback (last_kb_note > 0).
+            bool is_running = (seq_play_mode == 2 && last_kb_note > 0) || (prev_keys_held > 0);
 
             if (!is_running) {
                 // Cold Start from silence: start immediately on Step 0 and align clock

@@ -53,3 +53,14 @@
   - **Engine Refactor:** Move global synth parameters (`synth_params.h`) into `layers[2]` and tag each `PolyVoice_t` with its owning layer.
   - **Storage Options:** Pointer-based (`P:`/`U:` bank+slot references + Master FX, ~32–64 bytes/Perf) vs. self-contained snapshot (two stripped voice-only layers + Master FX, ~320 bytes, fits in 512-byte `SynthPreset` slot or dedicated bank).
   - **UI Effort:** Requires significant UI additions for Layer/Split routing, split point, Layer A/B balance/octave, and Performance save/load.
+
+## Sequencer `PLAY` Toggle vs. `KEY` / `HOLD` / `FREE` Mode & Preset Saving
+- **Status:** In Review (`v2.577` has initial `PLAY` ON/OFF toggle + `FREE` deferred start)
+- **Current `v2.577` Behavior:**
+  - `PLAY` button on `SEQ` toggles `OFF ↔ last active mode` (`KEY`, `HOLD`, or `FREE`) in one press without cycling through `FREE` to stop.
+  - `K1: PLAY` on `SEQ -> PLAY` selects `0=OFF, 1=KEY, 2=HOLD, 3=FREE` (`seq_play_mode` / `CC 124`).
+  - `KEY` and `HOLD` presets load armed and silent until a key is pressed; `FREE` presets load `OFF` with `FREE` armed for the `PLAY` button.
+- **Open Design Question to Decide:**
+  - Because `seq_play_mode` is a single `0..3` field (`0=OFF, 1=KEY, 2=HOLD, 3=FREE`) shared with `SynthPreset.seq_playMode`, `CC 124`, SysEx, and the Web GUI, pressing `PLAY` to turn `SEQ` `OFF` before hitting **SAVE** currently saves `0` (`OFF`) instead of `HOLD` or `FREE`.
+  - **Option A (Keep current `0..3` model):** Zero Web GUI / SysEx / preset format changes; just leave `HOLD`/`FREE` active (not `OFF`) when saving if you want that mode saved.
+  - **Option B (Separate `PLAY` ON/OFF from `MODE` `KEY/HOLD/FREE`):** Lets you stop `HOLD` or `FREE` with `PLAY` and still save the preset in `HOLD` or `FREE` mode, but requires updating the preset format, `CC`/SysEx, and the Web GUI to stay in sync.
